@@ -69,10 +69,14 @@ public sealed partial class OpenApiCatalog
 
     public IReadOnlyList<ApiOperation> Operations { get; }
 
+    /// <summary>The document's own version (its info.version): the UniFi Network API the server is built on.</summary>
+    public string Version { get; }
+
     private OpenApiCatalog(JsonObject doc)
     {
         _schemas = doc["components"]!["schemas"]!.AsObject();
         _paths = doc["paths"]!.AsObject();
+        Version = doc["info"]?["version"]?.GetValue<string>() ?? throw new InvalidOperationException("The OpenAPI document has no info.version.");
         var ops = new List<ApiOperation>();
         foreach (var (path, item) in _paths)
             foreach (var (verb, node) in item!.AsObject())

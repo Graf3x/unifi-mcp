@@ -20,7 +20,14 @@ RUN dotnet publish src/UnifiMcp/UnifiMcp.csproj -c Release -a "$TARGETARCH" --se
 # The servicing patch the tests run on: never older than the ASP.NET packages in UnifiMcp.csproj (ReleaseTests checks),
 # and the same in deploy/Dockerfile. CI starts every build of this image with tools/image-gate.sh before it is published.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+# The MCP Registry checks this label against server.json's name before it lists the image (ReleaseTests: byte for byte).
+LABEL io.modelcontextprotocol.server.name="io.github.Graf3x/unifi-mcp"
+# The release, for a local build too; tools/release.sh moves it with the csproj Version (ReleaseTests check they agree).
+LABEL org.opencontainers.image.version="0.11.0"
 ENV DOTNET_EnableDiagnostics=0
+# The default socket folders and /data, owned by the image's user, so a plain `docker run` with no mounts (the MCP
+# Registry's listing, server.json) starts. Compose and the gate mount their own folders over them.
+RUN mkdir -p /data /run/unifi-mcp /run/unifi-mcp-public  && chown "$APP_UID" /data /run/unifi-mcp /run/unifi-mcp-public  && chmod 700 /data /run/unifi-mcp /run/unifi-mcp-public
 WORKDIR /app
 COPY --from=build /app .
 # The image's non-root user; docker-compose.yml overrides it with PUID:PGID so the bind mounts are writable.

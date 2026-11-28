@@ -16,11 +16,25 @@ follow [Semantic Versioning](https://semver.org/).
   since on Linux `mcp_setup_page` is never read. When the typo is what stops startup (a misspelt `MCP_LAN_ACCESS_TOKEN`
   makes `MCP_LAN_LISTEN` refuse to start), the warning is printed next to the error.
 
+- `unifi_status`, `getting_started` and the setup page show three versions: the server's, the pinned API document's and
+  the console's (`getting_started` shows the one a tool last read, since it never calls the console). When the console
+  runs a newer major or minor version than the document, the server logs one warning for each such version, and `unifi_status`, the setup
+  page's API key check and `network_health_faq` show a Warn line naming both. A newer patch is not flagged. The API
+  document's version now comes from the document itself instead of being written into the server's instructions.
+
 - The README lists every write tool by name in a table under Writes, for `UNIFI_WRITE_TOOLS`. A test fails when the
   table no longer matches the API document, and prints the new one.
 
 ### Fixed
 
+- `unifi_status` no longer fails when the console's `/v1/info` answer names no version, and `network_health_faq` no
+  longer prints an empty "Application version ." for it: both say the version was not reported. When the version
+  cannot be read, `unifi_status` says why on the console's line; when only the default site lookup fails, the versions
+  stay and the site's line says why.
+- `wifi_health_faq` no longer counts USP Plugs or the PDU as access points. They report the AP device type too, so
+  they showed in the "Not online" list. `is_access_point` now decides where the console sends it, so an AP still
+  adopting counts before it has a radio table; without it, a radio table decides, and the type only for a console that
+  sends neither.
 - `describe_operation` now fits under the answer limit for every operation. Twelve were cut off (the largest at 87,000
   characters, now 26,000 at most). A write now names the read that returns its result instead of repeating that
   schema, each variant shows only what it adds to the base, a schema used twice is shown once, and the JSON is compact.
@@ -29,11 +43,36 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README has a Privacy and data section (what reaches the model provider, what is redacted, where the audit log and
+  OAuth state live, nothing sent to UI.com, the console-wide key) and a FAQ on what it covers: Network today, Protect
+  perhaps later and opt-in, Access and Site Manager not planned.
+- "Before you start" pins the console's key the easy way first: start with `UNIFI_CERT_SHA256` empty, copy the
+  fingerprint from the setup page, confirm it with one command on the console over SSH, then set it and restart. The
+  openssl pipeline is still there, folded away.
 - The README opens with what the server does: finished answers, write approval, redaction, pinned TLS, the connector
   with no open ports, its limits on the console and its short tool list.
 
 ### Maintenance
 
+- A NuGet update from Dependabot no longer fails CI on `deploy/SHA256SUMS`. Fleet deploys only release commits, so
+  pull requests check only that the sums list exactly the tracked files; the hashes are checked on a `chore: vX.Y.Z`
+  release pull request, a push to `main` that touches `deploy/`, and a tag, and `tools/release.sh` regenerates them.
+- Releases: `tools/release.sh X.Y.Z` prepares a `chore: vX.Y.Z` branch (CHANGELOG section, every version, the checksums)
+  for the owner to push, and a test fails when the csproj Version, `deploy/compose.yaml`'s tag, the newest CHANGELOG
+  heading, `server.json` or the Dockerfile's version label disagree. A tag now also makes the GitHub release from its
+  CHANGELOG section (hyphenated versions as prereleases).
+- Every release image gets SLSA build provenance and a signed SPDX SBOM, attested for the exact index digest that
+  passed the gate, after a check that the version tag resolves to that digest. `gh attestation verify` checks both
+  (README, Updating; SECURITY.md).
+- The server is listed in the official MCP Registry as `io.github.Graf3x/unifi-mcp`: `server.json` describes the image
+  with its port published on loopback only, the image carries the registry's name label, and each release publishes
+  the listing with the workflow's own GitHub identity, using a pinned `mcp-publisher` whose checksum and signature are
+  checked. Pull requests run the registry's validation of `server.json`. The image now creates its default socket folders
+  and `/data` for its own user, so the listing's plain `docker run` (no mounts) starts, and CI starts every image that
+  way too (`tools/registry-gate.sh`).
+- A test fails when a bump of the pinned API document misses a place that names it: exactly one
+  `openapi/unifi-network-*.json`, the csproj's embedded resource, `deploy/Dockerfile`'s download and sha256 (which
+  must match the committed file) and the README.
 - Dependabot opens weekly updates for the NuGet packages, both Dockerfiles (always together) and the workflow actions.
   A weekly vulnerability audit (also on pull requests) fails when any direct or transitive package has a known
   advisory; normal builds and the Fleet deploy never fail on one. Every workflow action is pinned to a commit.

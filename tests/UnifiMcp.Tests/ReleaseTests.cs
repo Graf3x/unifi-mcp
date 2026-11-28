@@ -205,6 +205,502 @@ public sealed partial class ReleaseTests
         }
     }
 
+    // ---- deploy/SHA256SUMS -------------------------------------------------------------------------------------------
+
+    /// <summary>The test job's steps, each as its text from its "- " line to the next.</summary>
+    private static List<string> Steps(string job) =>
+        Regex.Split(job, @"(?m)^(?=      - )").Where(s => s.StartsWith("      - ", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public void Every_pull_request_checks_the_sums_list_only_the_tracked_sources()
+    {
+        // Fleet deploys only release commits, so a NuGet update (which changes UnifiMcp.csproj) may leave the hashes stale
+        // until the release; what it may not do is add or drop a file the Fleet build would then skip.
+        var test = Jobs()["test"];
+        var list = Assert.Single(Steps(test), s => s.Contains("git ls-files src/UnifiMcp") && s.Contains("deploy/SHA256SUMS"));
+        Assert.DoesNotMatch(@"(?m)^        if:", list);
+        Assert.DoesNotContain("sha256sum -c", list);
+        Assert.Contains("diff <(printf '%s\\n' \"$tracked\") <(printf '%s\\n' \"$listed\")", list);
+    }
+
+    [Fact]
+    public void The_full_hash_check_runs_on_release_commits_only()
+    {
+        var steps = Steps(Jobs()["test"]);
+        var full = Assert.Single(steps, s => s.Contains("sha256sum -c"));
+        Assert.Matches(@"(?m)^        if: \$\{\{ steps\.release\.outputs\.full == 'true' \}\}\s*$", full);
+        var decide = Assert.Single(steps, s => s.Contains("id: release"));
+        Assert.True(steps.IndexOf(decide) < steps.IndexOf(full));
+        // A release pull request, a push to main that touches deploy/, and a tag.
+        Assert.Contains("chore:\\ v", decide);
+        Assert.Contains("refs/tags/v", decide);
+        Assert.Contains("refs/heads/main", decide);
+        Assert.Contains("-- deploy/", decide);
+        // A push's before commit must be in the clone for the diff.
+        Assert.Contains("fetch-depth: 0", steps[0]);
+    }
+
+    [Fact]
+    public void Dependabot_s_header_describes_the_release_commit_route()
+    {
+        var header = string.Join('\n', File.ReadLines(Path.Combine(Root, ".github", "dependabot.yml")).TakeWhile(l => l.StartsWith('#')));
+        Assert.Contains("release commits", header);
+        Assert.Contains("tools/release.sh", header);
+        Assert.DoesNotContain("fails CI until", header);
+    }
+
+    // ---- The pinned API document -------------------------------------------------------------------------------------
+
+    /// <summary>The one committed document and its version, from its file name.</summary>
+    private static (string File, string Version) ApiDocument()
+    {
+        var files = Directory.GetFiles(Path.Combine(Root, "openapi"), "unifi-network-*.json");
+        var file = Assert.Single(files); // a bump replaces the document; two would leave the build guessing
+        var name = Path.GetFileName(file);
+        var m = Regex.Match(name, @"^unifi-network-(\d+\.\d+\.\d+)\.json$");
+        Assert.True(m.Success, $"openapi/{name} is not named unifi-network-<x.y.z>.json");
+        return (file, m.Groups[1].Value);
+    }
+
+    [Fact]
+    public void A_bump_of_the_api_document_moves_every_place_that_names_it()
+    {
+        var (file, version) = ApiDocument();
+        var name = Path.GetFileName(file);
+
+        var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
+        Assert.Contains($@"<EmbeddedResource Include=""..\..\openapi\{name}"" LogicalName=""openapi.json"" />", csproj);
+        Assert.Single(Regex.Matches(csproj, @"unifi-network-[\d.]+\.json"));
+
+        // The Fleet build downloads the document (its bundle carries src/UnifiMcp only) and checks it against the committed one.
+        var fleet = File.ReadAllText(Path.Combine(Root, "deploy", "Dockerfile"));
+        var urls = Regex.Matches(fleet, @"https://developer\.ui\.com/network/v([\d.]+)/openapi\.json").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal([version], urls);
+        var check = Regex.Match(fleet, @"echo ""([0-9a-f]{64})  openapi/(\S+)"" \| sha256sum -c -");
+        Assert.True(check.Success, "deploy/Dockerfile does not check the downloaded document's sha256");
+        Assert.Equal(name, check.Groups[2].Value);
+        Assert.Contains($"-o openapi/{name} ", fleet);
+        Assert.Equal(Sha256(File.ReadAllBytes(file)), check.Groups[1].Value); // .gitattributes keeps it LF in every checkout
+
+        // The README says which document the server is built on, in each place it says so.
+        var readme = File.ReadAllText(Path.Combine(Root, "README.md"));
+        var stated = Regex.Matches(readme, @"(?:OpenAPI document\s+\(v|Integration API )(\d+\.\d+\.\d+)").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(2, stated.Count); // the opening and the versions FAQ
+        Assert.All(stated, v => Assert.Equal(version, v));
+
+        // The server reads the version from the document itself; no source file repeats it.
+        Assert.Equal(version, OpenApiCatalog.Load().Version);
+        foreach (var source in Directory.EnumerateFiles(Path.Combine(Root, "src", "UnifiMcp"), "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+            Assert.DoesNotContain(version, File.ReadAllText(source));
+    }
+
+    private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    // ---- The release version ------------------------------------------------------------------------------------------
+
+    private static string ReleaseVersion() =>
+        Regex.Match(File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj")), "<Version>([^<]+)</Version>").Groups[1].Value;
+
+    /// <summary>Every place a release names its version. The csproj is the one source; the rest must agree with it.</summary>
+    private static Dictionary<string, string?> VersionsNamed(string root)
+    {
+        string Read(params string[] path) => File.ReadAllText(Path.Combine([root, .. path]));
+        string? One(string text, string pattern) => Regex.Match(text, pattern) is { Success: true } m ? m.Groups[1].Value : null;
+        var server = System.Text.Json.JsonDocument.Parse(Read("server.json")).RootElement;
+        var identifier = server.GetProperty("packages")[0].GetProperty("identifier").GetString()!;
+        return new()
+        {
+            ["src/UnifiMcp/UnifiMcp.csproj <Version>"] = One(Read("src", "UnifiMcp", "UnifiMcp.csproj"), "<Version>([^<]+)</Version>"),
+            ["deploy/compose.yaml image tag"] = One(Read("deploy", "compose.yaml"), @"(?m)^\s+image: unifi-mcp:(\S+)\s*$"),
+            ["CHANGELOG.md newest release heading"] = One(Read("CHANGELOG.md"), @"(?m)^## (\d\S*)\s*$"),
+            ["server.json version"] = server.GetProperty("version").GetString(),
+            ["server.json package tag"] = identifier[(identifier.LastIndexOf(':') + 1)..],
+            ["Dockerfile org.opencontainers.image.version label"] = One(Read("Dockerfile"), @"(?m)^LABEL org\.opencontainers\.image\.version=""([^""]+)""\s*$"),
+        };
+    }
+
+    [Fact]
+    public void Every_place_that_names_the_release_version_agrees()
+    {
+        var named = VersionsNamed(Root);
+        var version = named["src/UnifiMcp/UnifiMcp.csproj <Version>"];
+        Assert.Matches(@"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", version);
+        Assert.All(named, n => Assert.True(n.Value == version, $"{n.Key} says {n.Value ?? "nothing"}, the csproj {version}. tools/release.sh moves them together."));
+    }
+
+    [Fact]
+    public void The_release_script_is_valid_bash_and_regenerates_the_sums_as_contributing_says()
+    {
+        var script = File.ReadAllText(Path.Combine(Root, "tools", "release.sh"));
+        var contributing = File.ReadAllText(Path.Combine(Root, "CONTRIBUTING.md"));
+        var command = Regex.Match(contributing, @"`(sha256sum -b \$\(git ls-files src/UnifiMcp \| LC_ALL=C sort\) > deploy/SHA256SUMS)`").Groups[1].Value;
+        Assert.NotEmpty(command);
+        Assert.Contains(command, script);
+        // It prepares a branch for the owner to push: it never pushes, tags or releases itself.
+        foreach (var never in new[] { "git push", "git tag", "gh release", "gh pr" })
+            Assert.DoesNotContain(never, script);
+        if (Bash() is not { } bash) return;
+        var (code, _, err) = Run(bash, Root, "-n", Path.Combine(Root, "tools", "release.sh").Replace('\\', '/'));
+        Assert.True(code == 0, err);
+    }
+
+    [Fact]
+    public void The_release_script_moves_every_version_and_commits_it_on_a_branch_of_its_own()
+    {
+        if (Bash() is not { } bash) return; // CI on Linux always has one
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog(unreleased: "### Fixed\n\n- A fix.\n"));
+        repo.Commit();
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
+        Assert.True(code == 0, err + output);
+
+        Assert.All(VersionsNamed(repo.Dir), n => Assert.Equal("9.8.7", n.Value));
+        var changelog = File.ReadAllText(Path.Combine(repo.Dir, "CHANGELOG.md")).Replace("\r\n", "\n");
+        Assert.Contains("## Unreleased\n\n## 9.8.7\n\n### Fixed\n\n- A fix.\n\n## 9.8.6\n", changelog); // a patch with only fixes is fine
+        Assert.Equal("release/v9.8.7", repo.Git("rev-parse", "--abbrev-ref", "HEAD"));
+        Assert.Equal("chore: v9.8.7", repo.Git("log", "-1", "--format=%s"));
+        Assert.Empty(repo.Git("status", "--porcelain"));
+        // The sums it wrote are the files it committed.
+        var sums = File.ReadAllLines(Path.Combine(repo.Dir, "deploy", "SHA256SUMS"));
+        var csproj = Assert.Single(sums, l => l.EndsWith(" *src/UnifiMcp/UnifiMcp.csproj", StringComparison.Ordinal));
+        Assert.StartsWith(Sha256(File.ReadAllBytes(Path.Combine(repo.Dir, "src", "UnifiMcp", "UnifiMcp.csproj"))) + " ", csproj);
+    }
+
+    [Theory]
+    [InlineData("", "9.8.7", "Unreleased")]         // nothing to release
+    [InlineData("### Fixed\n\n", "9.8.7", "Unreleased")] // a heading with no entries is still empty
+    [InlineData("### Fixed\n\n- A fix.\n", "9.8.6", "9.8.6")] // already released
+    [InlineData("### Fixed\n\n- A fix.\n", "9.8", "version")]
+    public void The_release_script_refuses_what_is_not_a_release(string unreleased, string version, string named)
+    {
+        if (Bash() is not { } bash) return;
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog(unreleased));
+        repo.Commit();
+        var head = repo.Git("rev-parse", "HEAD");
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", version);
+        Assert.NotEqual(0, code);
+        Assert.Contains(named, err + output);
+        Assert.Equal(head, repo.Git("rev-parse", "HEAD"));
+        Assert.Empty(repo.Git("status", "--porcelain"));
+    }
+
+    [Fact]
+    public void The_release_script_refuses_an_existing_release_branch_before_changing_anything()
+    {
+        if (Bash() is not { } bash) return;
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog("### Fixed\n\n- A fix.\n"));
+        repo.Commit();
+        repo.Git("branch", "release/v9.8.7"); // left over from an abandoned preparation
+        var head = repo.Git("rev-parse", "HEAD");
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
+        Assert.NotEqual(0, code);
+        Assert.Contains("release/v9.8.7", err + output);
+        Assert.Equal("main", repo.Git("rev-parse", "--abbrev-ref", "HEAD"));
+        Assert.Equal(head, repo.Git("rev-parse", "HEAD"));
+        Assert.Empty(repo.Git("status", "--porcelain"));
+    }
+
+    [Fact]
+    public void A_release_script_that_stops_partway_says_how_to_start_again()
+    {
+        if (Bash() is not { } bash) return;
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog("### Fixed\n\n- A fix.\n"));
+        repo.Commit();
+        var hooks = Path.Combine(repo.Dir, ".git", "hooks");
+        Directory.CreateDirectory(hooks);
+        var hook = Path.Combine(hooks, "pre-commit");
+        File.WriteAllText(hook, "#!/bin/sh\nexit 1\n"); // the last step, git commit, fails
+        // Git runs a hook only when it is executable, which a new file is not outside Windows.
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        repo.Git("config", "core.hooksPath", ".git/hooks");
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
+        Assert.NotEqual(0, code);
+        Assert.Contains("git switch -q main && git branch -D release/v9.8.7", err + output);
+    }
+
+    private static string Changelog(string unreleased) =>
+        $"# Changelog\n\nIntro.\n\n## Unreleased\n\n{unreleased}\n## 9.8.6\n\n### Added\n\n- Something.\n";
+
+    /// <summary>A throwaway git repository holding the files a release touches, at version 9.8.6.</summary>
+    private sealed class ReleaseRepo : IDisposable
+    {
+        public required string Dir { get; init; }
+
+        public static ReleaseRepo Create()
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "unifi-mcp-release-" + Guid.NewGuid().ToString("N"));
+            foreach (var file in new[] { "Dockerfile", "server.json", "CONTRIBUTING.md", Path.Combine("tools", "release.sh"), Path.Combine("deploy", "compose.yaml") }
+                         .Concat(Directory.GetFiles(Path.Combine(Root, "src", "UnifiMcp"), "*", SearchOption.AllDirectories)
+                             .Select(f => Path.GetRelativePath(Root, f))
+                             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))))
+            {
+                var to = Path.Combine(dir, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(Path.Combine(Root, file), to);
+            }
+            var repo = new ReleaseRepo { Dir = dir };
+            // Start from a known version everywhere, so the test does not depend on the current release.
+            var current = ReleaseVersion();
+            foreach (var file in new[] { "Dockerfile", "server.json", Path.Combine("deploy", "compose.yaml"), Path.Combine("src", "UnifiMcp", "UnifiMcp.csproj") })
+            {
+                var path = Path.Combine(dir, file);
+                File.WriteAllText(path, File.ReadAllText(path).Replace(current, "9.8.6"));
+            }
+            Directory.CreateDirectory(Path.Combine(dir, "deploy"));
+            File.WriteAllText(Path.Combine(dir, "deploy", "SHA256SUMS"), "");
+            repo.Git("init", "-q", "-b", "main");
+            repo.Git("config", "user.name", "Release Test");
+            repo.Git("config", "user.email", "release@example.test");
+            repo.Git("config", "core.autocrlf", "false");
+            File.WriteAllText(Path.Combine(dir, ".gitattributes"), "* text=auto eol=lf\n");
+            return repo;
+        }
+
+        public void Commit()
+        {
+            Git("add", "-A");
+            Git("commit", "-q", "-m", "start");
+        }
+
+        public string Git(params string[] args)
+        {
+            var (code, output, err) = Run("git", Dir, args);
+            Assert.True(code == 0, $"git {string.Join(' ', args)}: {err}");
+            return output.Trim();
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                foreach (var f in Directory.EnumerateFiles(Dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+                Directory.Delete(Dir, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static (int Code, string Output, string Error) Run(string file, string dir, params string[] args)
+    {
+        using var p = Process.Start(new ProcessStartInfo(file, args)
+        {
+            WorkingDirectory = dir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        })!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        return (p.ExitCode, output.Result, error);
+    }
+
+    // ---- The MCP Registry listing --------------------------------------------------------------------------------------
+
+    private static System.Text.Json.JsonElement ServerJson() =>
+        System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Root, "server.json"))).RootElement;
+
+    [Fact]
+    public void The_image_label_names_the_registry_entry_byte_for_byte()
+    {
+        // The registry pulls the image and checks this label against server.json's name before it lists the package.
+        var name = ServerJson().GetProperty("name").GetString()!;
+        Assert.Equal("io.github.Graf3x/unifi-mcp", name);
+        var dockerfile = File.ReadAllText(Path.Combine(Root, "Dockerfile"));
+        var label = Regex.Match(dockerfile, @"(?m)^LABEL io\.modelcontextprotocol\.server\.name=""([^""]*)""\s*$");
+        Assert.True(label.Success, "Dockerfile has no io.modelcontextprotocol.server.name label");
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(name), System.Text.Encoding.UTF8.GetBytes(label.Groups[1].Value));
+    }
+
+    [Fact]
+    public void The_registry_entry_follows_the_current_schema()
+    {
+        var server = ServerJson();
+        Assert.Equal("https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json", server.GetProperty("$schema").GetString());
+        Assert.Matches(@"^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$", server.GetProperty("name").GetString());
+        Assert.InRange(server.GetProperty("description").GetString()!.Length, 1, 100);
+        var package = Assert.Single(server.GetProperty("packages").EnumerateArray());
+        Assert.Equal("oci", package.GetProperty("registryType").GetString());
+        Assert.Equal($"ghcr.io/graf3x/unifi-mcp:{ReleaseVersion()}", package.GetProperty("identifier").GetString());
+        Assert.False(package.TryGetProperty("version", out _)); // an OCI package carries its tag in the identifier
+        var transport = package.GetProperty("transport");
+        Assert.Equal("streamable-http", transport.GetProperty("type").GetString());
+        Assert.Equal("http://localhost:7420/mcp", transport.GetProperty("url").GetString());
+        var auth = Assert.Single(transport.GetProperty("headers").EnumerateArray());
+        Assert.Equal("Authorization", auth.GetProperty("name").GetString());
+        Assert.True(auth.GetProperty("isSecret").GetBoolean());
+        // A client fills {NAME} in a header's value from that header's own variables, not from the environment.
+        var placeholders = Regex.Matches(auth.GetProperty("value").GetString()!, @"\{(\w+)\}").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(["MCP_LAN_ACCESS_TOKEN"], placeholders);
+        var variable = auth.GetProperty("variables").GetProperty("MCP_LAN_ACCESS_TOKEN");
+        Assert.True(variable.GetProperty("isSecret").GetBoolean());
+        Assert.True(variable.GetProperty("isRequired").GetBoolean());
+
+        var env = package.GetProperty("environmentVariables").EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!);
+        Assert.Equal(["MCP_LAN_ACCESS_TOKEN", "MCP_LAN_LISTEN", "UNIFI_API_KEY", "UNIFI_CERT_SHA256", "UNIFI_URL"], env.Keys.Order(StringComparer.Ordinal));
+        Assert.All(env.Keys, n => Assert.Contains(n, Settings.EnvironmentNames));
+        foreach (var secret in new[] { "UNIFI_API_KEY", "MCP_LAN_ACCESS_TOKEN" })
+            Assert.True(env[secret].TryGetProperty("isSecret", out var s) && s.GetBoolean(), $"{secret} must be marked secret");
+        // The listener inside the container and the published port are the same port.
+        Assert.Equal("http://0.0.0.0:7420", env["MCP_LAN_LISTEN"].GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void The_registry_entry_never_publishes_the_port_beyond_loopback()
+    {
+        // The LAN listener is plain HTTP with full access to the tools: a one-line install must not put it on the network.
+        var package = ServerJson().GetProperty("packages")[0];
+        var args = package.GetProperty("runtimeArguments").EnumerateArray().ToList();
+        var published = args.Where(a => a.GetProperty("name").GetString() is "-p" or "--publish").Select(a => a.GetProperty("value").GetString()!).ToList();
+        Assert.NotEmpty(published);
+        Assert.All(published, p => Assert.Matches(@"^(127\.0\.0\.1|\[::1\]):\d+:\d+$", p));
+        Assert.Contains("127.0.0.1:7420:7420", published);
+        // Nor any other way to the network: no host networking, no publish-all, no unnamed -p in a value.
+        var all = string.Join(' ', args.Select(a => a.GetRawText()));
+        foreach (var flag in new[] { "--network", "--net", "-P", "--publish-all" })
+            Assert.DoesNotContain($"\"{flag}\"", all);
+        Assert.DoesNotContain("0.0.0.0:7420:", all);
+        Assert.DoesNotContain("\"7420:7420\"", all);
+        Assert.False(ServerJson().TryGetProperty("remotes", out _), "the owner chose no templated remote");
+    }
+
+    [Fact]
+    public void Every_image_also_starts_as_the_registry_listing_runs_it()
+    {
+        // server.json runs the image with a plain docker run: its own user, no mounts. The image must start like that.
+        var jobs = Jobs();
+        foreach (var job in new[] { jobs["image-check"], jobs.Single(j => j.Key != "image-check" && j.Value.Contains("tools/image-gate.sh")).Value })
+            Assert.Contains("tools/registry-gate.sh", job);
+        var gate = File.ReadAllText(Path.Combine(Root, "tools", "registry-gate.sh"));
+        Assert.DoesNotContain(" -v ", gate);
+        Assert.DoesNotContain("--user", gate);
+        Assert.Contains("server.json", gate); // the port and listener come from the listing itself
+        Assert.Contains("-p \"127.0.0.1:", gate);
+        Assert.Contains(".transport.headers[]", gate); // the Authorization header as the listing writes it
+        Assert.Equal(2, Regex.Matches(gate, @"curl -s --max-time \d+ ").Count); // a probe that hangs fails instead
+        Assert.DoesNotMatch(@"curl [^\n]*\|\| true", gate); // and its exit status counts, not only the status line
+        var dockerfile = File.ReadAllText(Path.Combine(Root, "Dockerfile"));
+        var defaults = new Settings();
+        foreach (var folder in new[] { Path.GetDirectoryName(defaults.Listen["unix:".Length..])!, Path.GetDirectoryName(defaults.PublicListen!["unix:".Length..])!, "/data" })
+            Assert.Matches($@"(?m)^RUN mkdir -p [^\n]*{Regex.Escape(folder.Replace('\\', '/'))}(\s|$)", dockerfile);
+        Assert.Contains("chown \"$APP_UID\"", dockerfile);
+        if (Bash() is not { } bash) return;
+        var (code, _, err) = Run(bash, Root, "-n", Path.Combine(Root, "tools", "registry-gate.sh").Replace('\\', '/'));
+        Assert.True(code == 0, err);
+    }
+
+    // ---- Release jobs: GitHub release, signed SBOM and provenance, registry ---------------------------------------------
+
+    [Fact]
+    public void The_github_release_runs_after_promote_with_contents_write_only()
+    {
+        var job = Jobs().Single(j => j.Value.Contains("gh release create"));
+        Assert.Contains("promote", Needs(job.Value));
+        Assert.Equal(["contents: write"], Permissions(job.Value));
+        Assert.Contains("CHANGELOG.md", job.Value);
+        Assert.Contains("--prerelease", job.Value); // a hyphenated version
+        Assert.Contains("*-*", job.Value);
+    }
+
+    [Fact]
+    public void Attestations_run_only_in_promote_after_the_digest_check_and_only_on_the_gated_digest()
+    {
+        var jobs = Jobs();
+        var promote = jobs.Single(j => j.Value.Contains("imagetools create"));
+        Assert.All(jobs.Where(j => j.Key != promote.Key), j =>
+        {
+            Assert.DoesNotContain("actions/attest", j.Value);
+            Assert.DoesNotContain("sbom-action", j.Value);
+            Assert.DoesNotContain("attestations: write", j.Value);
+        });
+        var text = promote.Value;
+        var create = text.IndexOf("imagetools create", StringComparison.Ordinal);
+        var check = text.IndexOf("--format '{{json .Manifest}}'", StringComparison.Ordinal);
+        Assert.True(create >= 0 && check > create, "promote must check the tag's index digest after imagetools create");
+        Assert.Contains("needs.image.outputs.digest", text[create..check]);
+        var sbom = text.IndexOf("anchore/sbom-action@", StringComparison.Ordinal);
+        var attests = Regex.Matches(text, @"actions/attest@").Select(m => m.Index).ToList();
+        Assert.True(sbom > check, "the SBOM is made after the digest check");
+        Assert.Equal(2, attests.Count); // provenance, and the SBOM
+        Assert.All(attests, i => Assert.True(i > check, "attestation runs after the digest check"));
+        Assert.Equal(2, Regex.Matches(text, @"(?m)^\s+subject-digest: \$\{\{ needs\.image\.outputs\.digest \}\}\s*$").Count);
+        Assert.DoesNotMatch(@"subject-digest: (?!\$\{\{ needs\.image\.outputs\.digest \}\})", text);
+        Assert.Contains("image: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}", text);
+        Assert.Contains("sbom-path:", text);
+        Assert.Contains("push-to-registry: false", text);
+        Assert.Equal(["artifact-metadata: write", "attestations: write", "contents: read", "id-token: write", "packages: write"], Permissions(text).Order());
+    }
+
+    [Fact]
+    public void The_registry_listing_publishes_after_promote_with_a_verified_publisher()
+    {
+        var job = Jobs().Single(j => j.Value.Contains("mcp-publisher publish"));
+        Assert.Contains("promote", Needs(job.Value));
+        Assert.Equal(["contents: read", "id-token: write"], Permissions(job.Value).Order());
+        Assert.Contains("sigstore/cosign-installer@", job.Value);
+        Assert.Contains("tools/mcp-publisher.sh", job.Value);
+        Assert.True(job.Value.IndexOf("login github-oidc", StringComparison.Ordinal) is var login && login > 0
+                    && login < job.Value.IndexOf("mcp-publisher publish", StringComparison.Ordinal));
+        var installer = File.ReadAllText(Path.Combine(Root, "tools", "mcp-publisher.sh"));
+        Assert.Contains("cosign verify-blob", installer);
+        Assert.Contains("sha256sum -c", installer);
+        Assert.Matches(@"(?m)^version=v\d+\.\d+\.\d+$", installer); // pinned, never latest
+        Assert.Contains("--certificate-identity \"https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/$version\"", installer);
+        Assert.Contains("--certificate-oidc-issuer https://token.actions.githubusercontent.com", installer);
+    }
+
+    [Fact]
+    public void Only_the_release_jobs_get_a_token_that_writes_or_signs()
+    {
+        foreach (var (name, text) in Jobs())
+        {
+            var writes = Permissions(text).Where(p => p.EndsWith(": write", StringComparison.Ordinal)).ToList();
+            if (writes.Count == 0) continue;
+            Assert.True(Needs(text).Contains("promote") || name is "image" or "promote", $"{name} asks for {string.Join(", ", writes)}");
+        }
+    }
+
+    [Fact]
+    public void The_docs_show_how_to_verify_both_attestations()
+    {
+        // A tag can be republished between the check and the pull, so the docs resolve it to a digest once, verify that
+        // digest, and run that same digest.
+        const string Resolve = "docker buildx imagetools inspect ghcr.io/graf3x/unifi-mcp:<version> --format '{{.Manifest.Digest}}'";
+        const string Provenance = "gh attestation verify \"oci://ghcr.io/graf3x/unifi-mcp@$digest\"";
+        const string Sbom = "--predicate-type https://spdx.dev/Document/v2.3";
+        foreach (var text in new[] { File.ReadAllText(Path.Combine(Root, "SECURITY.md")), System.Net.WebUtility.HtmlDecode(PartText("updating")) })
+        {
+            Assert.Contains(Resolve, text);
+            Assert.Equal(2, Regex.Matches(text, Regex.Escape(Provenance + " -R Graf3x/unifi-mcp")).Count);
+            Assert.Contains(Sbom, text);
+            // -R alone accepts any attestation from this repository: both also pin the release workflow and the tag.
+            Assert.Equal(2, Regex.Matches(text, @"--signer-workflow Graf3x/unifi-mcp/\.github/workflows/image\.yml --source-ref refs/tags/v<version>").Count);
+            Assert.Matches(@"set `?image:`? to `?ghcr\.io/graf3x/unifi-mcp@<digest>", text); // run the digest you verified
+            // Each step runs only after the one before passed, so a digest is printed only once both checks pass.
+            Assert.Contains(Resolve + ") &&\n", text);
+            Assert.Single(Regex.Matches(text, @"--source-ref refs/tags/v<version> &&\n"));
+            Assert.Contains(Sbom + " &&\necho \"Verified: $digest\"", text);
+            // A pinned digest never moves, so every upgrade repeats the check and sets image: before pulling.
+            Assert.Contains("repeat these\nsteps for each new release", text.Replace("\r\n", "\n"));
+        }
+    }
+
+    /// <summary>A job's permissions, one "name: level" each.</summary>
+    private static List<string> Permissions(string job)
+    {
+        var m = Regex.Match(job, @"(?m)^    permissions:[ ]*\n((?:      (?:[\w-]+: \w+|\#.*)[ ]*(?:\n|$))+)");
+        return m.Success ? Regex.Matches(m.Groups[1].Value, @"(?m)^ +([\w-]+: \w+)[ ]*$").Select(x => x.Groups[1].Value).ToList() : [];
+    }
+
     // ---- Operator docs -----------------------------------------------------------------------------------------------
 
     private static readonly SetupGuide Guide = new(File.ReadAllText(Path.Combine(Root, "README.md")), new Settings());

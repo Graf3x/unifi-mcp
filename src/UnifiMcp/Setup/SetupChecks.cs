@@ -97,7 +97,7 @@ public sealed class TlsCertificateProbe : ICertificateProbe
 /// TLS handshake, the API's /v1/info and site list, and the public /healthz through the tunnel. No answer carries a
 /// secret; the API key, tokens and keys are reported as set or not set.
 /// </summary>
-public sealed class SetupChecks(Settings settings, UnifiClient client, ConnectorState connector, ICertificateProbe probe,
+public sealed class SetupChecks(Settings settings, UnifiClient client, ConnectorState connector, ICertificateProbe probe, ConsoleVersion consoleVersion,
     [FromKeyedServices(SetupChecks.OutboundKey)] HttpMessageHandler outbound)
 {
     public const string OutboundKey = "setup-outbound";
@@ -115,6 +115,8 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
     private const string Guide4 = "guide-4-claude-code-across-your-lan";
 
     private readonly HttpClient _outbound = new(outbound, disposeHandler: false) { Timeout = TunnelTimeout };
+
+    private string DocumentVersion => consoleVersion.Document;
 
     private int Guide => SetupGuide.GuideOf(settings);
     private string ConsoleAnchor => Guide == 1 ? Guide1 : ConsoleValues;
@@ -198,24 +200,26 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             return new("apikey", CheckStatus.Blocked, "Waiting for a certificate pin.", "The key is never sent to a console whose certificate hasn't been checked.");
         try
         {
-            var r = await client.SendAsync(HttpMethod.Get, "/v1/info", null, ct);
-            if (r.Status is 401 or 403)
-                return new("apikey", CheckStatus.Fail, $"The console refused the key ({r.Status}).",
+            var r = await consoleVersion.ReadAsync(ct);
+            if (r.Refused)
+                return new("apikey", CheckStatus.Fail, r.Failure!,
                     "It may have been deleted or mistyped. Create a new one under Settings, Control Plane, Integrations, set UNIFI_API_KEY to it and restart the server.",
                     BeforeYouStart);
-            if (!r.Ok)
-                return new("apikey", CheckStatus.Fail, $"The console answered {r.Status} to /v1/info.",
-                    "UNIFI_URL may point at something other than a UniFi console, or its Network application isn't running.", ConsoleAnchor);
-            var version = System.Text.Json.JsonDocument.Parse(r.Body).RootElement.TryGetProperty("applicationVersion", out var v) ? v.GetString() : null;
-            return new("apikey", CheckStatus.Ok, version is null ? "Accepted." : $"Accepted by UniFi Network {version}.");
+            if (!r.Read)
+                return new("apikey", CheckStatus.Fail, r.Failure!,
+                    r.Status is >= 200 and < 300 ? null : "UNIFI_URL may point at something other than a UniFi console, or its Network application isn't running.", ConsoleAnchor);
+            if (r.Version is null) return new("apikey", CheckStatus.Ok, "Accepted.");
+            return r.Warning is { } newer
+                ? new("apikey", CheckStatus.Warn, $"Accepted by UniFi Network {r.Version}, newer than the API document ({DocumentVersion}).", newer)
+                : new("apikey", CheckStatus.Ok, $"Accepted by UniFi Network {r.Version}.");
         }
         catch (UnifiError e) when (IsCertificate(e))
         {
             return new("apikey", CheckStatus.Blocked, "Waiting on the certificate check.");
         }
-        catch (Exception e) when (e is UnifiError or System.Text.Json.JsonException)
+        catch (UnifiError e)
         {
-            return new("apikey", CheckStatus.Fail, e is UnifiError ? e.Message : "The console's answer to /v1/info was not JSON.", null, ConsoleAnchor);
+            return new("apikey", CheckStatus.Fail, e.Message, null, ConsoleAnchor);
         }
     }
 

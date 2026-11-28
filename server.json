@@ -1,0 +1,76 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Graf3x/unifi-mcp",
+  "title": "UniFi Network",
+  "description": "Diagnostics and owner-approved changes for one UniFi Network console, over its local API.",
+  "version": "0.11.0",
+  "repository": {
+    "url": "https://github.com/Graf3x/unifi-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/Graf3x/unifi-mcp",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/graf3x/unifi-mcp:0.11.0",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "-p",
+          "value": "127.0.0.1:7420:7420",
+          "description": "Publishes the token-only listener on this machine's loopback address only."
+        }
+      ],
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://localhost:7420/mcp",
+        "headers": [
+          {
+            "name": "Authorization",
+            "description": "Bearer and the MCP_LAN_ACCESS_TOKEN value.",
+            "value": "Bearer {MCP_LAN_ACCESS_TOKEN}",
+            "isRequired": true,
+            "isSecret": true,
+            "variables": {
+              "MCP_LAN_ACCESS_TOKEN": {
+                "description": "The same token as the MCP_LAN_ACCESS_TOKEN setting.",
+                "isRequired": true,
+                "isSecret": true
+              }
+            }
+          }
+        ]
+      },
+      "environmentVariables": [
+        {
+          "name": "UNIFI_URL",
+          "description": "The console's address as the container reaches it, e.g. https://192.168.1.1.",
+          "isRequired": true
+        },
+        {
+          "name": "UNIFI_API_KEY",
+          "description": "An API key from UniFi Network, Settings, Control Plane, Integrations. It is console-wide.",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "UNIFI_CERT_SHA256",
+          "description": "The console's public key SHA-256: empty at first, then the value the README's Before you start shows how to confirm.",
+          "isRequired": false
+        },
+        {
+          "name": "MCP_LAN_LISTEN",
+          "description": "The token-only listener inside the container. The -p argument decides who reaches it.",
+          "value": "http://0.0.0.0:7420"
+        },
+        {
+          "name": "MCP_LAN_ACCESS_TOKEN",
+          "description": "The listener's token, at least 32 characters, e.g. from openssl rand -hex 32.",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

@@ -11,6 +11,14 @@ _Avoid_: network (a site holds many networks), location
 **Integration API**:
 The console's official, documented API. Everything the server changes goes through it.
 
+**API document**:
+The pinned OpenAPI description of the Integration API that the server is built on, with its own version. The operations the server offers are the ones it lists.
+_Avoid_: spec, schema
+
+**Console version**:
+The UniFi Network application version the console reports. It is newer than the API document when its major.minor is higher, and then the console has operations and fields the server does not know; a newer patch does not count.
+_Avoid_: firmware (UniFi OS and each device have their own), controller version
+
 **Internal API**:
 The undocumented API behind the console's own web interface. The server only reads from it, slowly and with short-lived caching, because it answers what the Integration API cannot.
 _Avoid_: private API, legacy API

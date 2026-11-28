@@ -13,7 +13,7 @@ namespace UnifiMcp;
 /// protected so one failure is reported and the rest still run. They state plainly what this API version cannot show.
 /// </summary>
 [McpServerToolType]
-public sealed class FaqTools(UnifiClient console, ConsoleReads reads)
+public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVersion consoleVersion)
 {
     /// <summary>A network from the list; <see cref="Details"/> is null when its details could not be read, so its subnet is unknown.</summary>
     private sealed record Net(string Name, int Vlan, IPAddress? Host, int Prefix, JsonElement? Details);
@@ -178,8 +178,11 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads)
         CancellationToken ct = default) => Answer.RunAsync(async a =>
     {
         var id = (await console.FindSiteAsync(siteId, ct)).Id;
-        var info = await a.Step("Console", () => console.GetJsonAsync("/v1/info", ct));
-        if (info is { } i) a.Line($"Application version {TextOrNull(i, "applicationVersion")}.").Line();
+        if (await a.Step("Console", () => consoleVersion.ReadAsync(ct)) is { } reading)
+        {
+            foreach (var line in consoleVersion.ConsoleLines(reading)) a.Line(line);
+            a.Line();
+        }
 
         var devices = await a.Step("Devices", () => console.GetAllAsync($"/v1/sites/{id}/devices", ct));
         if (devices is not null)

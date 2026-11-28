@@ -30,7 +30,10 @@ public class DiagnosticTests
          "uplink":{"type":"wire","uplink_device_name":"Core Switch","uplink_mac":"aa:00:00:00:00:03","uplink_remote_port":1,"speed":1000,"full_duplex":true,"rx_errors":0,"tx_errors":0} }
         """;
 
-    private const string OfflineAp = """{"_id":"d2","mac":"aa:00:00:00:00:02","type":"uap","model":"U6M","name":"Garage AP","state":0,"radio_table_stats":[]}""";
+    private const string OfflineAp = """
+        {"_id":"d2","mac":"aa:00:00:00:00:02","type":"uap","model":"U6M","name":"Garage AP","state":0,"is_access_point":true,
+        "radio_table":[{"name":"wifi0","radio":"ng"},{"name":"wifi1","radio":"na"}],"radio_table_stats":[]}
+        """;
 
     private const string Switch = """
         {"_id":"d3","mac":"aa:00:00:00:00:03","type":"usw","model":"US24","name":"Core Switch","state":1,"ip":"192.168.1.2","version":"7.4.1",
@@ -331,6 +334,26 @@ public class DiagnosticTests
         Assert.Contains("**Not online (1):** Garage AP (U6M, offline)", text); // offline AP called out, with its state
         Assert.Contains("2 neighbour", text); // two strong networks share channel 6; the -91 one is too weak to count
         NoSecrets(text);
+    }
+
+    [Fact]
+    public async Task Wifi_health_counts_only_access_points_as_access_points()
+    {
+        // A smart plug or PDU reports type "uap" too, but is_access_point false: it is no AP, online or not.
+        const string Plug = """{"_id":"d5","mac":"aa:00:00:00:00:05","type":"uap","model":"UP1","name":"Desk Plug","state":0,"is_access_point":false}""";
+        const string OnlinePlug = """{"_id":"d6","mac":"aa:00:00:00:00:06","type":"uap","model":"UP1","name":"Shelf Plug","state":1,"is_access_point":false,"radio_table":[]}""";
+        // A console that reports neither is_access_point nor any radio table: type alone decides.
+        const string Bare = """{"_id":"d7","mac":"aa:00:00:00:00:07","type":"uap","model":"UAP","name":"Old AP","state":0}""";
+        // An AP still adopting can say is_access_point true before it has any radio table: it is an AP all the same.
+        const string Adopting = """{"_id":"d8","mac":"aa:00:00:00:00:08","type":"uap","model":"U7P","name":"New AP","state":0,"is_access_point":true}""";
+        await using var h = await StartAsync();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(Ap, OfflineAp, Plug, OnlinePlug, Bare, Adopting, Switch, Gateway));
+        var (text, isError) = await h.CallAsync("wifi_health_faq");
+        Assert.False(isError, text);
+        Assert.Contains("## Radios: 1 access point(s) online", text);
+        Assert.Contains("Hall AP", text);
+        Assert.Contains("**Not online (3):** Garage AP (U6M, offline), Old AP (UAP, offline), New AP (U7P, offline)", text);
+        Assert.DoesNotContain("Plug", text);
     }
 
     // --- client_diagnostics_faq -------------------------------------------------------------------------------------

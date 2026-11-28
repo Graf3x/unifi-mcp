@@ -9,9 +9,10 @@ namespace UnifiMcp;
 /// <summary>Builds the server: Unix socket or dev listener, Tailscale-User-Login caller identity, stateless MCP over HTTP.</summary>
 public static class McpHost
 {
-    public const string Instructions =
-        """
-        You are talking to a UniFi Network console through its official API (v11.0.97), plus read-only diagnostics from its internal API. Treat it as sensitive.
+    /// <summary>What every client is told first; <paramref name="apiVersion"/> is the pinned document's version.</summary>
+    public static string Instructions(string apiVersion) =>
+        $"""
+        You are talking to a UniFi Network console through its official API (v{apiVersion}), plus read-only diagnostics from its internal API. Treat it as sensitive.
 
         Conventions:
         - Call getting_started first: it says whether the server is configured and whether writes are on.
@@ -47,6 +48,7 @@ public static class McpHost
         builder.Services.AddSingleton(new UnifiClient(settings, new ConsoleTransport(settings, unifi)));
         builder.Services.AddSingleton(sp => new ConsoleReads(sp.GetRequiredService<UnifiClient>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(catalog);
+        builder.Services.AddSingleton<ConsoleVersion>();
         builder.Services.AddSingleton(writes);
         // Reads share one tool; each write is its own destructive tool, listed only when writes are on (and, with
         // UNIFI_WRITE_TOOLS, only the ones named). Registered as services (which the MCP server collects) so they get the
@@ -85,8 +87,8 @@ public static class McpHost
                 {
                     Name = "unifi-network",
                     Title = "UniFi Network",
-                    Description = "The UniFi Network API (v11.0.97) for this home network: read-only unless the owner enables writes.",
-                    Version = typeof(McpHost).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
+                    Description = $"The UniFi Network API (v{catalog.Version}) for this home network: read-only unless the owner enables writes.",
+                    Version = Versions.Server,
                     // What Claude shows in its connector list. The icons are served on the public listener (Task 8).
                     WebsiteUrl = publicBase,
                     Icons = publicBase is null ? null :
@@ -96,7 +98,7 @@ public static class McpHost
                         new() { Source = $"{publicBase}/mcp/icon-32.png", MimeType = "image/png", Sizes = ["32x32"] },
                     ],
                 };
-                o.ServerInstructions = Instructions;
+                o.ServerInstructions = Instructions(catalog.Version);
             })
             .WithHttpTransport(o => o.Stateless = true)
             // Who ran which tool, for every tool; arguments are never logged.
