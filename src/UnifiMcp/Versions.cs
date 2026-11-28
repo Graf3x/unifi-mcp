@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace UnifiMcp;
@@ -36,36 +37,81 @@ public static partial class Versions
 }
 
 /// <summary>
-/// The console's version as tools last read it, for getting_started (which never calls the console), and the one
-/// warning in the log the first time it is newer than the API document.
+/// One read of the console's version from /v1/info. <see cref="Read"/> when the console answered with JSON, even one
+/// without a usable version; otherwise <see cref="Failure"/> says why, in words the setup page shows as they are.
 /// </summary>
-public sealed class ConsoleVersion(OpenApiCatalog catalog, ILogger<ConsoleVersion> log)
+/// <param name="Status">The HTTP status of the answer, or 0 for <see cref="NoAnswer"/>.</param>
+/// <param name="Version">The application version, or null when the answer named none.</param>
+/// <param name="Warning">The warning when the version is a newer major.minor than the API document's.</param>
+/// <param name="Failure">Why there is no version, or null for a read.</param>
+public sealed record ConsoleReading(int Status, string? Version, string? Warning, string? Failure)
 {
-    private int _warned;
+    public bool Read => Failure is null;
+
+    /// <summary>The console refused the API key.</summary>
+    public bool Refused => Status is 401 or 403;
+
+    /// <summary>A reading for a caller that caught the <see cref="UnifiError"/> of a request that got no answer.</summary>
+    public static ConsoleReading NoAnswer(string reason) => new(0, null, null, reason);
+}
+
+/// <summary>
+/// The console version: reads /v1/info for every tool and the setup page, keeps the last good reading for
+/// getting_started (which never calls the console), logs one warning for each console version newer than the API
+/// document, and writes the version lines the tools show.
+/// </summary>
+public sealed class ConsoleVersion(UnifiClient client, OpenApiCatalog catalog, ILogger<ConsoleVersion> log)
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _warned = new(StringComparer.Ordinal);
 
     /// <summary>The pinned API document's version.</summary>
     public string Document => catalog.Version;
 
-    /// <summary>The version last read from /v1/info, or null before any tool has read it.</summary>
-    public string? Seen { get; private set; }
+    /// <summary>The last good reading, or null before any has been made. A failed read leaves it in place.</summary>
+    public ConsoleReading? Last { get; private set; }
 
-    /// <summary>Records a version read from /v1/info and returns the warning when it is too new for the document.</summary>
-    public string? Observe(string? version)
+    /// <summary>
+    /// Reads /v1/info. Any answer is one reading; a request that gets no answer (certificate, timeout, unreachable)
+    /// throws <see cref="UnifiError"/>, as every read does.
+    /// </summary>
+    public async Task<ConsoleReading> ReadAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(version)) return null;
-        Seen = version;
+        var r = await client.SendAsync(HttpMethod.Get, "/v1/info", null, ct);
+        if (r.Status is 401 or 403) return new(r.Status, null, null, $"The console refused the key ({r.Status}).");
+        if (!r.Ok) return new(r.Status, null, null, $"The console answered {r.Status} to /v1/info.");
+        JsonElement root;
+        try { root = JsonDocument.Parse(r.Body).RootElement; }
+        catch (JsonException) { return new(r.Status, null, null, "The console's answer to /v1/info was not JSON."); }
+
+        var version = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("applicationVersion", out var v)
+                      && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())
+            ? v.GetString()
+            : null;
         var newer = Versions.ConsoleNewer(catalog.Version, version);
-        if (newer is not null && Interlocked.Exchange(ref _warned, 1) == 0)
-            log.LogWarning("{Warning}", newer);
-        return newer;
+        if (newer is not null && _warned.TryAdd(version!, true)) log.LogWarning("{Warning}", newer);
+        var reading = new ConsoleReading(r.Status, version, newer, null);
+        Last = reading;
+        return reading;
     }
 
-    /// <summary>The three versions as markdown list items, with a Warn item when the console is too new.</summary>
-    public IEnumerable<string> Lines(string? console)
+    /// <summary>The server's, the API document's and the console's versions as markdown list items; null is not read yet.</summary>
+    public IEnumerable<string> Lines(ConsoleReading? reading)
     {
         yield return $"- Server: unifi-mcp {Versions.Server}";
         yield return $"- API document: UniFi Network API {catalog.Version}";
-        yield return console is null ? "- Console: not read yet (unifi_status reads it)" : $"- Console: UniFi Network {console}";
-        if (Versions.ConsoleNewer(catalog.Version, console) is { } newer) yield return $"- Warn: {newer}";
+        foreach (var line in ConsoleLines(reading)) yield return line;
+    }
+
+    /// <summary>The console's line alone, with a Warn line when it is newer than the API document.</summary>
+    public IEnumerable<string> ConsoleLines(ConsoleReading? reading)
+    {
+        yield return reading switch
+        {
+            null => "- Console: not read yet (unifi_status reads it)",
+            { Read: false } => $"- Console: could not read it: {reading.Failure}",
+            { Version: null } => "- Console: UniFi Network (version not reported)",
+            _ => $"- Console: UniFi Network {reading.Version}",
+        };
+        if (reading?.Warning is { } newer) yield return $"- Warn: {newer}";
     }
 }

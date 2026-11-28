@@ -18,7 +18,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 - `unifi_status`, `getting_started` and the setup page show three versions: the server's, the pinned API document's and
   the console's (`getting_started` shows the one a tool last read, since it never calls the console). When the console
-  runs a newer major or minor version than the document, the server logs one warning, and `unifi_status`, the setup
+  runs a newer major or minor version than the document, the server logs one warning for each such version, and `unifi_status`, the setup
   page's API key check and `network_health_faq` show a Warn line naming both. A newer patch is not flagged. The API
   document's version now comes from the document itself instead of being written into the server's instructions.
 
@@ -27,6 +27,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `unifi_status` no longer fails when the console's `/v1/info` answer names no version, and `network_health_faq` no
+  longer prints an empty "Application version ." for it: both say the version was not reported. When the version
+  cannot be read, `unifi_status` says why on the console's line; when only the default site lookup fails, the versions
+  stay and the site's line says why.
 - `wifi_health_faq` no longer counts USP Plugs or the PDU as access points. They report the AP device type too, so
   they showed in the "Not online" list. A device now counts when it has radios (and `is_access_point`, where the console
   sends it); the type alone decides only for a console that sends neither.

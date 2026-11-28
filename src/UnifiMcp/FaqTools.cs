@@ -178,12 +178,9 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         CancellationToken ct = default) => Answer.RunAsync(async a =>
     {
         var id = (await console.FindSiteAsync(siteId, ct)).Id;
-        var info = await a.Step("Console", () => console.GetJsonAsync("/v1/info", ct));
-        if (info is { } i)
+        if (await a.Step("Console", () => consoleVersion.ReadAsync(ct)) is { } reading)
         {
-            var version = TextOrNull(i, "applicationVersion");
-            a.Line($"Application version {version}.");
-            if (consoleVersion.Observe(version) is { } newer) a.Line($"Warn: {newer}");
+            foreach (var line in consoleVersion.ConsoleLines(reading)) a.Line(line);
             a.Line();
         }
 

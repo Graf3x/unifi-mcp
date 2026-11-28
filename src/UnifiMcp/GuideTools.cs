@@ -17,7 +17,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
         sb.AppendLine("# UniFi Network MCP").AppendLine();
         sb.AppendLine(StateLine()).AppendLine();
         sb.AppendLine("## Versions");
-        foreach (var line in consoleVersion.Lines(consoleVersion.Seen)) sb.AppendLine(line);
+        foreach (var line in consoleVersion.Lines(consoleVersion.Last)) sb.AppendLine(line);
         sb.AppendLine();
         sb.AppendLine("## Start here");
         sb.AppendLine("- `who_is_on_network_faq`: clients grouped by network.");
@@ -58,21 +58,21 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
         var sb = new StringBuilder(StateLine()).AppendLine();
         if (settings.Missing().Count > 0)
         {
-            foreach (var line in consoleVersion.Lines(null).SkipLast(1)) sb.AppendLine(line);
+            foreach (var line in consoleVersion.Lines(null)) sb.AppendLine(line);
             return sb.ToString();
         }
+        ConsoleReading reading;
+        try { reading = await consoleVersion.ReadAsync(ct); }
+        catch (Exception e) when (e is UnifiError or UnifiNotConfigured) { reading = ConsoleReading.NoAnswer(e.Message); }
+        foreach (var line in consoleVersion.Lines(reading)) sb.AppendLine(line);
+        if (!reading.Read) return sb.ToString();
         try
         {
-            var info = await client.GetJsonAsync("/v1/info", ct);
-            var version = info.GetProperty("applicationVersion").GetString();
-            consoleVersion.Observe(version);
-            foreach (var line in consoleVersion.Lines(version)) sb.AppendLine(line);
             sb.AppendLine($"- Default site '{settings.Site}': {(await client.FindSiteAsync(null, ct)).Id}");
         }
         catch (Exception e) when (e is UnifiError or UnifiNotConfigured or KeyNotFoundException)
         {
-            foreach (var line in consoleVersion.Lines(null).SkipLast(1)) sb.AppendLine(line);
-            sb.AppendLine($"- Could not query the console: {e.Message}");
+            sb.AppendLine($"- Default site '{settings.Site}': could not find it: {e.Message}");
         }
         return sb.ToString();
     }

@@ -334,7 +334,7 @@ public sealed class UpstreamBudgetTests : IDisposable
     {
         var console = Paged(_ => 50_000);
         var client = Client(console);
-        var result = await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth();
+        var result = await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth();
         var text = Text(result);
 
         // The sites, the console's version, and two lists each read to the item limit.
@@ -354,7 +354,7 @@ public sealed class UpstreamBudgetTests : IDisposable
         // 300 networks, each with its own detail read: more requests than one answer may make.
         var console = Paged(offset => 300);
         var client = Client(console);
-        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).WhoIsOnNetwork());
+        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).WhoIsOnNetwork());
 
         Assert.Equal(UpstreamBudget.MaxRequests, console.Requests);
         Assert.StartsWith("**Partial answer:**", text);
@@ -370,7 +370,7 @@ public sealed class UpstreamBudgetTests : IDisposable
         var pad = new string('p', (int)MiB);
         var console = Paged(_ => 50, perPage: 10, extra: $$""","pad":"{{pad}}" """);
         var client = Client(console);
-        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth());
+        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, OpenApiCatalog.Load(), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth());
 
         Assert.True(console.Served <= UpstreamBudget.MaxBytes + MiB, $"{console.Served} bytes");
         Assert.Contains("32 MB", text);
