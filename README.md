@@ -464,6 +464,14 @@ docker compose pull && docker compose up -d
 To build from your checkout instead of pulling the published image, uncomment `build: .` and `pull_policy: build` in
 `docker-compose.yml`, then `docker compose up -d --build`. For guide 1, `git pull` and run `dotnet run` again.
 
+To check a release image before you run it, with the GitHub CLI: the first command checks it was built by this
+repository's workflow from the tagged commit, the second checks its SBOM (what it contains) was signed the same way.
+
+```sh
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp --predicate-type https://spdx.dev/Document/v2.3
+```
+
 #### Moving the public socket to its own folder
 
 Guides 2 and 3 set up before this change put both sockets in `./run` and mounted all of it into the tunnel container,

@@ -78,6 +78,12 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   regenerated. Check out its branch, run the command in the header of `.github/dependabot.yml` (it hashes the files as
   git stores them, so a Windows checkout gives the same sums), then commit and push. Merge a .NET image update before
   the `dotnet-runtime` package update that needs it.
+- **Releases:** from a clean, current `main`, run `tools/release.sh X.Y.Z` in Git Bash. It turns the Unreleased
+  section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
+  source), `deploy/compose.yaml`, `server.json` and the Dockerfile label, regenerates `deploy/SHA256SUMS`, and commits
+  `chore: vX.Y.Z` on `release/vX.Y.Z`. It pushes nothing. Push it, merge its pull request, then tag the merge commit
+  `vX.Y.Z`: the tag builds, gates, tags and attests the image, makes the GitHub release from that CHANGELOG section and
+  lists `server.json` in the MCP Registry. `ReleaseTests` fail when the versions disagree.
 - **Commits:** short imperative subject with a type prefix, e.g. `fix(diagnostics): ...` or `docs: ...`.
 
 ## Pull requests

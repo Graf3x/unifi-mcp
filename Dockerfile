@@ -20,6 +20,10 @@ RUN dotnet publish src/UnifiMcp/UnifiMcp.csproj -c Release -a "$TARGETARCH" --se
 # The servicing patch the tests run on: never older than the ASP.NET packages in UnifiMcp.csproj (ReleaseTests checks),
 # and the same in deploy/Dockerfile. CI starts every build of this image with tools/image-gate.sh before it is published.
 FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+# The MCP Registry checks this label against server.json's name before it lists the image (ReleaseTests: byte for byte).
+LABEL io.modelcontextprotocol.server.name="io.github.Graf3x/unifi-mcp"
+# The release, for a local build too; tools/release.sh moves it with the csproj Version (ReleaseTests check they agree).
+LABEL org.opencontainers.image.version="0.11.0"
 ENV DOTNET_EnableDiagnostics=0
 WORKDIR /app
 COPY --from=build /app .

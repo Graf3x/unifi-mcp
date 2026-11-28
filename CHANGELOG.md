@@ -43,6 +43,17 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Maintenance
 
+- Releases: `tools/release.sh X.Y.Z` prepares a `chore: vX.Y.Z` branch (CHANGELOG section, every version, the checksums)
+  for the owner to push, and a test fails when the csproj Version, `deploy/compose.yaml`'s tag, the newest CHANGELOG
+  heading, `server.json` or the Dockerfile's version label disagree. A tag now also makes the GitHub release from its
+  CHANGELOG section (hyphenated versions as prereleases).
+- Every release image gets SLSA build provenance and a signed SPDX SBOM, attested for the exact index digest that
+  passed the gate, after a check that the version tag resolves to that digest. `gh attestation verify` checks both
+  (README, Updating; SECURITY.md).
+- The server is listed in the official MCP Registry as `io.github.Graf3x/unifi-mcp`: `server.json` describes the image
+  with its port published on loopback only, the image carries the registry's name label, and each release publishes
+  the listing with the workflow's own GitHub identity, using a pinned `mcp-publisher` whose checksum and signature are
+  checked. Pull requests run the registry's validation of `server.json`.
 - A test fails when a bump of the pinned API document misses a place that names it: exactly one
   `openapi/unifi-network-*.json`, the csproj's embedded resource, `deploy/Dockerfile`'s download and sha256 (which
   must match the committed file) and the README.

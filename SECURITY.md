@@ -7,6 +7,22 @@ unifi-mcp holds an API key to your network console, so security reports are take
 Only the latest release gets fixes. Update with `docker compose pull && docker compose up -d`, after a backup
 (README, [Backup and rollback](README.md#backup-and-rollback)).
 
+## Patch releases
+
+When a security fix, or a .NET servicing update that fixes a vulnerability, is merged into `main`, a patch release
+`vX.Y.(Z+1)` is tagged from `main` within 7 days. An in-scope vulnerability (below) also gets a GitHub Security
+Advisory on this repository, published with that release, naming the affected and fixed versions.
+
+## Verifying an image
+
+Every release image is attested for the exact digest that passed the release gate: SLSA build provenance (built by this
+repository's workflow, from the tagged commit) and an SPDX SBOM. With the GitHub CLI, check both before you run it:
+
+```sh
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp --predicate-type https://spdx.dev/Document/v2.3
+```
+
 ## Reporting a vulnerability
 
 Please report privately, not in a public issue: open the repository's **Security** tab and choose

@@ -5,6 +5,10 @@
 # digest only, runs the same gate on that exact digest on both architectures, and only then tags it <version>,
 # <major>.<minor> and latest. A gate failure leaves an untagged digest that nothing points at. Uses only GITHUB_TOKEN.
 # A prerelease tag (a hyphen in it, e.g. v1.2.3-rc.1) gets only its own version and leaves latest alone.
+# After the tags, promote checks the version tag names the gated index digest itself, and only then attests that digest:
+# SLSA build provenance and an SPDX SBOM, stored with GitHub (gh attestation verify, SECURITY.md). Then release makes the
+# GitHub release from the version's CHANGELOG section, and registry lists server.json in the MCP Registry.
+# tools/release.sh prepares the version bump; nothing here pushes to a branch.
 # A new GHCR package starts private: make it public under the package's settings so others can pull without logging in.
 # ubuntu-24.04-arm is GitHub's hosted arm64 runner (public repositories); a private fork needs its own arm64 runner there.
 # Every action is pinned to a commit SHA, its tag as a comment; Dependabot (.github/dependabot.yml) keeps the pins current.
@@ -75,6 +79,18 @@ jobs:
       - run: bash tests/compose/socket-isolation.sh docker-compose.yml
       - run: bash tests/compose/socket-isolation.sh deploy/compose.yaml
 
+  # The registry's own check of server.json, so a listing that would be refused shows before a release.
+  server-json:
+    needs: test
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install mcp-publisher (pinned; checksum and signature checked)
+        run: bash tools/mcp-publisher.sh
+      - run: bin/mcp-publisher validate server.json
+
   image:
     needs: test
     if: startsWith(github.ref, 'refs/tags/v')
@@ -142,6 +158,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Attestations: a signing identity for this run, and where GitHub keeps them.
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - name: Image name (registry paths must be lower case)
         run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/unifi-mcp" >> "$GITHUB_ENV"
@@ -179,3 +199,94 @@ jobs:
           if [ -z "$gated" ]; then echo "no platform images under ${IMAGE}@${DIGEST}" >&2; exit 1; fi
           diff <(printf '%s\n' "$gated") <(printf '%s\n' "$tagged")
           echo "Tagged ${IMAGE}@${DIGEST}:"; jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON"
+      # Attestations are made for one digest; a user verifies by tag. So the version tag must resolve to that very index,
+      # not to an equivalent one, before anything is signed.
+      - name: The version tag is the gated index
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          version=$(jq -cr '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          manifest=$(docker buildx imagetools inspect "$version" --format '{{json .Manifest}}')
+          tagged=$(jq -r '.digest' <<< "$manifest")
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "$version resolves to $tagged, not the gated $DIGEST: nothing is attested" >&2
+            exit 1
+          fi
+          echo "$version is $DIGEST"
+      # SPDX 2.3, read from the gated index (Syft takes this runner's platform from it; both are built from one source).
+      - name: SBOM of the gated image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.image.outputs.digest }}
+          push-to-registry: false
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ needs.image.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: false
+
+  # The GitHub release for the tag, its notes the version's CHANGELOG section. A hyphenated version is a prerelease.
+  release:
+    needs: promote
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Release with this version's CHANGELOG section
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          notes=$(awk -v v="$version" '$0 == "## " v { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)
+          if [ -z "$(tr -d '[:space:]' <<< "$notes")" ]; then
+            echo "CHANGELOG.md has no entries under ## $version" >&2
+            exit 1
+          fi
+          printf '%s\n' "$notes" > release-notes.md
+          prerelease=()
+          case "$version" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file release-notes.md "${prerelease[@]}"
+
+  # Lists server.json in the official MCP Registry as io.github.Graf3x/unifi-mcp, signing in with this run's GitHub OIDC
+  # identity (no stored secret). The registry checks the image's io.modelcontextprotocol.server.name label, so the GHCR
+  # package must be public. Prereleases are not listed.
+  registry:
+    needs: promote
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Install mcp-publisher (pinned; checksum and signature checked)
+        run: bash tools/mcp-publisher.sh
+      - name: server.json names this release
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          listed=$(jq -r '.version' server.json)
+          if [ "$listed" != "${TAG#v}" ]; then echo "server.json says $listed, the tag $TAG" >&2; exit 1; fi
+      - name: Publish to the MCP Registry
+        run: |
+          set -euo pipefail
+          bin/mcp-publisher validate server.json
+          bin/mcp-publisher login github-oidc
+          bin/mcp-publisher publish server.json
