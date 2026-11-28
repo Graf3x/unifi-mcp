@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.12.0
+
 ### Added
 
 - `UNIFI_WRITE_TOOLS` limits which write tools exist when writes are on: an exact, comma or space separated list of
