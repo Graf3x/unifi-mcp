@@ -415,7 +415,10 @@ public sealed partial class ReleaseTests
         repo.Commit();
         var hooks = Path.Combine(repo.Dir, ".git", "hooks");
         Directory.CreateDirectory(hooks);
-        File.WriteAllText(Path.Combine(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n"); // the last step, git commit, fails
+        var hook = Path.Combine(hooks, "pre-commit");
+        File.WriteAllText(hook, "#!/bin/sh\nexit 1\n"); // the last step, git commit, fails
+        // Git runs a hook only when it is executable, which a new file is not outside Windows.
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         repo.Git("config", "core.hooksPath", ".git/hooks");
 
         var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
