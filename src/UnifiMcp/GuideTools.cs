@@ -58,7 +58,8 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
         var sb = new StringBuilder(StateLine()).AppendLine();
         if (settings.Missing().Count > 0)
         {
-            foreach (var line in consoleVersion.Lines(null)) sb.AppendLine(line);
+            foreach (var line in consoleVersion.Lines(ConsoleReading.NoAnswer("the server is not configured yet, so it does not call the console")))
+                sb.AppendLine(line);
             return sb.ToString();
         }
         ConsoleReading reading;

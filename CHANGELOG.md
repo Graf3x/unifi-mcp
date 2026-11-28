@@ -32,8 +32,9 @@ follow [Semantic Versioning](https://semver.org/).
   cannot be read, `unifi_status` says why on the console's line; when only the default site lookup fails, the versions
   stay and the site's line says why.
 - `wifi_health_faq` no longer counts USP Plugs or the PDU as access points. They report the AP device type too, so
-  they showed in the "Not online" list. A device now counts when it has radios (and `is_access_point`, where the console
-  sends it); the type alone decides only for a console that sends neither.
+  they showed in the "Not online" list. `is_access_point` now decides where the console sends it, so an AP still
+  adopting counts before it has a radio table; without it, a radio table decides, and the type only for a console that
+  sends neither.
 - `describe_operation` now fits under the answer limit for every operation. Twelve were cut off (the largest at 87,000
   characters, now 26,000 at most). A write now names the read that returns its result instead of repeating that
   schema, each variant shows only what it adds to the base, a schema used twice is shown once, and the JSON is compact.

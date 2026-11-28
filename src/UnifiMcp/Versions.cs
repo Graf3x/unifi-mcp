@@ -11,8 +11,17 @@ namespace UnifiMcp;
 /// </summary>
 public static partial class Versions
 {
-    /// <summary>This server's version, from the assembly the csproj Version stamps.</summary>
-    public static string Server { get; } = typeof(Versions).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    /// <summary>
+    /// This server's version as the csproj Version writes it, prerelease suffix included: the informational version, less
+    /// the build metadata (+commit) the SDK appends. The assembly version cannot hold a suffix such as -rc.1.
+    /// </summary>
+    public static string Server { get; } = Of(typeof(Versions).Assembly);
+
+    private static string Of(System.Reflection.Assembly assembly) =>
+        assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            is [System.Reflection.AssemblyInformationalVersionAttribute { InformationalVersion: { Length: > 0 } info }, ..]
+            ? info.Split('+')[0]
+            : assembly.GetName().Version?.ToString(3) ?? "0.0.0";
 
     /// <summary>
     /// The warning when <paramref name="console"/> is a newer major.minor than <paramref name="document"/>, naming both;

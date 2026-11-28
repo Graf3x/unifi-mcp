@@ -40,15 +40,17 @@ internal static class DeviceReading
     public static bool IsOnline(JsonElement device) => Text(device, "state") == "1";
 
     /// <summary>
-    /// An access point: a device with radios. USP Plugs and the PDU report type "uap" too, but is_access_point false and no
-    /// radio table. The type decides only for a console that sends neither is_access_point nor a radio table.
+    /// An access point. USP Plugs and the PDU report type "uap" too, but is_access_point false. is_access_point decides
+    /// when the console sends it, even for an AP with no radio table yet (one still adopting); without it, a radio table
+    /// does; with neither, the type.
     /// </summary>
     public static bool IsAccessPoint(JsonElement device)
     {
         bool Has(string name) => device.ValueKind == JsonValueKind.Object && device.TryGetProperty(name, out _);
-        if (!Has("is_access_point") && !Has("radio_table") && !Has("radio_table_stats")) return Text(device, "type") == "uap";
-        var radios = Items(device, "radio_table").Count > 0 || Items(device, "radio_table_stats").Count > 0;
-        return radios && (!Has("is_access_point") || Bool(device, "is_access_point"));
+        if (Has("is_access_point")) return Bool(device, "is_access_point");
+        if (Has("radio_table") || Has("radio_table_stats"))
+            return Items(device, "radio_table").Count > 0 || Items(device, "radio_table_stats").Count > 0;
+        return Text(device, "type") == "uap";
     }
 
     /// <summary>The device's state in words: online, offline, upgrading, …</summary>

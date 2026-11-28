@@ -337,20 +337,22 @@ public class DiagnosticTests
     }
 
     [Fact]
-    public async Task Wifi_health_counts_only_devices_with_radios_as_access_points()
+    public async Task Wifi_health_counts_only_access_points_as_access_points()
     {
-        // A smart plug or PDU reports type "uap" too, but is_access_point false and no radios: it is no AP, online or not.
+        // A smart plug or PDU reports type "uap" too, but is_access_point false: it is no AP, online or not.
         const string Plug = """{"_id":"d5","mac":"aa:00:00:00:00:05","type":"uap","model":"UP1","name":"Desk Plug","state":0,"is_access_point":false}""";
         const string OnlinePlug = """{"_id":"d6","mac":"aa:00:00:00:00:06","type":"uap","model":"UP1","name":"Shelf Plug","state":1,"is_access_point":false,"radio_table":[]}""";
         // A console that reports neither is_access_point nor any radio table: type alone decides.
         const string Bare = """{"_id":"d7","mac":"aa:00:00:00:00:07","type":"uap","model":"UAP","name":"Old AP","state":0}""";
+        // An AP still adopting can say is_access_point true before it has any radio table: it is an AP all the same.
+        const string Adopting = """{"_id":"d8","mac":"aa:00:00:00:00:08","type":"uap","model":"U7P","name":"New AP","state":0,"is_access_point":true}""";
         await using var h = await StartAsync();
-        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(Ap, OfflineAp, Plug, OnlinePlug, Bare, Switch, Gateway));
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(Ap, OfflineAp, Plug, OnlinePlug, Bare, Adopting, Switch, Gateway));
         var (text, isError) = await h.CallAsync("wifi_health_faq");
         Assert.False(isError, text);
         Assert.Contains("## Radios: 1 access point(s) online", text);
         Assert.Contains("Hall AP", text);
-        Assert.Contains("**Not online (2):** Garage AP (U6M, offline), Old AP (UAP, offline)", text);
+        Assert.Contains("**Not online (3):** Garage AP (U6M, offline), Old AP (UAP, offline), New AP (U7P, offline)", text);
         Assert.DoesNotContain("Plug", text);
     }
 

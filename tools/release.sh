@@ -39,7 +39,10 @@ if git show-ref --verify --quiet "refs/heads/${branch}"; then
   echo "The branch ${branch} already exists (an earlier preparation?). Delete it or release another version." >&2
   exit 1
 fi
+from=$(git rev-parse --abbrev-ref HEAD)
 git switch -q -c "$branch"
+# A step below that fails leaves half-made edits on the new branch, and the next run would refuse it: say how to undo.
+trap 'echo "Stopped partway on ${branch}. To start again: git reset -q --hard && git switch -q ${from} && git branch -D ${branch}" >&2' ERR
 
 # CHANGELOG: the Unreleased entries become this version's section, under a new, empty Unreleased.
 awk -v v="$version" '!done && $0 == "## Unreleased" { print; print ""; print "## " v; done = 1; next } { print }' CHANGELOG.md > CHANGELOG.md.new

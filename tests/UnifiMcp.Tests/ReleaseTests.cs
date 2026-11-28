@@ -406,6 +406,23 @@ public sealed partial class ReleaseTests
         Assert.Empty(repo.Git("status", "--porcelain"));
     }
 
+    [Fact]
+    public void A_release_script_that_stops_partway_says_how_to_start_again()
+    {
+        if (Bash() is not { } bash) return;
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog("### Fixed\n\n- A fix.\n"));
+        repo.Commit();
+        var hooks = Path.Combine(repo.Dir, ".git", "hooks");
+        Directory.CreateDirectory(hooks);
+        File.WriteAllText(Path.Combine(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n"); // the last step, git commit, fails
+        repo.Git("config", "core.hooksPath", ".git/hooks");
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
+        Assert.NotEqual(0, code);
+        Assert.Contains("git switch -q main && git branch -D release/v9.8.7", err + output);
+    }
+
     private static string Changelog(string unreleased) =>
         $"# Changelog\n\nIntro.\n\n## Unreleased\n\n{unreleased}\n## 9.8.6\n\n### Added\n\n- Something.\n";
 

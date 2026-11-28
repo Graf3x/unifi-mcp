@@ -134,6 +134,16 @@ public class VersionTests
     }
 
     [Fact]
+    public async Task Status_on_an_unconfigured_server_says_why_it_did_not_read_the_console()
+    {
+        await using var h = await Harness.StartAsync(key: false);
+        var (text, _) = await h.CallAsync("unifi_status");
+        Assert.Contains("- Console: could not read it: the server is not configured yet", text);
+        Assert.DoesNotContain("unifi_status reads it", text); // it would send the model back to the tool it just called
+        Assert.Empty(h.Unifi.Requests);
+    }
+
+    [Fact]
     public async Task Status_reads_an_answer_without_a_version_and_still_finds_the_site()
     {
         await using var h = await Harness.StartAsync();
