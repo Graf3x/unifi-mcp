@@ -39,6 +39,18 @@ internal static class DeviceReading
     /// <summary>The console reports the device as connected. Every other state counts as not online.</summary>
     public static bool IsOnline(JsonElement device) => Text(device, "state") == "1";
 
+    /// <summary>
+    /// An access point: a device with radios. USP Plugs and the PDU report type "uap" too, but is_access_point false and no
+    /// radio table. The type decides only for a console that sends neither is_access_point nor a radio table.
+    /// </summary>
+    public static bool IsAccessPoint(JsonElement device)
+    {
+        bool Has(string name) => device.ValueKind == JsonValueKind.Object && device.TryGetProperty(name, out _);
+        if (!Has("is_access_point") && !Has("radio_table") && !Has("radio_table_stats")) return Text(device, "type") == "uap";
+        var radios = Items(device, "radio_table").Count > 0 || Items(device, "radio_table_stats").Count > 0;
+        return radios && (!Has("is_access_point") || Bool(device, "is_access_point"));
+    }
+
     /// <summary>The device's state in words: online, offline, upgrading, …</summary>
     public static string StateName(JsonElement device) => Text(device, "state") switch
     {

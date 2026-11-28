@@ -169,7 +169,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
         var site = await reads.SiteAsync(siteId, ct);
         var devices = await a.Step("Access points", () => site.DevicesAsync(ct));
         if (devices is null) return;
-        var aps = devices.Where(d => Text(d, "type") == "uap").ToList();
+        var aps = devices.Where(DeviceReading.IsAccessPoint).ToList();
         var neighbours = await a.Step("Neighbouring networks", () => site.RogueApsAsync(ct)) ?? [];
 
         var online = aps.Where(DeviceReading.IsOnline).ToList();
