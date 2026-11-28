@@ -5,7 +5,8 @@ unifi-mcp holds an API key to your network console, so security reports are take
 ## Supported versions
 
 Only the latest release gets fixes. Update with `docker compose pull && docker compose up -d`, after a backup
-(README, [Backup and rollback](README.md#backup-and-rollback)).
+(README, [Backup and rollback](README.md#backup-and-rollback)). If `image:` is pinned to a digest, that command keeps
+the old image: verify the new release and set `image:` to its digest first ([Verifying an image](#verifying-an-image)).
 
 ## Patch releases
 
@@ -19,17 +20,19 @@ Every release image is attested for the exact digest that passed the release gat
 signed by this repository's release workflow, for the release tag) and an SPDX SBOM. With the GitHub CLI, check both
 before you run it. `-R` alone accepts any attestation from this repository, so both commands also pin the workflow and
 the tag. A tag can move (`latest` does with every release), so the commands resolve the tag to a digest once and check that
-digest. Run the same one: set `image:` to `ghcr.io/graf3x/unifi-mcp@<digest>` (the value printed last) in your
-compose file before `docker compose pull`.
+digest. Each step runs only if the one before it passed, so a digest is printed only once both checks pass. Run that
+one: set `image:` to `ghcr.io/graf3x/unifi-mcp@<digest>` (the value printed last) in your compose file before
+`docker compose pull`. A pinned digest never moves, so `docker compose pull` alone keeps the old image: repeat these
+steps for each new release, and set `image:` to its digest before you pull.
 
 ```sh
-digest=$(docker buildx imagetools inspect ghcr.io/graf3x/unifi-mcp:<version> --format '{{.Manifest.Digest}}')
+digest=$(docker buildx imagetools inspect ghcr.io/graf3x/unifi-mcp:<version> --format '{{.Manifest.Digest}}') &&
 gh attestation verify "oci://ghcr.io/graf3x/unifi-mcp@$digest" -R Graf3x/unifi-mcp \
-  --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version>
+  --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version> &&
 gh attestation verify "oci://ghcr.io/graf3x/unifi-mcp@$digest" -R Graf3x/unifi-mcp \
   --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version> \
-  --predicate-type https://spdx.dev/Document/v2.3
-echo "$digest"
+  --predicate-type https://spdx.dev/Document/v2.3 &&
+echo "Verified: $digest"
 ```
 
 ## Reporting a vulnerability

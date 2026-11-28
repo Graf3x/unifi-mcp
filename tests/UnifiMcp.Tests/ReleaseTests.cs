@@ -665,6 +665,12 @@ public sealed partial class ReleaseTests
             // -R alone accepts any attestation from this repository: both also pin the release workflow and the tag.
             Assert.Equal(2, Regex.Matches(text, @"--signer-workflow Graf3x/unifi-mcp/\.github/workflows/image\.yml --source-ref refs/tags/v<version>").Count);
             Assert.Matches(@"set `?image:`? to `?ghcr\.io/graf3x/unifi-mcp@<digest>", text); // run the digest you verified
+            // Each step runs only after the one before passed, so a digest is printed only once both checks pass.
+            Assert.Contains(Resolve + ") &&\n", text);
+            Assert.Single(Regex.Matches(text, @"--source-ref refs/tags/v<version> &&\n"));
+            Assert.Contains(Sbom + " &&\necho \"Verified: $digest\"", text);
+            // A pinned digest never moves, so every upgrade repeats the check and sets image: before pulling.
+            Assert.Contains("repeat these\nsteps for each new release", text.Replace("\r\n", "\n"));
         }
     }
 
