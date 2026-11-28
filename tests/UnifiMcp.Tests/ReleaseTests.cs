@@ -205,6 +205,54 @@ public sealed partial class ReleaseTests
         }
     }
 
+    // ---- The pinned API document -------------------------------------------------------------------------------------
+
+    /// <summary>The one committed document and its version, from its file name.</summary>
+    private static (string File, string Version) ApiDocument()
+    {
+        var files = Directory.GetFiles(Path.Combine(Root, "openapi"), "unifi-network-*.json");
+        var file = Assert.Single(files); // a bump replaces the document; two would leave the build guessing
+        var name = Path.GetFileName(file);
+        var m = Regex.Match(name, @"^unifi-network-(\d+\.\d+\.\d+)\.json$");
+        Assert.True(m.Success, $"openapi/{name} is not named unifi-network-<x.y.z>.json");
+        return (file, m.Groups[1].Value);
+    }
+
+    [Fact]
+    public void A_bump_of_the_api_document_moves_every_place_that_names_it()
+    {
+        var (file, version) = ApiDocument();
+        var name = Path.GetFileName(file);
+
+        var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
+        Assert.Contains($@"<EmbeddedResource Include=""..\..\openapi\{name}"" LogicalName=""openapi.json"" />", csproj);
+        Assert.Single(Regex.Matches(csproj, @"unifi-network-[\d.]+\.json"));
+
+        // The Fleet build downloads the document (its bundle carries src/UnifiMcp only) and checks it against the committed one.
+        var fleet = File.ReadAllText(Path.Combine(Root, "deploy", "Dockerfile"));
+        var urls = Regex.Matches(fleet, @"https://developer\.ui\.com/network/v([\d.]+)/openapi\.json").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal([version], urls);
+        var check = Regex.Match(fleet, @"echo ""([0-9a-f]{64})  openapi/(\S+)"" \| sha256sum -c -");
+        Assert.True(check.Success, "deploy/Dockerfile does not check the downloaded document's sha256");
+        Assert.Equal(name, check.Groups[2].Value);
+        Assert.Contains($"-o openapi/{name} ", fleet);
+        Assert.Equal(Sha256(File.ReadAllBytes(file)), check.Groups[1].Value); // .gitattributes keeps it LF in every checkout
+
+        // The README says which document the server is built on, in each place it says so.
+        var readme = File.ReadAllText(Path.Combine(Root, "README.md"));
+        var stated = Regex.Matches(readme, @"(?:OpenAPI document\s+\(v|Integration API )(\d+\.\d+\.\d+)").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(2, stated.Count); // the opening and the versions FAQ
+        Assert.All(stated, v => Assert.Equal(version, v));
+
+        // The server reads the version from the document itself; no source file repeats it.
+        Assert.Equal(version, OpenApiCatalog.Load().Version);
+        foreach (var source in Directory.EnumerateFiles(Path.Combine(Root, "src", "UnifiMcp"), "*.cs", SearchOption.AllDirectories)
+                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
+            Assert.DoesNotContain(version, File.ReadAllText(source));
+    }
+
+    private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
     // ---- Operator docs -----------------------------------------------------------------------------------------------
 
     private static readonly SetupGuide Guide = new(File.ReadAllText(Path.Combine(Root, "README.md")), new Settings());

@@ -43,6 +43,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Maintenance
 
+- A test fails when a bump of the pinned API document misses a place that names it: exactly one
+  `openapi/unifi-network-*.json`, the csproj's embedded resource, `deploy/Dockerfile`'s download and sha256 (which
+  must match the committed file) and the README.
 - Dependabot opens weekly updates for the NuGet packages, both Dockerfiles (always together) and the workflow actions.
   A weekly vulnerability audit (also on pull requests) fails when any direct or transitive package has a known
   advisory; normal builds and the Fleet deploy never fail on one. Every workflow action is pinned to a commit.

@@ -69,7 +69,7 @@ public sealed partial class OpenApiCatalog
 
     public IReadOnlyList<ApiOperation> Operations { get; }
 
-    /// <summary>The document's own version (its info.version), e.g. 11.0.97: the UniFi Network API the server is built on.</summary>
+    /// <summary>The document's own version (its info.version): the UniFi Network API the server is built on.</summary>
     public string Version { get; }
 
     private OpenApiCatalog(JsonObject doc)
