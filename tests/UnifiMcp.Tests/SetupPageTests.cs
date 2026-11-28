@@ -426,6 +426,38 @@ public sealed partial class SetupPageTests
         Assert.Contains("refused the key", r.GetProperty("summary").GetString());
     }
 
+    [Theory]
+    [InlineData("same", "Ok")]
+    [InlineData("patch", "Ok")]
+    [InlineData("minor", "Warn")]
+    public async Task The_api_key_check_warns_when_the_console_is_a_minor_version_past_the_document(string console, string status)
+    {
+        var doc = Version.Parse(OpenApiCatalog.Load().Version);
+        var version = console switch
+        {
+            "same" => doc.ToString(3),
+            "patch" => $"{doc.Major}.{doc.Minor}.{doc.Build + 1}",
+            _ => $"{doc.Major}.{doc.Minor + 1}.0",
+        };
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        s.Host.Unifi.Route("GET", "/v1/info", $$"""{"applicationVersion":"{{version}}"}""");
+        var r = await s.CheckAsync("apikey");
+        Assert.Equal(status, r.GetProperty("status").GetString());
+        Assert.Contains(version, r.GetProperty("summary").GetString());
+        if (status == "Warn") Assert.Contains(doc.ToString(3), r.GetProperty("summary").GetString());
+    }
+
+    [Fact]
+    public async Task The_page_names_the_server_s_and_the_api_document_s_versions()
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        var html = await s.Http.GetStringAsync("/setup");
+        Assert.Contains($"unifi-mcp {Versions.Server}", html);
+        Assert.Contains($"UniFi Network API {OpenApiCatalog.Load().Version}", html);
+    }
+
     [Fact]
     public async Task An_unknown_site_lists_the_ones_there_are()
     {

@@ -7,7 +7,7 @@ namespace UnifiMcp;
 
 /// <summary>Onboarding and discovery: how Claude finds its way around before calling the API.</summary>
 [McpServerToolType]
-public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCatalog catalog, EnabledWrites enabled)
+public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCatalog catalog, EnabledWrites enabled, ConsoleVersion consoleVersion)
 {
     [McpServerTool(Name = "getting_started", Title = "Getting started", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Start] Read this first: whether the server is configured, whether writes are on, conventions for siteId, filters and paging, and which tools to use. Makes no calls to the console.")]
@@ -16,6 +16,9 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
         var sb = new StringBuilder();
         sb.AppendLine("# UniFi Network MCP").AppendLine();
         sb.AppendLine(StateLine()).AppendLine();
+        sb.AppendLine("## Versions");
+        foreach (var line in consoleVersion.Lines(consoleVersion.Seen)) sb.AppendLine(line);
+        sb.AppendLine();
         sb.AppendLine("## Start here");
         sb.AppendLine("- `who_is_on_network_faq`: clients grouped by network.");
         sb.AppendLine("- `client_path_faq`: the device path a client uses to reach the gateway.");
@@ -49,19 +52,26 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
     }
 
     [McpServerTool(Name = "unifi_status", Title = "Connection status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("[Start] Configuration and connection status: what is still missing, and when configured the console's application version and the resolved default site.")]
+    [Description("[Start] Configuration and connection status: what is still missing, the server's and the API document's versions, and when configured the console's application version (with a warning when it is newer than the document) and the resolved default site.")]
     public async Task<string> Status(CancellationToken ct)
     {
         var sb = new StringBuilder(StateLine()).AppendLine();
-        if (settings.Missing().Count > 0) return sb.ToString();
+        if (settings.Missing().Count > 0)
+        {
+            foreach (var line in consoleVersion.Lines(null).SkipLast(1)) sb.AppendLine(line);
+            return sb.ToString();
+        }
         try
         {
             var info = await client.GetJsonAsync("/v1/info", ct);
-            sb.AppendLine($"- Console application version: {info.GetProperty("applicationVersion").GetString()}");
+            var version = info.GetProperty("applicationVersion").GetString();
+            consoleVersion.Observe(version);
+            foreach (var line in consoleVersion.Lines(version)) sb.AppendLine(line);
             sb.AppendLine($"- Default site '{settings.Site}': {(await client.FindSiteAsync(null, ct)).Id}");
         }
         catch (Exception e) when (e is UnifiError or UnifiNotConfigured or KeyNotFoundException)
         {
+            foreach (var line in consoleVersion.Lines(null).SkipLast(1)) sb.AppendLine(line);
             sb.AppendLine($"- Could not query the console: {e.Message}");
         }
         return sb.ToString();

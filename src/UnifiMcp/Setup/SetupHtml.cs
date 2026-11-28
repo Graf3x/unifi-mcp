@@ -25,9 +25,9 @@ public static class SetupHtml
 
     private static string E(string s) => Pages.Encode(s);
 
-    private static string Version => typeof(McpHost).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    private static string Version => Versions.Server;
 
-    public static string Page(Settings s, SetupGuide guide, ConnectorState connector, bool codes)
+    public static string Page(Settings s, SetupGuide guide, ConnectorState connector, bool codes, string apiVersion)
     {
         var g = SetupGuide.GuideOf(s);
         var body = new StringBuilder();
@@ -39,7 +39,7 @@ public static class SetupHtml
         body.Append("</div>");
         body.Append(Guide(guide, g));
         body.Append("</main>");
-        body.Append(Footer(s));
+        body.Append(Footer(s, apiVersion));
         return Shell("Setup", body.ToString(), g, codes);
     }
 
@@ -262,9 +262,10 @@ public static class SetupHtml
         return sb.ToString();
     }
 
-    private static string Footer(Settings s) => $"""
+    /// <param name="apiVersion">The API document's version, shown only once the page is unlocked.</param>
+    private static string Footer(Settings s, string? apiVersion = null) => $"""
         <footer class="foot">
-          <p>unifi-mcp {E(Version)}. This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
+          <p>unifi-mcp {E(Version)}{(apiVersion is null ? "" : $", built on the UniFi Network API {E(apiVersion)}")}. This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
           browser that opened the setup link. Turn it off with <code>MCP_SETUP_PAGE=off</code>.</p>
           <p><a href="{SetupGuide.RepoUrl}" rel="noopener" target="_blank">Source and README on GitHub</a>.</p>
         </footer>

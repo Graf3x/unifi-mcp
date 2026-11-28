@@ -178,7 +178,7 @@ public static class SetupPage
             return;
         }
         var codes = http.RequestServices.GetService<SignInCodes>() is not null;
-        await Write(http, StatusCodes.Status200OK, SetupHtml.Page(settings, guide, connector, codes));
+        await Write(http, StatusCodes.Status200OK, SetupHtml.Page(settings, guide, connector, codes, http.RequestServices.GetRequiredService<OpenApiCatalog>().Version));
     }
 
     private static bool Unlocked(HttpContext http, SetupKey key) => key.IsSession(http.Request.Cookies[CookieName]);

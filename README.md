@@ -690,6 +690,10 @@ internal API returns, such as device keys.
 **I have several sites.** Every tool takes `siteId` (a UUID or a site name); `UNIFI_SITE` sets the default. If two sites share a name, use the UUID: the server refuses a name that fits more than one site.
 
 **Which UniFi versions work?** It is built against UniFi Network's Integration API 11.0.97 and tested on UniFi Network 11.
+`unifi_status`, `getting_started` and the setup page show three versions: the server's, the API document's and the
+console's. When the console runs a newer minor or major version than the document (11.1 against 11.0, say), the server
+logs one warning, and `unifi_status` and the setup page's API key check show a Warn line naming both: the operations and
+fields added since are missing until a release moves to the newer document. A newer patch release is not flagged.
 The diagnostics use internal endpoints Ubiquiti can change without notice; if one moves, that tool says so and the rest
 keep working.
 

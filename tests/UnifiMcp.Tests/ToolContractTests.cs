@@ -60,7 +60,7 @@ public class ToolContractTests
 
     [Fact]
     public void Server_instructions_fit_the_4096_character_limit() =>
-        Assert.InRange(McpHost.Instructions.Length, 1, 4096);
+        Assert.InRange(McpHost.Instructions(OpenApiCatalog.Load().Version).Length, 1, 4096);
 
     [Fact]
     public async Task Every_composite_and_diagnostic_tool_takes_siteId_like_the_generated_tools()

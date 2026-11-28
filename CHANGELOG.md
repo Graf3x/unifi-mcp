@@ -16,6 +16,12 @@ follow [Semantic Versioning](https://semver.org/).
   since on Linux `mcp_setup_page` is never read. When the typo is what stops startup (a misspelt `MCP_LAN_ACCESS_TOKEN`
   makes `MCP_LAN_LISTEN` refuse to start), the warning is printed next to the error.
 
+- `unifi_status`, `getting_started` and the setup page show three versions: the server's, the pinned API document's and
+  the console's (`getting_started` shows the one a tool last read, since it never calls the console). When the console
+  runs a newer major or minor version than the document, the server logs one warning, and `unifi_status`, the setup
+  page's API key check and `network_health_faq` show a Warn line naming both. A newer patch is not flagged. The API
+  document's version now comes from the document itself instead of being written into the server's instructions.
+
 - The README lists every write tool by name in a table under Writes, for `UNIFI_WRITE_TOOLS`. A test fails when the
   table no longer matches the API document, and prints the new one.
 

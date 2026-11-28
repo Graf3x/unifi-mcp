@@ -1,0 +1,129 @@
+using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+
+namespace UnifiMcp.Tests;
+
+/// <summary>
+/// The three versions an owner compares: the server's (UnifiMcp.csproj), the pinned API document's (its info.version)
+/// and the console's (from /v1/info). A console whose major.minor is newer than the document's gets one warning in the
+/// log and a Warn line in unifi_status and the setup page; a newer patch stays silent.
+/// </summary>
+public class VersionTests
+{
+    private static readonly string Document = OpenApiCatalog.Load().Version;
+
+    /// <summary>The document's version with its minor raised by one: a console the document is too old for.</summary>
+    private static string MinorNewer()
+    {
+        var v = Version.Parse(Document);
+        return $"{v.Major}.{v.Minor + 1}.0";
+    }
+
+    private static string PatchNewer()
+    {
+        var v = Version.Parse(Document);
+        return $"{v.Major}.{v.Minor}.{v.Build + 1}";
+    }
+
+    [Theory]
+    [InlineData("11.0.97", "11.0.97", false)]  // equal
+    [InlineData("11.0.97", "11.0.120", false)] // patch newer
+    [InlineData("11.0.97", "11.1.50", true)]   // minor newer
+    [InlineData("11.0.97", "12.0.3", true)]    // major newer
+    [InlineData("11.0.97", "10.3.58", false)]  // older
+    [InlineData("11.0.97", "11.0.12", false)]  // older patch
+    [InlineData("11.0.97", null, false)]
+    [InlineData("11.0.97", "", false)]
+    [InlineData("11.0.97", "unknown", false)]
+    public void Only_a_newer_major_or_minor_than_the_document_is_reported(string document, string? console, bool newer) =>
+        Assert.Equal(newer, Versions.ConsoleNewer(document, console) is not null);
+
+    [Fact]
+    public void The_report_names_both_versions()
+    {
+        var text = Versions.ConsoleNewer("11.0.97", "11.1.50")!;
+        Assert.Contains("11.1.50", text);
+        Assert.Contains("11.0.97", text);
+    }
+
+    [Fact]
+    public void The_catalog_keeps_the_document_s_own_version()
+    {
+        Assert.Matches(@"^\d+\.\d+\.\d+$", Document);
+        var file = Path.GetFileName(Assert.Single(Directory.GetFiles(Path.Combine(Root(), "openapi"), "unifi-network-*.json")));
+        Assert.Equal($"unifi-network-{Document}.json", file);
+    }
+
+    [Fact]
+    public void The_server_s_version_is_the_csproj_one()
+    {
+        var csproj = File.ReadAllText(Path.Combine(Root(), "src", "UnifiMcp", "UnifiMcp.csproj"));
+        Assert.Equal(Regex.Match(csproj, "<Version>([^<]+)</Version>").Groups[1].Value, Versions.Server);
+    }
+
+    [Fact]
+    public void The_instructions_name_the_document_s_version_not_a_fixed_one()
+    {
+        Assert.Contains($"(v{Document})", McpHost.Instructions(Document));
+        Assert.Contains("(v1.2.3)", McpHost.Instructions("1.2.3"));
+    }
+
+    [Fact]
+    public async Task Status_shows_three_versions_and_warns_once_for_a_newer_minor()
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite().Route("GET", "/v1/info", $$"""{"applicationVersion":"{{MinorNewer()}}"}""");
+        var (text, isError) = await h.CallAsync("unifi_status");
+        Assert.False(isError, text);
+        Assert.Contains($"- Server: unifi-mcp {Versions.Server}", text);
+        Assert.Contains($"- API document: UniFi Network API {Document}", text);
+        Assert.Contains($"- Console: UniFi Network {MinorNewer()}", text);
+        var warn = text.IndexOf("- Warn: ", StringComparison.Ordinal);
+        Assert.True(warn >= 0, text);
+        Assert.Contains(MinorNewer(), text[warn..]);
+        Assert.Contains(Document, text[warn..]);
+
+        await h.CallAsync("unifi_status");
+        var warning = Assert.Single(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains(MinorNewer(), StringComparison.Ordinal));
+        Assert.Contains(Document, warning.Line);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Status_stays_silent_for_the_same_version_or_a_newer_patch(bool patch)
+    {
+        var console = patch ? PatchNewer() : Document;
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite().Route("GET", "/v1/info", $$"""{"applicationVersion":"{{console}}"}""");
+        var (text, _) = await h.CallAsync("unifi_status");
+        Assert.Contains($"- Console: UniFi Network {console}", text);
+        Assert.DoesNotContain("Warn", text);
+        Assert.DoesNotContain(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains(console, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Getting_started_shows_the_versions_without_calling_the_console()
+    {
+        await using var h = await Harness.StartAsync();
+        var (text, _) = await h.CallAsync("getting_started");
+        Assert.Contains($"Server: unifi-mcp {Versions.Server}", text);
+        Assert.Contains($"API document: UniFi Network API {Document}", text);
+        Assert.Contains("Console: not read yet", text);
+        Assert.Empty(h.Unifi.Requests);
+
+        // Once a tool has read it, getting_started shows the version it saw, and the warning with it.
+        h.Unifi.WithSite().Route("GET", "/v1/info", $$"""{"applicationVersion":"{{MinorNewer()}}"}""");
+        await h.CallAsync("unifi_status");
+        (text, _) = await h.CallAsync("getting_started");
+        Assert.Contains($"Console: UniFi Network {MinorNewer()}", text);
+        Assert.Contains("Warn: ", text);
+    }
+
+    private static string Root()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "unifi-mcp.slnx"))) dir = dir.Parent;
+        return dir!.FullName;
+    }
+}
