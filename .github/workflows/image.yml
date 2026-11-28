@@ -100,6 +100,8 @@ jobs:
           cache-from: type=gha
       - name: Start the image through the gate
         run: bash tools/image-gate.sh unifi-mcp:gate "${{ matrix.platform }}"
+      - name: Start the image as the MCP Registry listing runs it
+        run: bash tools/registry-gate.sh unifi-mcp:gate "${{ matrix.platform }}"
 
   # Runs both tunnel Compose files on Linux: the tunnel container reaches the public socket and never the tailnet one,
   # and the host's tailnet route survives a restart. See the script's header.
@@ -184,6 +186,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Start the pushed digest through the gate
         run: bash tools/image-gate.sh "${IMAGE}@${{ needs.image.outputs.digest }}" "${{ matrix.platform }}"
+      - name: Start the pushed digest as the MCP Registry listing runs it
+        run: bash tools/registry-gate.sh "${IMAGE}@${{ needs.image.outputs.digest }}" "${{ matrix.platform }}"
 
   promote:
     needs: [image, image-gate]

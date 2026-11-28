@@ -62,7 +62,9 @@ follow [Semantic Versioning](https://semver.org/).
 - The server is listed in the official MCP Registry as `io.github.Graf3x/unifi-mcp`: `server.json` describes the image
   with its port published on loopback only, the image carries the registry's name label, and each release publishes
   the listing with the workflow's own GitHub identity, using a pinned `mcp-publisher` whose checksum and signature are
-  checked. Pull requests run the registry's validation of `server.json`.
+  checked. Pull requests run the registry's validation of `server.json`. The image now creates its default socket folders
+  and `/data` for its own user, so the listing's plain `docker run` (no mounts) starts, and CI starts every image that
+  way too (`tools/registry-gate.sh`).
 - A test fails when a bump of the pinned API document misses a place that names it: exactly one
   `openapi/unifi-network-*.json`, the csproj's embedded resource, `deploy/Dockerfile`'s download and sha256 (which
   must match the committed file) and the README.

@@ -529,6 +529,28 @@ public sealed partial class ReleaseTests
         Assert.False(ServerJson().TryGetProperty("remotes", out _), "the owner chose no templated remote");
     }
 
+    [Fact]
+    public void Every_image_also_starts_as_the_registry_listing_runs_it()
+    {
+        // server.json runs the image with a plain docker run: its own user, no mounts. The image must start like that.
+        var jobs = Jobs();
+        foreach (var job in new[] { jobs["image-check"], jobs.Single(j => j.Key != "image-check" && j.Value.Contains("tools/image-gate.sh")).Value })
+            Assert.Contains("tools/registry-gate.sh", job);
+        var gate = File.ReadAllText(Path.Combine(Root, "tools", "registry-gate.sh"));
+        Assert.DoesNotContain(" -v ", gate);
+        Assert.DoesNotContain("--user", gate);
+        Assert.Contains("server.json", gate); // the port and listener come from the listing itself
+        Assert.Contains("-p \"127.0.0.1:", gate);
+        var dockerfile = File.ReadAllText(Path.Combine(Root, "Dockerfile"));
+        var defaults = new Settings();
+        foreach (var folder in new[] { Path.GetDirectoryName(defaults.Listen["unix:".Length..])!, Path.GetDirectoryName(defaults.PublicListen!["unix:".Length..])!, "/data" })
+            Assert.Matches($@"(?m)^RUN mkdir -p [^\n]*{Regex.Escape(folder.Replace('\\', '/'))}(\s|$)", dockerfile);
+        Assert.Contains("chown \"$APP_UID\"", dockerfile);
+        if (Bash() is not { } bash) return;
+        var (code, _, err) = Run(bash, Root, "-n", Path.Combine(Root, "tools", "registry-gate.sh").Replace('\\', '/'));
+        Assert.True(code == 0, err);
+    }
+
     // ---- Release jobs: GitHub release, signed SBOM and provenance, registry ---------------------------------------------
 
     [Fact]
