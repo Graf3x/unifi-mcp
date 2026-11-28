@@ -1,9 +1,10 @@
 # Weekly version updates for the NuGet packages, the .NET base images and the workflows' actions.
 #
-# A pull request that touches src/UnifiMcp (any update to UnifiMcp.csproj) fails CI until deploy/SHA256SUMS matches
-# again: it lists every tracked file there, and the Fleet deploy checks it too. Check out the branch, then from the repo
-# root regenerate it, commit and push:
-#   git ls-files src/UnifiMcp | LC_ALL=C sort | while read -r f; do printf '%s *%s\n' "$(git cat-file blob ":$f" | sha256sum | cut -d' ' -f1)" "$f"; done > deploy/SHA256SUMS
+# deploy/SHA256SUMS: a NuGet update changes src/UnifiMcp/UnifiMcp.csproj, which the sums hash. The Fleet deploy checks
+# them, but Fleet deploys only release commits, so CI checks the hashes only there (a "chore: vX.Y.Z" pull request, a
+# push to main that touches deploy/, a tag) and on every other pull request only that the sums list exactly the
+# tracked files. A Dependabot pull request therefore needs nothing done to the sums: tools/release.sh regenerates them
+# for the next release.
 #
 # The two Dockerfiles move together: Dockerfile (the published image) and deploy/Dockerfile (the Fleet build) must pin
 # the same sdk and aspnet versions (ReleaseTests). One docker entry covers both folders with one group, and Dependabot

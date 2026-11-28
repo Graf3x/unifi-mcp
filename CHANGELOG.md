@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Maintenance
 
+- A NuGet update from Dependabot no longer fails CI on `deploy/SHA256SUMS`. Fleet deploys only release commits, so
+  pull requests check only that the sums list exactly the tracked files; the hashes are checked on a `chore: vX.Y.Z`
+  release pull request, a push to `main` that touches `deploy/`, and a tag, and `tools/release.sh` regenerates them.
 - Releases: `tools/release.sh X.Y.Z` prepares a `chore: vX.Y.Z` branch (CHANGELOG section, every version, the checksums)
   for the owner to push, and a test fails when the csproj Version, `deploy/compose.yaml`'s tag, the newest CHANGELOG
   heading, `server.json` or the Dockerfile's version label disagree. A tag now also makes the GitHub release from its

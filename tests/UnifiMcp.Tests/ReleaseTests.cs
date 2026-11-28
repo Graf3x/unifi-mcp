@@ -205,6 +205,50 @@ public sealed partial class ReleaseTests
         }
     }
 
+    // ---- deploy/SHA256SUMS -------------------------------------------------------------------------------------------
+
+    /// <summary>The test job's steps, each as its text from its "- " line to the next.</summary>
+    private static List<string> Steps(string job) =>
+        Regex.Split(job, @"(?m)^(?=      - )").Where(s => s.StartsWith("      - ", StringComparison.Ordinal)).ToList();
+
+    [Fact]
+    public void Every_pull_request_checks_the_sums_list_only_the_tracked_sources()
+    {
+        // Fleet deploys only release commits, so a NuGet update (which changes UnifiMcp.csproj) may leave the hashes stale
+        // until the release; what it may not do is add or drop a file the Fleet build would then skip.
+        var test = Jobs()["test"];
+        var list = Assert.Single(Steps(test), s => s.Contains("git ls-files src/UnifiMcp") && s.Contains("deploy/SHA256SUMS"));
+        Assert.DoesNotMatch(@"(?m)^        if:", list);
+        Assert.DoesNotContain("sha256sum -c", list);
+        Assert.Contains("diff <(printf '%s\\n' \"$tracked\") <(printf '%s\\n' \"$listed\")", list);
+    }
+
+    [Fact]
+    public void The_full_hash_check_runs_on_release_commits_only()
+    {
+        var steps = Steps(Jobs()["test"]);
+        var full = Assert.Single(steps, s => s.Contains("sha256sum -c"));
+        Assert.Matches(@"(?m)^        if: \$\{\{ steps\.release\.outputs\.full == 'true' \}\}\s*$", full);
+        var decide = Assert.Single(steps, s => s.Contains("id: release"));
+        Assert.True(steps.IndexOf(decide) < steps.IndexOf(full));
+        // A release pull request, a push to main that touches deploy/, and a tag.
+        Assert.Contains("chore:\\ v", decide);
+        Assert.Contains("refs/tags/v", decide);
+        Assert.Contains("refs/heads/main", decide);
+        Assert.Contains("-- deploy/", decide);
+        // A push's before commit must be in the clone for the diff.
+        Assert.Contains("fetch-depth: 0", steps[0]);
+    }
+
+    [Fact]
+    public void Dependabot_s_header_describes_the_release_commit_route()
+    {
+        var header = string.Join('\n', File.ReadLines(Path.Combine(Root, ".github", "dependabot.yml")).TakeWhile(l => l.StartsWith('#')));
+        Assert.Contains("release commits", header);
+        Assert.Contains("tools/release.sh", header);
+        Assert.DoesNotContain("fails CI until", header);
+    }
+
     // ---- The pinned API document -------------------------------------------------------------------------------------
 
     /// <summary>The one committed document and its version, from its file name.</summary>
