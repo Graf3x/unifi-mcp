@@ -498,15 +498,18 @@ To build from your checkout instead of pulling the published image, uncomment `b
 
 To check a release image before you run it, with the GitHub CLI: the first command checks it was built and signed by
 this repository's release workflow for the tag `v<version>`, the second checks its SBOM (what it contains) was signed
-the same way. Run the image you checked: set `image:` to `ghcr.io/graf3x/unifi-mcp:<version>` in your compose file before
-`docker compose pull`, since `latest` moves to each new release.
+the same way. A tag can move (`latest` does with every release), so the commands resolve the tag to a digest once and check that
+digest. Run the same one: set `image:` to `ghcr.io/graf3x/unifi-mcp@<digest>` (the value printed last) in your
+compose file before `docker compose pull`.
 
 ```sh
-gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp \
+digest=$(docker buildx imagetools inspect ghcr.io/graf3x/unifi-mcp:<version> --format '{{.Manifest.Digest}}')
+gh attestation verify "oci://ghcr.io/graf3x/unifi-mcp@$digest" -R Graf3x/unifi-mcp \
   --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version>
-gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp \
+gh attestation verify "oci://ghcr.io/graf3x/unifi-mcp@$digest" -R Graf3x/unifi-mcp \
   --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version> \
   --predicate-type https://spdx.dev/Document/v2.3
+echo "$digest"
 ```
 
 #### Moving the public socket to its own folder

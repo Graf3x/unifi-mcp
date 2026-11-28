@@ -567,6 +567,7 @@ public sealed partial class ReleaseTests
         Assert.Contains("-p \"127.0.0.1:", gate);
         Assert.Contains(".transport.headers[]", gate); // the Authorization header as the listing writes it
         Assert.Equal(2, Regex.Matches(gate, @"curl -s --max-time \d+ ").Count); // a probe that hangs fails instead
+        Assert.DoesNotMatch(@"curl [^\n]*\|\| true", gate); // and its exit status counts, not only the status line
         var dockerfile = File.ReadAllText(Path.Combine(Root, "Dockerfile"));
         var defaults = new Settings();
         foreach (var folder in new[] { Path.GetDirectoryName(defaults.Listen["unix:".Length..])!, Path.GetDirectoryName(defaults.PublicListen!["unix:".Length..])!, "/data" })
@@ -651,15 +652,19 @@ public sealed partial class ReleaseTests
     [Fact]
     public void The_docs_show_how_to_verify_both_attestations()
     {
-        const string Provenance = "gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:";
+        // A tag can be republished between the check and the pull, so the docs resolve it to a digest once, verify that
+        // digest, and run that same digest.
+        const string Resolve = "docker buildx imagetools inspect ghcr.io/graf3x/unifi-mcp:<version> --format '{{.Manifest.Digest}}'";
+        const string Provenance = "gh attestation verify \"oci://ghcr.io/graf3x/unifi-mcp@$digest\"";
         const string Sbom = "--predicate-type https://spdx.dev/Document/v2.3";
         foreach (var text in new[] { File.ReadAllText(Path.Combine(Root, "SECURITY.md")), System.Net.WebUtility.HtmlDecode(PartText("updating")) })
         {
-            Assert.Equal(2, Regex.Matches(text, Regex.Escape(Provenance) + @"\S+ -R Graf3x/unifi-mcp").Count);
+            Assert.Contains(Resolve, text);
+            Assert.Equal(2, Regex.Matches(text, Regex.Escape(Provenance + " -R Graf3x/unifi-mcp")).Count);
             Assert.Contains(Sbom, text);
             // -R alone accepts any attestation from this repository: both also pin the release workflow and the tag.
             Assert.Equal(2, Regex.Matches(text, @"--signer-workflow Graf3x/unifi-mcp/\.github/workflows/image\.yml --source-ref refs/tags/v<version>").Count);
-            Assert.Matches(@"set `?image:`? to `?ghcr\.io/graf3x/unifi-mcp:<version>", text); // run the tag you verified, not latest
+            Assert.Matches(@"set `?image:`? to `?ghcr\.io/graf3x/unifi-mcp@<digest>", text); // run the digest you verified
         }
     }
 

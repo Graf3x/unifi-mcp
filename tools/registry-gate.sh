@@ -48,8 +48,11 @@ for _ in $(seq 1 60); do
     echo "registry-gate: FAIL: the container stopped" >&2
     exit 1
   fi
-  code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$base/healthz" || true)
-  if [ "$code" = 200 ]; then break; fi
+  # A 200 status line counts only when the whole answer arrived in time (curl exits 0).
+  rc=0
+  code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' "$base/healthz") || rc=$?
+  if [ "$rc" -eq 0 ] && [ "$code" = 200 ]; then break; fi
+  code="${code:-none} (curl exit $rc)"
   sleep 1
 done
 if [ "$code" != 200 ]; then echo "registry-gate: FAIL: $base/healthz answered $code, not 200" >&2; exit 1; fi
