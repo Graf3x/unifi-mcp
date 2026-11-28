@@ -31,7 +31,14 @@
             "description": "Bearer and the MCP_LAN_ACCESS_TOKEN value.",
             "value": "Bearer {MCP_LAN_ACCESS_TOKEN}",
             "isRequired": true,
-            "isSecret": true
+            "isSecret": true,
+            "variables": {
+              "MCP_LAN_ACCESS_TOKEN": {
+                "description": "The same token as the MCP_LAN_ACCESS_TOKEN setting.",
+                "isRequired": true,
+                "isSecret": true
+              }
+            }
           }
         ]
       },

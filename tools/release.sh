@@ -33,6 +33,14 @@ if ! grep -q '^- ' <<< "$unreleased"; then
   exit 1
 fi
 
+# The branch first, so a leftover one stops the script before any file changes, and the edits land on the new branch.
+branch="release/v${version}"
+if git show-ref --verify --quiet "refs/heads/${branch}"; then
+  echo "The branch ${branch} already exists (an earlier preparation?). Delete it or release another version." >&2
+  exit 1
+fi
+git switch -q -c "$branch"
+
 # CHANGELOG: the Unreleased entries become this version's section, under a new, empty Unreleased.
 awk -v v="$version" '!done && $0 == "## Unreleased" { print; print ""; print "## " v; done = 1; next } { print }' CHANGELOG.md > CHANGELOG.md.new
 mv CHANGELOG.md.new CHANGELOG.md
@@ -46,11 +54,10 @@ sed -i "s|^LABEL org.opencontainers.image.version=\"[^\"]*\"|LABEL org.openconta
 # The Fleet build checks these sums (deploy/Dockerfile); the csproj just changed, so they change too.
 sha256sum -b $(git ls-files src/UnifiMcp | LC_ALL=C sort) > deploy/SHA256SUMS
 
-git switch -q -c "release/v${version}"
 git add CHANGELOG.md src/UnifiMcp/UnifiMcp.csproj deploy/compose.yaml server.json Dockerfile deploy/SHA256SUMS
 git commit -q -m "chore: v${version}"
 
-echo "Committed \"chore: v${version}\" on release/v${version}. Next, by hand:"
+echo "Committed \"chore: v${version}\" on ${branch}. Next, by hand:"
 echo "  1. Review it: git show"
 echo "  2. Push the branch and open its pull request into main."
 echo "  3. Once it is merged, tag the merge commit v${version} on main and push the tag."

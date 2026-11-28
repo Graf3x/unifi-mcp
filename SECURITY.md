@@ -15,12 +15,18 @@ Advisory on this repository, published with that release, naming the affected an
 
 ## Verifying an image
 
-Every release image is attested for the exact digest that passed the release gate: SLSA build provenance (built by this
-repository's workflow, from the tagged commit) and an SPDX SBOM. With the GitHub CLI, check both before you run it:
+Every release image is attested for the exact digest that passed the release gate: SLSA build provenance (built and
+signed by this repository's release workflow, for the release tag) and an SPDX SBOM. With the GitHub CLI, check both
+before you run it. `-R` alone accepts any attestation from this repository, so both commands also pin the workflow and
+the tag. Run the image you checked: set `image:` to `ghcr.io/graf3x/unifi-mcp:<version>` in your compose file before
+`docker compose pull`, since `latest` moves to each new release.
 
 ```sh
-gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp
-gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp --predicate-type https://spdx.dev/Document/v2.3
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp \
+  --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version>
+gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:<version> -R Graf3x/unifi-mcp \
+  --signer-workflow Graf3x/unifi-mcp/.github/workflows/image.yml --source-ref refs/tags/v<version> \
+  --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 ## Reporting a vulnerability

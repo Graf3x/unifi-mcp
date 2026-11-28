@@ -388,6 +388,24 @@ public sealed partial class ReleaseTests
         Assert.Empty(repo.Git("status", "--porcelain"));
     }
 
+    [Fact]
+    public void The_release_script_refuses_an_existing_release_branch_before_changing_anything()
+    {
+        if (Bash() is not { } bash) return;
+        using var repo = ReleaseRepo.Create();
+        File.WriteAllText(Path.Combine(repo.Dir, "CHANGELOG.md"), Changelog("### Fixed\n\n- A fix.\n"));
+        repo.Commit();
+        repo.Git("branch", "release/v9.8.7"); // left over from an abandoned preparation
+        var head = repo.Git("rev-parse", "HEAD");
+
+        var (code, output, err) = Run(bash, repo.Dir, "tools/release.sh", "9.8.7");
+        Assert.NotEqual(0, code);
+        Assert.Contains("release/v9.8.7", err + output);
+        Assert.Equal("main", repo.Git("rev-parse", "--abbrev-ref", "HEAD"));
+        Assert.Equal(head, repo.Git("rev-parse", "HEAD"));
+        Assert.Empty(repo.Git("status", "--porcelain"));
+    }
+
     private static string Changelog(string unreleased) =>
         $"# Changelog\n\nIntro.\n\n## Unreleased\n\n{unreleased}\n## 9.8.6\n\n### Added\n\n- Something.\n";
 
@@ -500,6 +518,12 @@ public sealed partial class ReleaseTests
         var auth = Assert.Single(transport.GetProperty("headers").EnumerateArray());
         Assert.Equal("Authorization", auth.GetProperty("name").GetString());
         Assert.True(auth.GetProperty("isSecret").GetBoolean());
+        // A client fills {NAME} in a header's value from that header's own variables, not from the environment.
+        var placeholders = Regex.Matches(auth.GetProperty("value").GetString()!, @"\{(\w+)\}").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(["MCP_LAN_ACCESS_TOKEN"], placeholders);
+        var variable = auth.GetProperty("variables").GetProperty("MCP_LAN_ACCESS_TOKEN");
+        Assert.True(variable.GetProperty("isSecret").GetBoolean());
+        Assert.True(variable.GetProperty("isRequired").GetBoolean());
 
         var env = package.GetProperty("environmentVariables").EnumerateArray().ToDictionary(e => e.GetProperty("name").GetString()!);
         Assert.Equal(["MCP_LAN_ACCESS_TOKEN", "MCP_LAN_LISTEN", "UNIFI_API_KEY", "UNIFI_CERT_SHA256", "UNIFI_URL"], env.Keys.Order(StringComparer.Ordinal));
@@ -541,6 +565,8 @@ public sealed partial class ReleaseTests
         Assert.DoesNotContain("--user", gate);
         Assert.Contains("server.json", gate); // the port and listener come from the listing itself
         Assert.Contains("-p \"127.0.0.1:", gate);
+        Assert.Contains(".transport.headers[]", gate); // the Authorization header as the listing writes it
+        Assert.Equal(2, Regex.Matches(gate, @"curl -s --max-time \d+ ").Count); // a probe that hangs fails instead
         var dockerfile = File.ReadAllText(Path.Combine(Root, "Dockerfile"));
         var defaults = new Settings();
         foreach (var folder in new[] { Path.GetDirectoryName(defaults.Listen["unix:".Length..])!, Path.GetDirectoryName(defaults.PublicListen!["unix:".Length..])!, "/data" })
@@ -627,10 +653,13 @@ public sealed partial class ReleaseTests
     {
         const string Provenance = "gh attestation verify oci://ghcr.io/graf3x/unifi-mcp:";
         const string Sbom = "--predicate-type https://spdx.dev/Document/v2.3";
-        foreach (var text in new[] { File.ReadAllText(Path.Combine(Root, "SECURITY.md")), PartText("updating") })
+        foreach (var text in new[] { File.ReadAllText(Path.Combine(Root, "SECURITY.md")), System.Net.WebUtility.HtmlDecode(PartText("updating")) })
         {
             Assert.Equal(2, Regex.Matches(text, Regex.Escape(Provenance) + @"\S+ -R Graf3x/unifi-mcp").Count);
             Assert.Contains(Sbom, text);
+            // -R alone accepts any attestation from this repository: both also pin the release workflow and the tag.
+            Assert.Equal(2, Regex.Matches(text, @"--signer-workflow Graf3x/unifi-mcp/\.github/workflows/image\.yml --source-ref refs/tags/v<version>").Count);
+            Assert.Matches(@"set `?image:`? to `?ghcr\.io/graf3x/unifi-mcp:<version>", text); // run the tag you verified, not latest
         }
     }
 
