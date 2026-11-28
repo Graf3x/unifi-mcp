@@ -38,6 +38,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The README has a Privacy and data section (what reaches the model provider, what is redacted, where the audit log and
+  OAuth state live, nothing sent to UI.com, the console-wide key) and a FAQ on what it covers: Network today, Protect
+  perhaps later and opt-in, Access and Site Manager not planned.
+- "Before you start" pins the console's key the easy way first: start with `UNIFI_CERT_SHA256` empty, copy the
+  fingerprint from the setup page, confirm it with one command on the console over SSH, then set it and restart. The
+  openssl pipeline is still there, folded away.
 - The README opens with what the server does: finished answers, write approval, redaction, pinned TLS, the connector
   with no open ports, its limits on the console and its short tool list.
 

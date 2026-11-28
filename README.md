@@ -119,6 +119,27 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 Until the key and pin exist the server runs and reports "not configured" without contacting the console. Until the
 connector is fully configured the public socket answers 503; the startup log line names what is missing (names only).
 
+## Privacy and data
+
+- **What reaches the model provider.** Every tool answer goes into the conversation, so it reaches whoever runs the
+  model you use (Anthropic, for Claude) under that provider's terms. Answers name your clients and devices and carry
+  their MAC and IP addresses, host names, networks and recent events: treat a conversation about your network as
+  holding that data.
+- **What is redacted.** Credentials the console sends back are replaced with `[redacted]` before any answer or error
+  leaves the server: Wi-Fi passphrases, per-network keys and hotspot voucher codes (unless you set
+  `UNIFI_REVEAL_SECRETS=voucher-codes`). The diagnostics tools return chosen fields only, never the internal API's raw
+  JSON, which carries device keys and a maps API key. The API key itself is never returned or logged. Names, addresses
+  and settings are not redacted: they are what the answers are about.
+- **What stays on your machine.** The audit log (`UnifiMcp.Audit`, one line per tool call, never its arguments) goes
+  to the server's own log, which is the container's (`docker compose logs unifi-mcp`). The connector's OAuth state, its
+  registered clients, consents, refresh tokens and signing keys, is in `./data` (`oauth.db` and `keys`, the keys
+  wrapped with `UNIFI_MCP_DATA_KEY`). Nothing else is written to disk: console answers pass through memory only.
+- **Nothing goes to UI.com.** The server talks only to your console, over your network, with a local API key. It needs
+  no UI.com account and sends nothing to Ubiquiti's cloud; it sends no telemetry anywhere.
+- **The console key is console-wide.** A UniFi Network API key opens every site on the console and has no read-only
+  mode. `UNIFI_ALLOW_WRITES` (off by default), `UNIFI_WRITE_TOOLS` and the approval form limit what this server does
+  with it, not what the key allows: keep it as you would an admin password, and delete it in UniFi Network to revoke it.
+
 ## Setup
 
 There are four ways to run it. Pick the one that matches where you use Claude; each guide stands on its own.
@@ -153,16 +174,27 @@ between versions).
 
 **The console's key fingerprint.** The console uses a self-signed certificate, so the server pins a SHA-256 fingerprint
 instead of trusting a CA. Pin the certificate's public key: if the console re-issues its certificate with the same key,
-the pin keeps working. Read it from the network:
+the pin keeps working. You don't need to work it out beforehand:
+
+1. Start the server with `UNIFI_CERT_SHA256` empty. Without a pin it never sends the API key to the console.
+2. Open the setup page (above). Its certificate check shows the public key fingerprint the console presents to the
+   server: copy it.
+3. Confirm it on the console itself, so you are not pinning something in the middle. SSH in and run
+   `openssl x509 -in /data/unifi-core/config/unifi-core.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256`.
+   The two must match.
+4. Set `UNIFI_CERT_SHA256` to it and restart the server.
+
+<details>
+<summary>Without the setup page: read the fingerprint from the network</summary>
 
 ```sh
 openssl s_client -connect 192.168.1.1:443 </dev/null 2>/dev/null \
   | openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256
 ```
 
-then confirm it on the console itself, so you are not pinning something in the middle. SSH in and run
-`openssl x509 -in /data/unifi-core/config/unifi-core.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256`.
-The value goes in `UNIFI_CERT_SHA256`.
+Then confirm it on the console as in step 3, and set it as in step 4.
+
+</details>
 
 `UNIFI_CERT_SHA256` also accepts the fingerprint of the whole certificate (`openssl x509 -noout -fingerprint -sha256`;
 colons are fine), and several fingerprints separated by commas.
@@ -692,7 +724,7 @@ read to 5,000 items. One composite answer makes at most 100 requests and reads a
 starts with "Partial answer" and says how to narrow the question.
 
 **Does it keep my network data?** No. `./data` holds only the connector's sign-in records and keys, the keys wrapped with
-`UNIFI_MCP_DATA_KEY`. Console answers go to Claude in the conversation; the diagnostics tools leave out the secrets the
+`UNIFI_MCP_DATA_KEY` ([Privacy and data](#privacy-and-data)). Console answers go to Claude in the conversation; the diagnostics tools leave out the secrets the
 internal API returns, such as device keys.
 
 **I have several sites.** Every tool takes `siteId` (a UUID or a site name); `UNIFI_SITE` sets the default. If two sites share a name, use the UUID: the server refuses a name that fits more than one site.
@@ -704,6 +736,11 @@ logs one warning, and `unifi_status` and the setup page's API key check show a W
 fields added since are missing until a release moves to the newer document. A newer patch release is not flagged.
 The diagnostics use internal endpoints Ubiquiti can change without notice; if one moves, that tool says so and the rest
 keep working.
+
+**What does it cover?** UniFi Network only, today: the Network application's official Integration API, and read-only
+diagnostics from its internal API. USP Plugs and the USP PDU are Network devices, so they are covered as devices.
+UniFi Protect may come later, through its own official local API and only as an opt-in. UniFi Access is not planned.
+Site Manager is not planned either: it is a cloud API, and this server works without the cloud.
 
 **Can I use another MCP client?** Yes, any client that speaks MCP over Streamable HTTP. With guide 1, guide 4, Tailscale
 or the access token it only needs to send a header.
