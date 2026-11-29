@@ -5,6 +5,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The hourly OAuth sweep removes client registrations that are no longer worth keeping: one never used a day after it
+  was registered, or one not used for 30 days. A registration is kept while any consent, refresh token or code points at
+  it, so no connection loses it. Anyone may call `/oauth/register`, and until now nothing ever removed a registration.
+  The sweep's log line counts the registrations it removed apart from the expired rows.
+
 ## 0.12.0
 
 ### Added

@@ -211,8 +211,11 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
     internal Task<IReadOnlyList<Consent>> ListConsentsAsync(OAuthUser owner, CancellationToken ct = default) =>
         store.ListConsentsAsync(owner.Subject, ct);
 
-    /// <summary>Removes expired codes and refresh tokens and old family tombstones; returns how many rows went.</summary>
-    internal Task<int> SweepAsync(CancellationToken ct = default) => store.SweepExpiredAsync(ct);
+    /// <summary>
+    /// Removes expired codes and refresh tokens, old family tombstones, and the registrations nothing points at that
+    /// were never used or have gone unused; says how many of each went.
+    /// </summary>
+    internal Task<SweepResult> SweepAsync(CancellationToken ct = default) => store.SweepAsync(ct);
 
     /// <summary>A refresh token in a family and the record of it the store keeps (its hash only).</summary>
     private (string Token, RefreshToken Stored) NewRefreshToken(Client client, string familyId, string scope, OAuthUser user)

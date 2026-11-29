@@ -395,8 +395,8 @@ public sealed class GrantLedgerTests : IDisposable
         await GrantAsync(expiresIn: TimeSpan.FromMinutes(1));
         _time.Advance(TimeSpan.FromMinutes(10));
 
-        Assert.Equal(2, await Ledger().SweepAsync());
-        Assert.Equal(0, await Ledger().SweepAsync());
+        Assert.Equal(new SweepResult(2, 0), await Ledger().SweepAsync());
+        Assert.Equal(new SweepResult(0, 0), await Ledger().SweepAsync());
     }
 
     // ---- code exchange ---------------------------------------------------------------------------------------------
@@ -773,7 +773,7 @@ public sealed class GrantLedgerTests : IDisposable
         async Task<string> SignWhileTheSweepRuns(OAuthUser user, string scope, CancellationToken ct)
         {
             _time.Advance(TimeSpan.FromDays(1));
-            await _store.SweepExpiredAsync(ct); // the hourly sweep deletes the expired row before the write
+            await _store.SweepAsync(ct); // the hourly sweep deletes the expired row before the write
             return "at";
         }
 

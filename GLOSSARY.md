@@ -75,7 +75,7 @@ An application that asks for access on the owner's behalf, such as Claude. It is
 _Avoid_: app, connector (the connector is this server's public side)
 
 **Registration**:
-A client that introduced itself to this server and was given an id. Registering alone grants nothing.
+A client that introduced itself to this server and was given an id. Registering alone grants nothing. It is kept while a consent, refresh token or code points at it; otherwise it is removed a day after registering if it was never used, or 30 days after its last use.
 _Avoid_: app registration, account
 
 **Metadata document**:
