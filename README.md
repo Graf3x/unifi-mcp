@@ -360,7 +360,9 @@ With Funnel, start it from the Compose file without the tunnel container instead
 The startup line should read `configured, writes off, ... connector ready, sign-in code, access token off`. If it says
 `not configured (...)` it lists what is still missing. The next line is the `Setup page:` link: open it in a browser on
 this machine (on a server without one, forward the port first: `ssh -L 5198:localhost:5198 you@server`). Every check
-should pass, including the tunnel, which it tests from the outside.
+should pass, including the tunnel. For a Cloudflare address that check runs from outside; for a `ts.net` address it may
+go over the tailnet instead, so also open `https://<machine>.<tailnet>.ts.net/healthz` once from a phone off Wi-Fi and
+off Tailscale.
 
 `UNIFI_MCP_DATA_KEY` must stay the same from now on: a different value cannot open the keys in `./data` (the connector
 answers 503 and nothing is overwritten). To start over, stop the app and delete `./data`; every client then has to
@@ -391,7 +393,7 @@ Some clients send a static header instead of signing in: Claude's connector dial
 for some organisations), and Claude Code takes `--header`. Set `MCP_ACCESS_TOKEN` to a long random value
 (`openssl rand -hex 32`, at least 32 characters) and send it as `Authorization: Bearer <token>` or `X-Api-Key: <token>`.
 It works next to the sign-in, only on `/mcp`, and anyone holding it has the same access as you; to revoke it, change or
-clear it and run `docker compose up -d`. For Claude Code, the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins)
+clear it and run `docker compose up -d` (with Funnel, `docker compose -f docker-compose.funnel.yml up -d`). For Claude Code, the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins)
 takes the address and the token on a form and keeps the token out of your shell history.
 
 ### Guide 3: Full setup with Google sign-in
@@ -541,8 +543,9 @@ openssl rand -hex 32   # the token: copy it into the form below, not into a comm
 Then Docker, Add Container, and pick `unifi-mcp` under User templates. The form asks for the console's address, the API
 key, the fingerprint and the token; the key and the token are masked. Unraid saves the form's values in that template
 file on the flash drive, readable by root, so they stay out of your shell history but not off the server. Leave the
-fingerprint empty at first: once the container runs, open the `Setup page:` link from its log (the WebUI button opens
-the page locked), copy the fingerprint its certificate check shows, confirm it on the console as in
+fingerprint empty at first: once the container runs, click WebUI and add the `?key=…` part of the `Setup page:` link
+from the container's log to the address (the link itself names `localhost`, which only works on the Unraid server; the
+WebUI button alone opens the page locked), copy the fingerprint its certificate check shows, confirm it on the console as in
 [Before you start](#before-you-start-two-values-from-your-console), and set it in the form. Then add the server to
 Claude Code with the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins), at
 `http://<unraid address>:7420/mcp`.
