@@ -107,9 +107,9 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
     // Guide headings the fixes point at (GitHub's ids for the README headings).
     private const string BeforeYouStart = "before-you-start-two-values-from-your-console";
     private const string Guide1 = "guide-1-quick-local-setup";
-    private const string ConsoleValues = "step-2-console-values";
-    private const string Tunnel = "step-3-cloudflare-tunnel";
-    private const string RestOfEnv = "step-4-the-rest-of-env-then-start";
+    private const string ConsoleValues = "step-5-fill-in-env";
+    private const string Tunnel = "step-4-a-public-address";
+    private const string RestOfEnv = "step-5-fill-in-env";
     private const string GoogleClient = "step-1-a-google-oauth-client";
     private const string Tailscale = "step-4-optional-claude-code-over-tailscale";
     private const string Guide4 = "guide-4-claude-code-across-your-lan";
@@ -260,8 +260,10 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         if (settings.PublicBaseUrl is not { } pub)
             return Guide is 1 or 4
                 ? new("tunnel", CheckStatus.Skip, "Not used: nothing is reachable from the internet.")
-                : new("tunnel", CheckStatus.Fail, "MCP_PUBLIC_BASE_URL isn't set, so there is nothing to test.", "Set it to the tunnel's public hostname, for example https://unifi.example.com.", RestOfEnv);
+                : new("tunnel", CheckStatus.Fail, "MCP_PUBLIC_BASE_URL isn't set, so there is nothing to test.", "Set it to the public address, for example https://unifi.example.com.", RestOfEnv);
 
+        // A ts.net address is Tailscale Funnel's; anything else is taken to be the Cloudflare tunnel's.
+        var funnel = pub.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase);
         var url = new Uri(pub, "/healthz");
         HttpResponseMessage r;
         try
@@ -276,7 +278,9 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         catch (HttpRequestException e)
         {
             return new("tunnel", CheckStatus.Fail, $"Couldn't reach {pub.Host} from this server.",
-                $"{e.Message} Check that the hostname exists in Cloudflare's DNS and that this server can reach the internet.", Tunnel);
+                funnel
+                    ? $"{e.Message} Check that Funnel is on (sudo tailscale funnel status on the host) and that this server can reach the internet."
+                    : $"{e.Message} Check that the hostname exists in Cloudflare's DNS and that this server can reach the internet.", Tunnel);
         }
 
         using (r)
@@ -284,10 +288,20 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             var status = (int)r.StatusCode;
             var body = await r.Content.ReadAsStringAsync(ct);
             var host = pub.Host;
+            var reached = funnel ? $"{host} reaches this server through Tailscale Funnel." : $"Cloudflare forwards {host} to this server.";
+            // This machine may reach a ts.net name over the tailnet, which proves less than a request from the internet.
+            var offTailnet = funnel ? " This machine may reach a ts.net address over your tailnet, so check once from a phone off Wi-Fi and off Tailscale." : "";
             if (status == 200 && body.Trim() == "ok")
-                return new("tunnel", CheckStatus.Ok, $"Cloudflare forwards {host} to this server.");
+            {
+                if (r.Headers.TryGetValues(McpHost.HealthListenerHeader, out var via) && via.FirstOrDefault() is { } listener && listener != "public")
+                    return new("tunnel", CheckStatus.Fail, $"{host} reaches this server's {listener} listener, not the connector's.",
+                        listener == "tailnet"
+                            ? "That socket admits whoever names an allowed login, and from the internet anyone can. Point the public address at run-public/public.sock only, and never at run/mcp.sock."
+                            : "Point the public address at run-public/public.sock only.", Tunnel);
+                return new("tunnel", CheckStatus.Ok, reached, offTailnet.Length == 0 ? null : offTailnet.TrimStart());
+            }
             if (status == 503 && body.Contains("isn't set up", StringComparison.Ordinal))
-                return new("tunnel", CheckStatus.Ok, $"Cloudflare forwards {host} to this server.", "The connector answers 503 until it's ready; see Connector.");
+                return new("tunnel", CheckStatus.Ok, reached, "The connector answers 503 until it's ready; see Connector." + offTailnet);
             if (status is >= 300 and < 400 && r.Headers.Location is { } to && to.IsAbsoluteUri && to.Host.EndsWith("cloudflareaccess.com", StringComparison.OrdinalIgnoreCase))
                 return new("tunnel", CheckStatus.Fail, "Cloudflare Access asks for a login on this hostname.",
                     "Claude's servers can't pass it. Remove the Access application that covers it (watch for a wildcard such as *.example.com).", Tunnel);
@@ -296,13 +310,16 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
                     "Claude's servers can't pass a challenge. Turn off the WAF, bot-fight or challenge rule for it.", Tunnel);
             if (status == 421)
                 return new("tunnel", CheckStatus.Fail, "The request reached this server under another host name.",
-                    "MCP_PUBLIC_BASE_URL must match the tunnel's public hostname exactly.", Tunnel);
+                    "MCP_PUBLIC_BASE_URL must match the public address exactly.", Tunnel);
             if (status == 530)
                 return new("tunnel", CheckStatus.Fail, "Cloudflare can't reach the tunnel.",
                     "Is the cloudflared container running and connected? Run docker compose logs cloudflared. Outbound port 7844 must be open.", Tunnel);
             if (status is 502 or 504)
-                return new("tunnel", CheckStatus.Fail, "The tunnel is up, but it can't reach this server.",
-                    "The route's service must be unix:/run/unifi-mcp-public/public.sock, and ./run-public must be mounted in both containers.", Tunnel);
+                return funnel
+                    ? new("tunnel", CheckStatus.Fail, "Funnel is up, but it can't reach this server.",
+                        "Funnel must point at unix:<this folder>/run-public/public.sock, the folder mounted at /run/unifi-mcp-public.", Tunnel)
+                    : new("tunnel", CheckStatus.Fail, "The tunnel is up, but it can't reach this server.",
+                        "The route's service must be unix:/run/unifi-mcp-public/public.sock, and ./run-public must be mounted in both containers.", Tunnel);
             if (status == 404)
                 return new("tunnel", CheckStatus.Fail, $"{host} answered 404.",
                     "The tunnel may have no route for this hostname, or the route's path isn't empty.", Tunnel);
@@ -360,7 +377,7 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         if (settings.LanListen is not { } listen || Listeners.SetupEndpoint(listen) is not var (address, port))
             return new("lan", CheckStatus.Skip, "Not used: MCP_LAN_LISTEN isn't set.",
                 "Guide 4 adds a token-only listener for Claude Code elsewhere on your network.", Guide4);
-        CopyValue[] command = [new("Claude Code", LanCommand(settings))];
+        CopyValue[] command = [new("Address", LanUrl(settings))];
         if (address is null || IPAddress.IsLoopback(address))
             return new("lan", CheckStatus.Warn, $"Listening on {listen}, which only this machine can reach.",
                 InContainer
@@ -385,9 +402,12 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         return $"http://{host}:{port}/mcp";
     }
 
-    /// <summary>The claude mcp add line for the LAN listener, with a placeholder for the token.</summary>
-    public static string LanCommand(Settings s) =>
-        $"claude mcp add --transport http unifi {LanUrl(s)} --header \"Authorization: Bearer <MCP_LAN_ACCESS_TOKEN>\"";
+    /// <summary>
+    /// What to type in Claude Code to add one of this repository's plugins. The install asks for the address and, for
+    /// unifi-token, the token on a form, and keeps the token in Claude Code's credential store, not the shell history.
+    /// </summary>
+    public static string PluginInstall(string plugin) =>
+        $"/plugin marketplace add Graf3x/unifi-mcp\n/plugin install {plugin}@unifi-mcp";
 
     /// <summary>UnifiClient's TLS refusals, which start this way (see its SendCoreAsync).</summary>
     private static bool IsCertificate(UnifiError e) => e.Message.StartsWith("The console's certificate", StringComparison.Ordinal);

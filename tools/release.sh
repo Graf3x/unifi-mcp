@@ -2,7 +2,8 @@
 # Prepares release X.Y.Z on a branch of its own for the owner to push; run it from a clean checkout of main in Git Bash:
 #   tools/release.sh 0.12.0
 # It turns CHANGELOG.md's Unreleased section into "## X.Y.Z" (under a new, empty Unreleased), sets the version in
-# src/UnifiMcp/UnifiMcp.csproj (its one source), deploy/compose.yaml's image tag, server.json and the Dockerfile's label,
+# src/UnifiMcp/UnifiMcp.csproj (its one source), deploy/compose.yaml's image tag, server.json, the Dockerfile's label and
+# each Claude Code plugin's plugin.json (so `claude plugin update` sees the release),
 # regenerates deploy/SHA256SUMS with the command in CONTRIBUTING.md, and commits it all as "chore: vX.Y.Z" on the branch
 # release/vX.Y.Z. It pushes, tags and publishes nothing: the owner pushes the branch, merges its pull request, then
 # tags the merge commit vX.Y.Z, which starts the image, release and registry jobs (.github/workflows/image.yml).
@@ -53,11 +54,13 @@ sed -i "s|^\(\s*image: unifi-mcp:\).*$|\1${version}|" deploy/compose.yaml
 sed -i -e "s|^\(  \"version\": \)\"[^\"]*\"|\1\"${version}\"|" \
        -e "s|\(\"identifier\": \"ghcr.io/graf3x/unifi-mcp:\)[^\"]*\"|\1${version}\"|" server.json
 sed -i "s|^LABEL org.opencontainers.image.version=\"[^\"]*\"|LABEL org.opencontainers.image.version=\"${version}\"|" Dockerfile
+plugins=(plugins/*/.claude-plugin/plugin.json)
+sed -i "s|^\(  \"version\": \)\"[^\"]*\"|\1\"${version}\"|" "${plugins[@]}"
 
 # The Fleet build checks these sums (deploy/Dockerfile); the csproj just changed, so they change too.
 sha256sum -b $(git ls-files src/UnifiMcp | LC_ALL=C sort) > deploy/SHA256SUMS
 
-git add CHANGELOG.md src/UnifiMcp/UnifiMcp.csproj deploy/compose.yaml server.json Dockerfile deploy/SHA256SUMS
+git add CHANGELOG.md src/UnifiMcp/UnifiMcp.csproj deploy/compose.yaml server.json Dockerfile deploy/SHA256SUMS "${plugins[@]}"
 git commit -q -m "chore: v${version}"
 
 echo "Committed \"chore: v${version}\" on ${branch}. Next, by hand:"

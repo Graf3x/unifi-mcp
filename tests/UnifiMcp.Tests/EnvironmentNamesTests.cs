@@ -199,6 +199,8 @@ public sealed partial class EnvironmentNamesTests
     [InlineData(".env.example")]
     [InlineData("docker-compose.yml")]
     [InlineData("docker-compose.lan.yml")]
+    [InlineData("docker-compose.funnel.yml")]
+    [InlineData("unraid/unifi-mcp.xml")]
     [InlineData("deploy/compose.yaml")]
     public void Every_name_the_examples_and_compose_files_use_is_known_or_excluded(string file)
     {

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "unifi": {
+      "type": "http",
+      "url": "${user_config.url}",
+      "headers": {
+        "Authorization": "Bearer ${user_config.token}"
+      }
+    }
+  }
+}

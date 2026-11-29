@@ -309,7 +309,7 @@ public sealed partial class ReleaseTests
         string? One(string text, string pattern) => Regex.Match(text, pattern) is { Success: true } m ? m.Groups[1].Value : null;
         var server = System.Text.Json.JsonDocument.Parse(Read("server.json")).RootElement;
         var identifier = server.GetProperty("packages")[0].GetProperty("identifier").GetString()!;
-        return new()
+        var named = new Dictionary<string, string?>
         {
             ["src/UnifiMcp/UnifiMcp.csproj <Version>"] = One(Read("src", "UnifiMcp", "UnifiMcp.csproj"), "<Version>([^<]+)</Version>"),
             ["deploy/compose.yaml image tag"] = One(Read("deploy", "compose.yaml"), @"(?m)^\s+image: unifi-mcp:(\S+)\s*$"),
@@ -318,7 +318,16 @@ public sealed partial class ReleaseTests
             ["server.json package tag"] = identifier[(identifier.LastIndexOf(':') + 1)..],
             ["Dockerfile org.opencontainers.image.version label"] = One(Read("Dockerfile"), @"(?m)^LABEL org\.opencontainers\.image\.version=""([^""]+)""\s*$"),
         };
+        foreach (var plugin in PluginManifests(root))
+            named[$"{Path.GetRelativePath(root, plugin).Replace('\\', '/')} version"] =
+                System.Text.Json.JsonDocument.Parse(File.ReadAllText(plugin)).RootElement.GetProperty("version").GetString();
+        return named;
     }
+
+    /// <summary>Each Claude Code plugin's manifest, plugins/&lt;name&gt;/.claude-plugin/plugin.json.</summary>
+    internal static IEnumerable<string> PluginManifests(string root) =>
+        Directory.GetDirectories(Path.Combine(root, "plugins")).Order(StringComparer.Ordinal)
+            .Select(d => Path.Combine(d, ".claude-plugin", "plugin.json"));
 
     [Fact]
     public void Every_place_that_names_the_release_version_agrees()
@@ -438,6 +447,7 @@ public sealed partial class ReleaseTests
         {
             var dir = Path.Combine(Path.GetTempPath(), "unifi-mcp-release-" + Guid.NewGuid().ToString("N"));
             foreach (var file in new[] { "Dockerfile", "server.json", "CONTRIBUTING.md", Path.Combine("tools", "release.sh"), Path.Combine("deploy", "compose.yaml") }
+                         .Concat(PluginManifests(Root).Select(f => Path.GetRelativePath(Root, f)))
                          .Concat(Directory.GetFiles(Path.Combine(Root, "src", "UnifiMcp"), "*", SearchOption.AllDirectories)
                              .Select(f => Path.GetRelativePath(Root, f))
                              .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj"))))
@@ -449,7 +459,8 @@ public sealed partial class ReleaseTests
             var repo = new ReleaseRepo { Dir = dir };
             // Start from a known version everywhere, so the test does not depend on the current release.
             var current = ReleaseVersion();
-            foreach (var file in new[] { "Dockerfile", "server.json", Path.Combine("deploy", "compose.yaml"), Path.Combine("src", "UnifiMcp", "UnifiMcp.csproj") })
+            foreach (var file in new[] { "Dockerfile", "server.json", Path.Combine("deploy", "compose.yaml"), Path.Combine("src", "UnifiMcp", "UnifiMcp.csproj") }
+                         .Concat(PluginManifests(Root).Select(f => Path.GetRelativePath(Root, f))))
             {
                 var path = Path.Combine(dir, file);
                 File.WriteAllText(path, File.ReadAllText(path).Replace(current, "9.8.6"));

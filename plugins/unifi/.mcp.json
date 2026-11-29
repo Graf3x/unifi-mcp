@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "unifi": {
+      "type": "http",
+      "url": "${user_config.url}"
+    }
+  }
+}

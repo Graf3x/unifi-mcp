@@ -1,0 +1,29 @@
+{
+  "name": "unifi-token",
+  "displayName": "UniFi Network (token)",
+  "version": "0.12.0",
+  "description": "Adds your own unifi-mcp server to Claude Code with a token: the LAN listener's MCP_LAN_ACCESS_TOKEN, or the connector's MCP_ACCESS_TOKEN. The token goes in Claude Code's credential store, not your shell history.",
+  "author": {
+    "name": "Graf3x",
+    "url": "https://github.com/Graf3x"
+  },
+  "homepage": "https://github.com/Graf3x/unifi-mcp#claude-code-from-a-form-the-plugins",
+  "repository": "https://github.com/Graf3x/unifi-mcp",
+  "license": "MIT",
+  "keywords": ["unifi", "ubiquiti", "network", "mcp", "self-hosted"],
+  "userConfig": {
+    "url": {
+      "type": "string",
+      "title": "Server address",
+      "description": "Your server's MCP address: the LAN listener's, such as http://192.168.1.20:7420/mcp, or the connector's, such as https://unifi.example.com/mcp.",
+      "required": true
+    },
+    "token": {
+      "type": "string",
+      "title": "Token",
+      "description": "MCP_LAN_ACCESS_TOKEN for the LAN listener, or MCP_ACCESS_TOKEN for the connector's address, from the server's .env.",
+      "sensitive": true,
+      "required": true
+    }
+  }
+}

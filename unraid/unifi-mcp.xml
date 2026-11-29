@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<!-- unifi-mcp for Unraid: Claude Code on your network reaches it on the token-only LAN listener (README, Unraid).
+     Install it by copying this file into /boot/config/plugins/dockerMan/templates-user/my-unifi-mcp.xml, then Docker,
+     Add Container, and pick unifi-mcp under User templates. tools/unraid-gate.sh starts it in CI as Unraid would. -->
+<Container version="2">
+  <Name>unifi-mcp</Name>
+  <Repository>ghcr.io/graf3x/unifi-mcp:latest</Repository>
+  <Registry>https://github.com/Graf3x/unifi-mcp/pkgs/container/unifi-mcp</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Graf3x/unifi-mcp/issues</Support>
+  <Project>https://github.com/Graf3x/unifi-mcp</Project>
+  <ReadMe>https://github.com/Graf3x/unifi-mcp#unraid</ReadMe>
+  <Overview>An MCP server for one UniFi Network console: ask Claude who is on the guest network, which switch port the printer is on, or whether the internet dropped last night. It only reads unless you turn writes on, and each write then needs your approval on a form. Claude Code on other machines on your network connects to port 7420 with the token you set here, sent as Authorization: Bearer. The listener is plain HTTP: use it on a network you trust, and keep port 7420 off the internet. For the setup page, click WebUI and add the ?key=... part of the Setup page: link in the container's log to the address (WebUI alone opens it locked); it checks every value and shows the console's fingerprint. Not affiliated with Ubiquiti.</Overview>
+  <Category>Network:Management Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:5198]/setup</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/Graf3x/unifi-mcp/main/unraid/unifi-mcp.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/Graf3x/unifi-mcp/main/unraid/icon.png</Icon>
+  <ExtraParams>--read-only --tmpfs /tmp --tmpfs /run/unifi-mcp:uid=1654,gid=1654,mode=0700 --tmpfs /run/unifi-mcp-public:uid=1654,gid=1654,mode=0700 --cap-drop ALL --security-opt no-new-privileges</ExtraParams>
+  <PostArgs/>
+  <Config Name="MCP port" Target="7420" Default="7420" Mode="tcp" Description="The token-only LAN listener, for Claude Code on other machines on your network. Plain HTTP: keep it off the internet." Type="Port" Display="always" Required="true" Mask="false">7420</Config>
+  <Config Name="Setup page port" Target="5198" Default="5198" Mode="tcp" Description="The setup page. It opens only from the link in the container's log, whose key changes on every start." Type="Port" Display="always" Required="true" Mask="false">5198</Config>
+  <Config Name="Console address" Target="UNIFI_URL" Default="https://192.168.1.1" Mode="" Description="The console's address as this server reaches it. https only." Type="Variable" Display="always" Required="true" Mask="false">https://192.168.1.1</Config>
+  <Config Name="API key" Target="UNIFI_API_KEY" Default="" Mode="" Description="UniFi Network, Settings, Control Plane, Integrations, Create API Key. It opens every site on the console: keep it like an admin password." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Console fingerprint" Target="UNIFI_CERT_SHA256" Default="" Mode="" Description="The SHA-256 of the console's public key. Leave it empty at first: the setup page shows the fingerprint the console presents; confirm it on the console over SSH (README, Before you start), then set it here." Type="Variable" Display="always" Required="false" Mask="false"/>
+  <Config Name="Token" Target="MCP_LAN_ACCESS_TOKEN" Default="" Mode="" Description="The only token the LAN listener accepts, at least 32 characters. Make one in the Unraid terminal with: openssl rand -hex 32. Claude Code sends it; the unifi-token plugin keeps it out of your shell history." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Site" Target="UNIFI_SITE" Default="default" Mode="" Description="The site tools use when they don't name one." Type="Variable" Display="advanced" Required="false" Mask="false">default</Config>
+  <Config Name="Writes" Target="UNIFI_ALLOW_WRITES" Default="false" Mode="" Description="Exactly true lists the write tools. Each write still needs your approval on a form that shows the whole change." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="LAN listener" Target="MCP_LAN_LISTEN" Default="http://0.0.0.0:7420" Mode="" Description="Inside the container. The MCP port above decides who reaches it." Type="Variable" Display="advanced-hide" Required="true" Mask="false">http://0.0.0.0:7420</Config>
+  <Config Name="Setup listener" Target="MCP_SETUP_LISTEN" Default="http://0.0.0.0:5198" Mode="" Description="Inside the container. The setup page port above decides who reaches it." Type="Variable" Display="advanced-hide" Required="true" Mask="false">http://0.0.0.0:5198</Config>
+</Container>

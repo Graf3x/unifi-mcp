@@ -491,6 +491,54 @@ public sealed partial class SetupPageTests
         Assert.Contains(expected, check.GetProperty("summary").GetString());
     }
 
+    private static HttpResponseMessage Healthy(string? listener)
+    {
+        var r = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") };
+        if (listener is not null) r.Headers.Add(McpHost.HealthListenerHeader, listener);
+        return r;
+    }
+
+    [Theory]
+    [InlineData("https://unifi.example.com", "Cloudflare forwards")]
+    [InlineData("https://box.tail1234.ts.net", "through Tailscale Funnel")]
+    public async Task A_public_address_that_reaches_the_connector_passes(string address, string expected)
+    {
+        await using var s = await StartAsync(tweak: x => x with { PublicBaseUrl = new Uri(address) });
+        await s.UnlockAsync();
+        s.Outbound.Respond = _ => Healthy("public");
+        var check = await s.CheckAsync("tunnel");
+        Assert.Equal("Ok", check.GetProperty("status").GetString());
+        Assert.Contains(expected, check.GetProperty("summary").GetString());
+        // A ts.net name may be answered over the tailnet from here, so the page asks for one test from outside.
+        if (address.EndsWith(".ts.net")) Assert.Contains("off Tailscale", check.GetProperty("detail").GetString());
+    }
+
+    [Theory]
+    [InlineData("https://box.tail1234.ts.net")]
+    [InlineData("https://unifi.example.com")]
+    public async Task A_public_address_that_reaches_the_tailnet_socket_fails(string address)
+    {
+        await using var s = await StartAsync(tweak: x => x with { PublicBaseUrl = new Uri(address) });
+        await s.UnlockAsync();
+        s.Outbound.Respond = _ => Healthy("tailnet");
+        var check = await s.CheckAsync("tunnel");
+        Assert.Equal("Fail", check.GetProperty("status").GetString());
+        Assert.Contains("tailnet listener", check.GetProperty("summary").GetString());
+        Assert.Contains("never at run/mcp.sock", check.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task Funnel_problems_name_funnel()
+    {
+        await using var s = await StartAsync(tweak: x => x with { PublicBaseUrl = new Uri("https://box.tail1234.ts.net") });
+        await s.UnlockAsync();
+        s.Outbound.Respond = _ => new HttpResponseMessage(HttpStatusCode.BadGateway) { Content = new StringContent("") };
+        var check = await s.CheckAsync("tunnel");
+        Assert.Equal("Fail", check.GetProperty("status").GetString());
+        Assert.Contains("Funnel", check.GetProperty("summary").GetString());
+        Assert.Contains("run-public/public.sock", check.GetProperty("detail").GetString());
+    }
+
     [Fact]
     public async Task Google_values_are_checked_and_the_redirect_uri_offered()
     {

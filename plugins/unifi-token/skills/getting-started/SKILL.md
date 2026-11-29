@@ -1,0 +1,41 @@
+---
+name: getting-started
+description: Check that the unifi-mcp server is connected and configured, and find the right tool for a question about the UniFi network. Use when the user first asks about their UniFi network, clients, devices, Wi-Fi or internet health, or when a unifi tool call fails to connect.
+---
+
+# Getting started with unifi-mcp
+
+The `unifi` MCP server answers questions about one UniFi Network console that the user runs at home. It reads only,
+unless its owner turned writes on.
+
+## First call
+
+Call the server's `getting_started` tool. It says whether the server is configured, which version it runs, whether
+writes are on, and which tools to use. If it says the server is not configured, tell the user which setting it names
+and point them to the setup page link in the server's startup log; don't guess values.
+
+## Picking a tool
+
+- Who is on a network: `who_is_on_network_faq`. Where a client plugs in: `client_path_faq`. A fixed IP:
+  `dhcp_reservation_faq`. Offline devices and firmware: `network_health_faq`.
+- Internet drops: `internet_health_faq`. Wi-Fi channels: `wifi_health_faq`. Port errors: `device_diagnostics_faq`.
+  One client's trouble: `client_diagnostics_faq`, then `system_log`.
+- Anything else: `search_operations` to find an operation, `describe_operation` for its fields, then
+  `call_read_operation`.
+
+## When the connection fails
+
+- **401**: the token is wrong or missing. With the `unifi-token` plugin, the user fixes it with
+  `/plugin configure unifi-token@unifi-mcp` and restarts Claude Code. With the `unifi` plugin on the connector's address,
+  they sign in again from `/mcp`.
+- **403** on a tailnet address: their Tailscale login is not in `MCP_ALLOWED_LOGINS`.
+- **503**: the server runs but the connector is not configured; its startup log line names what is missing.
+- **No answer**: the address or port is wrong, or the server is down (`docker compose ps` on its host).
+
+## Rules
+
+- Never ask the user to paste the UniFi API key, a token or a sign-in code into the chat. Each belongs in the server's
+  `.env` or a plugin form.
+- A write needs the owner's approval on a confirmation form that shows the whole change. Don't call a write tool to see
+  what happens, and don't set `confirm` unless the user asked for that exact change.
+- Answers name the user's clients and carry their addresses: keep them to what the user asked.

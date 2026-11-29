@@ -32,8 +32,8 @@ public sealed partial class SetupPageTests
             Assert.Equal("Skip", (await s.CheckAsync(id)).GetProperty("status").GetString());
         var lan = await s.CheckAsync("lan");
         Assert.Equal("Ok", lan.GetProperty("status").GetString());
-        var command = lan.GetProperty("copy")[0].GetProperty("value").GetString()!;
-        Assert.Equal("claude mcp add --transport http unifi http://<server-ip>:7420/mcp --header \"Authorization: Bearer <MCP_LAN_ACCESS_TOKEN>\"", command);
+        Assert.Equal("http://<server-ip>:7420/mcp", lan.GetProperty("copy")[0].GetProperty("value").GetString());
+        Assert.Contains("/plugin install unifi-token@unifi-mcp", page); // a form keeps the token out of shell history
         Assert.DoesNotContain(LanToken, lan.GetRawText());
     }
 
