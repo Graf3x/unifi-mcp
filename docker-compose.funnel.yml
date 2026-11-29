@@ -1,6 +1,8 @@
 # unifi-mcp for claude.ai with no domain: Tailscale Funnel on the host stands in for the Cloudflare tunnel. See README,
 # guide 2, step 4, and docs/adr/0001-no-domain-route-for-claude-ai.md for how this route compares.
-#   cp .env.example .env    # then fill it in; MCP_PUBLIC_BASE_URL is https://<machine>.<tailnet>.ts.net, TUNNEL_TOKEN stays empty
+#   Make .env as in guide 2, step 1 (it sets PUID, PGID and a new UNIFI_MCP_DATA_KEY), then fill it in as in step 5:
+#   MCP_PUBLIC_BASE_URL is https://<machine>.<tailnet>.ts.net, TUNNEL_TOKEN stays empty, and
+#   COMPOSE_FILE=docker-compose.funnel.yml makes every plain `docker compose` command use this file.
 #   mkdir -p data run run-public   # create these as you, so the container (PUID:PGID) can write to them
 #   sudo tailscale funnel --bg unix:$PWD/run-public/public.sock
 #   docker compose -f docker-compose.funnel.yml up -d

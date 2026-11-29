@@ -344,6 +344,8 @@ Open `.env` in an editor (`nano .env`; values typed into a file stay out of your
 - `UNIFI_API_KEY` to the key from step 2, and `UNIFI_CERT_SHA256` to the fingerprint from step 3.
 - `MCP_PUBLIC_BASE_URL` to the address from step 4, with no path: `https://unifi.example.com`, or the `ts.net` one.
 - `TUNNEL_TOKEN` to the token from step 4, for the Cloudflare tunnel only.
+- With Funnel, add the line `COMPOSE_FILE=docker-compose.funnel.yml` instead. Every `docker compose` command in this
+  README then uses the Compose file without the tunnel container; the default one stops at an empty `TUNNEL_TOKEN`.
 
 Leave the rest as it is: `MCP_SIGNIN=code` signs you in with a code, and `UNIFI_ALLOW_WRITES=false` keeps the server
 read-only (see [Writes](#writes)). Every variable is described in `.env.example`.
@@ -354,8 +356,7 @@ read-only (see [Writes](#writes)). Every variable is described in `.env.example`
 docker compose up -d && docker compose logs unifi-mcp
 ```
 
-With Funnel, start it from the Compose file without the tunnel container instead:
-`docker compose -f docker-compose.funnel.yml up -d && docker compose -f docker-compose.funnel.yml logs unifi-mcp`.
+With Funnel, the same command starts `docker-compose.funnel.yml`, through the `COMPOSE_FILE` line from step 5.
 
 The startup line should read `configured, writes off, ... connector ready, sign-in code, access token off`. If it says
 `not configured (...)` it lists what is still missing. The next line is the `Setup page:` link: open it in a browser on
@@ -393,7 +394,8 @@ Some clients send a static header instead of signing in: Claude's connector dial
 for some organisations), and Claude Code takes `--header`. Set `MCP_ACCESS_TOKEN` to a long random value
 (`openssl rand -hex 32`, at least 32 characters) and send it as `Authorization: Bearer <token>` or `X-Api-Key: <token>`.
 It works next to the sign-in, only on `/mcp`, and anyone holding it has the same access as you; to revoke it, change or
-clear it and run `docker compose up -d` (with Funnel, `docker compose -f docker-compose.funnel.yml up -d`). For Claude Code, the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins)
+clear it and run `docker compose up -d` (with Funnel, the `COMPOSE_FILE` line in `.env` from step 5 makes it use the
+Funnel file). For Claude Code, the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins)
 takes the address and the token on a form and keeps the token out of your shell history.
 
 ### Guide 3: Full setup with Google sign-in
