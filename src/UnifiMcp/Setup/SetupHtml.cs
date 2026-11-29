@@ -199,7 +199,7 @@ public static class SetupHtml
         else if (g == 4)
         {
             sb.Append("<p>On each machine that runs Claude Code, type these in Claude Code. The install asks for the address and the token from <code>MCP_LAN_ACCESS_TOKEN</code> on a form, and keeps the token out of your shell history; this page never shows it.</p>");
-            sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+            sb.Append(Codes(SetupChecks.PluginInstall("unifi-token")));
             sb.Append($"<p>The address, with the machine that runs the server and the port you published:</p>{Code(SetupChecks.LanUrl(s))}");
             sb.Append("<p>Then ask Claude to call <code>getting_started</code>.</p>");
             sb.Append("<p class=\"aside\">It is plain HTTP: use it on a network you trust. Anyone with the token has the same access as you.</p>");
@@ -222,13 +222,13 @@ public static class SetupHtml
             if (s.AccessToken is not null)
             {
                 sb.Append("<h3>Claude Code with the access token</h3>");
-                sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+                sb.Append(Codes(SetupChecks.PluginInstall("unifi-token")));
                 sb.Append($"<p class=\"aside\">The form asks for the address, <code>{E(pub)}/mcp</code>, and the token from <code>.env</code>. This page never shows it.</p>");
             }
             if (s.LanListen is not null)
             {
                 sb.Append("<h3>Claude Code over the LAN</h3>");
-                sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+                sb.Append(Codes(SetupChecks.PluginInstall("unifi-token")));
                 sb.Append($"<p class=\"aside\">The form asks for the address, <code>{E(SetupChecks.LanUrl(s))}</code>, and the token from <code>MCP_LAN_ACCESS_TOKEN</code>.</p>");
             }
             if (s.AllowedLogins().Count > 0)
@@ -244,6 +244,10 @@ public static class SetupHtml
     }
 
     private static string Code(string text) => $"<pre class=\"cmd\"><code>{E(text)}</code></pre>";
+
+    // One block per line, for commands such as Claude Code's slash commands that must be typed one at a time: copied together,
+    // the second would become part of the first one's argument.
+    private static string Codes(string lines) => string.Concat(lines.Split('\n').Select(Code));
 
     private static string Guide(SetupGuide guide, int g)
     {
