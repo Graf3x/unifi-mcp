@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.13.0
+
 ### Changed
 
 - The hourly OAuth sweep removes client registrations that are no longer worth keeping: one never used a day after it

@@ -1,7 +1,7 @@
 {
   "name": "unifi-token",
   "displayName": "UniFi Network (token)",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Adds your own unifi-mcp server to Claude Code with a token: the LAN listener's MCP_LAN_ACCESS_TOKEN, or the connector's MCP_ACCESS_TOKEN. The token goes in Claude Code's credential store, not your shell history.",
   "author": {
     "name": "Graf3x",
