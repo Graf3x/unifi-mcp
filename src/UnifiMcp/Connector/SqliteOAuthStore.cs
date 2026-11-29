@@ -17,6 +17,9 @@ public enum GrantWrite
     Expired,
 }
 
+/// <summary>What one sweep removed: expired codes, refresh tokens and tombstones, and client registrations.</summary>
+public sealed record SweepResult(int Expired, int Registrations);
+
 /// <summary>
 /// SQLite-backed OAuth store. Codes and refresh tokens are keyed by the hash callers pass in; this class never sees
 /// the raw values. Every write that issues or spends a grant (approve, a code under a standing consent, redeem a code,
@@ -26,6 +29,15 @@ public enum GrantWrite
 public sealed class SqliteOAuthStore
 {
     public static readonly TimeSpan FamilyTombstoneRetention = TimeSpan.FromDays(60);
+
+    /// <summary>
+    /// How long a registration that was never used is kept. A real connection uses its registration within minutes
+    /// (the consent page lasts 10, a code 5); anyone may register, so the rest would pile up.
+    /// </summary>
+    public static readonly TimeSpan UnusedRegistrationRetention = TimeSpan.FromDays(1);
+
+    /// <summary>How long a used registration is kept after its last use: by then every refresh token issued to it has expired.</summary>
+    public static readonly TimeSpan IdleRegistrationRetention = GrantLedger.RefreshTokenLifetime;
 
     private readonly string _connectionString;
     private readonly TimeProvider _time;
@@ -64,6 +76,7 @@ public sealed class SqliteOAuthStore
                 client_uri TEXT, logo_uri TEXT, software_id TEXT, software_version TEXT, registered_from TEXT,
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER,
+                -- Unused: nothing ever set it. Kept so every database has the same shape.
                 disabled INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS codes (
@@ -184,16 +197,15 @@ public sealed class SqliteOAuthStore
         await using var conn = await OpenAsync(ct);
         await using var cmd = Cmd(conn, """
             INSERT INTO clients (client_id, client_name, redirect_uris, client_uri, logo_uri, software_id, software_version,
-                                 registered_from, created_at, last_used_at, disabled)
-            VALUES ($id, $name, $uris, $curi, $logo, $sid, $sver, $from, $created, $used, $disabled)
+                                 registered_from, created_at, last_used_at)
+            VALUES ($id, $name, $uris, $curi, $logo, $sid, $sver, $from, $created, $used)
             """,
             ("$id", client.ClientId), ("$name", client.ClientName),
             ("$uris", JsonSerializer.Serialize(client.RedirectUris)),
             ("$curi", client.ClientUri), ("$logo", client.LogoUri),
             ("$sid", client.SoftwareId), ("$sver", client.SoftwareVersion), ("$from", client.RegisteredFrom),
             ("$created", Ms(client.CreatedAt)),
-            ("$used", client.LastUsedAt is { } u ? Ms(u) : null),
-            ("$disabled", client.Disabled ? 1 : 0));
+            ("$used", client.LastUsedAt is { } u ? Ms(u) : null));
         await cmd.ExecuteNonQueryAsync(ct);
         return client;
     }
@@ -203,7 +215,7 @@ public sealed class SqliteOAuthStore
         await using var conn = await OpenAsync(ct);
         await using var cmd = Cmd(conn, """
             SELECT client_id, client_name, redirect_uris, client_uri, logo_uri, software_id, software_version,
-                   registered_from, created_at, last_used_at, disabled
+                   registered_from, created_at, last_used_at
             FROM clients WHERE client_id = $id
             """, ("$id", clientId));
         await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -220,7 +232,6 @@ public sealed class SqliteOAuthStore
             RegisteredFrom = r.IsDBNull(7) ? null : r.GetString(7),
             CreatedAt = FromMs(r.GetInt64(8)),
             LastUsedAt = r.IsDBNull(9) ? null : FromMs(r.GetInt64(9)),
-            Disabled = r.GetInt64(10) != 0,
         };
     }
 
@@ -258,13 +269,20 @@ public sealed class SqliteOAuthStore
 
     /// <summary>
     /// The owner approves a client: their consent (replacing any earlier one for the client) and its first code, in
-    /// one transaction. The only way a consent is created.
+    /// one transaction. The only way a consent is created. For a registered client, <paramref name="registrationId"/>
+    /// names its registration: false, and nothing written, when the sweep has removed it since the client was resolved.
     /// </summary>
-    public async Task ApproveAsync(Consent consent, AuthorizationCode code, CancellationToken ct = default)
+    public async Task<bool> ApproveAsync(Consent consent, AuthorizationCode code, string? registrationId, CancellationToken ct = default)
     {
         code.FamilyId = consent.FamilyId;
         await using var conn = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        if (registrationId is not null)
+        {
+            await using var find = Cmd(conn, "SELECT 1 FROM clients WHERE client_id = $id", ("$id", registrationId));
+            find.Transaction = tx;
+            if (await find.ExecuteScalarAsync(ct) is null) return false;
+        }
         await using (var save = Cmd(conn, """
             INSERT OR REPLACE INTO consents (user_id, client_id, client_name, client_uri, scope, family_id, last_used_at, created_at)
             VALUES ($user, $client, $name, $uri, $scope, $family, $used, $created)
@@ -279,6 +297,7 @@ public sealed class SqliteOAuthStore
         await using (var insert = InsertCode(conn, code, tx))
             await insert.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
+        return true;
     }
 
     /// <summary>
@@ -653,16 +672,42 @@ public sealed class SqliteOAuthStore
 
     // ---- housekeeping ----
 
-    /// <summary>Removes expired codes, expired refresh tokens and family tombstones older than 60 days; returns the rows removed.</summary>
-    public async Task<int> SweepExpiredAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Removes expired codes, expired refresh tokens and family tombstones older than 60 days, then the registrations
+    /// no longer worth keeping: never used a day after registering, or not used for 30 days. A registration that a
+    /// consent, refresh token or code still points at is kept, so a swept one leaves nothing behind that names it.
+    /// </summary>
+    public async Task<SweepResult> SweepAsync(CancellationToken ct = default)
     {
         var now = Now;
         await using var conn = await OpenAsync(ct);
-        await using var cmd = Cmd(conn, """
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        int expired, registrations;
+        await using (var cmd = Cmd(conn, """
             DELETE FROM codes WHERE expires_at <= $now;
             DELETE FROM refresh_tokens WHERE expires_at <= $now;
             DELETE FROM revoked_families WHERE revoked_at <= $cutoff;
-            """, ("$now", now), ("$cutoff", now - (long)FamilyTombstoneRetention.TotalMilliseconds));
-        return await cmd.ExecuteNonQueryAsync(ct);
+            """, ("$now", now), ("$cutoff", CutoffAt(now))))
+        {
+            cmd.Transaction = tx;
+            expired = await cmd.ExecuteNonQueryAsync(ct);
+        }
+        // A registered client's consent is filed under its registration id. The subqueries are not correlated, so
+        // SQLite reads each table once however many registrations there are.
+        await using (var cmd = Cmd(conn, """
+            DELETE FROM clients
+            WHERE CASE WHEN last_used_at IS NULL THEN created_at <= $unused ELSE last_used_at <= $idle END
+              AND client_id NOT IN (SELECT client_id FROM consents)
+              AND client_id NOT IN (SELECT client_id FROM refresh_tokens)
+              AND client_id NOT IN (SELECT client_id FROM codes)
+            """,
+            ("$unused", now - (long)UnusedRegistrationRetention.TotalMilliseconds),
+            ("$idle", now - (long)IdleRegistrationRetention.TotalMilliseconds)))
+        {
+            cmd.Transaction = tx;
+            registrations = await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return new SweepResult(expired, registrations);
     }
 }

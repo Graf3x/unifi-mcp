@@ -57,12 +57,9 @@ public sealed class OAuthClientsTests : IDisposable
     }
 
     [Fact]
-    public async Task An_unknown_or_disabled_registration_is_an_unknown_client()
+    public async Task An_unknown_registration_is_an_unknown_client()
     {
-        await _store.CreateRegistrationAsync(new ClientRegistration { ClientId = "mcp_off", ClientName = "Off", RedirectUris = ["https://claude.ai/cb"], Disabled = true });
-
         Assert.Equal((null, "Unknown client."), await Clients().ResolveAsync("mcp_nope"));
-        Assert.Equal((null, "Unknown client."), await Clients().ResolveAsync("mcp_off"));
     }
 
     [Fact]

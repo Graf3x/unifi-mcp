@@ -147,7 +147,7 @@ public sealed class OAuthStoreTests : IDisposable
         Assert.True(await store.IsFamilyRevokedAsync("fam"));
 
         _time.Advance(TimeSpan.FromDays(2));
-        Assert.True(await store.SweepExpiredAsync() > 0);
+        Assert.True((await store.SweepAsync()).Expired > 0);
         Assert.False(await store.IsFamilyRevokedAsync("fam"));
         Assert.Null(await store.GetRefreshTokenAsync("r1"));
     }
@@ -162,10 +162,99 @@ public sealed class OAuthStoreTests : IDisposable
         await store.SaveCodeAsync(Code("c-new"));
         await store.SaveRefreshTokenAsync(Refresh("r-new"));
 
-        Assert.Equal(2, await store.SweepExpiredAsync());
+        Assert.Equal(new SweepResult(2, 0), await store.SweepAsync());
         Assert.NotNull(await store.RedeemCodeAsync("c-new"));
         Assert.NotNull(await store.GetRefreshTokenAsync("r-new"));
         Assert.Null(await store.GetRefreshTokenAsync("r-old"));
+    }
+
+    // ---- sweeping registrations ----
+
+    private Task<ClientRegistration> RegisterAsync(SqliteOAuthStore store, string id) =>
+        store.CreateRegistrationAsync(new ClientRegistration { ClientId = id, ClientName = "Claude", RedirectUris = ["https://claude.ai/cb"] });
+
+    private Consent ConsentFor(string clientId) =>
+        new() { UserId = "u1", ClientId = clientId, ClientName = "Claude", Scope = "mcp", FamilyId = "f1", CreatedAt = _time.GetUtcNow(), LastUsedAt = _time.GetUtcNow() };
+
+    [Fact]
+    public async Task A_registration_never_used_goes_a_day_after_it_was_made()
+    {
+        var store = NewStore();
+        await RegisterAsync(store, "c1");
+
+        _time.Advance(SqliteOAuthStore.UnusedRegistrationRetention - TimeSpan.FromMinutes(1));
+        Assert.Equal(new SweepResult(0, 0), await store.SweepAsync());
+        Assert.NotNull(await store.GetRegistrationAsync("c1"));
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(new SweepResult(0, 1), await store.SweepAsync());
+        Assert.Null(await store.GetRegistrationAsync("c1"));
+    }
+
+    [Fact]
+    public async Task A_used_registration_goes_30_days_after_its_last_use()
+    {
+        var store = NewStore();
+        await RegisterAsync(store, "c1");
+        _time.Advance(TimeSpan.FromDays(10));
+        await store.TouchRegistrationAsync("c1");
+
+        _time.Advance(TimeSpan.FromDays(30) - TimeSpan.FromMinutes(1));
+        Assert.Equal(new SweepResult(0, 0), await store.SweepAsync());
+        Assert.NotNull(await store.GetRegistrationAsync("c1"));
+
+        _time.Advance(TimeSpan.FromMinutes(1));
+        Assert.Equal(new SweepResult(0, 1), await store.SweepAsync());
+        Assert.Null(await store.GetRegistrationAsync("c1"));
+    }
+
+    [Fact]
+    public async Task A_registration_with_a_standing_consent_is_never_swept()
+    {
+        var store = NewStore();
+        await RegisterAsync(store, "c1");
+        await RegisterAsync(store, "c2");
+        await store.TouchRegistrationAsync("c2");
+        await store.UpsertConsentAsync(ConsentFor("c1"));
+        await store.UpsertConsentAsync(ConsentFor("c2"));
+
+        _time.Advance(TimeSpan.FromDays(400));
+        Assert.Equal(new SweepResult(0, 0), await store.SweepAsync());
+        Assert.NotNull(await store.GetRegistrationAsync("c1"));
+        Assert.NotNull(await store.GetRegistrationAsync("c2"));
+
+        // Once the owner withdraws it, the registration is only kept as long as any other.
+        await store.DeleteConsentAsync("u1", "c1");
+        Assert.Equal(new SweepResult(0, 1), await store.SweepAsync());
+        Assert.Null(await store.GetRegistrationAsync("c1"));
+        Assert.NotNull(await store.GetRegistrationAsync("c2"));
+    }
+
+    [Fact]
+    public async Task A_registration_stays_while_a_refresh_token_or_code_points_at_it_even_a_revoked_one()
+    {
+        var store = NewStore();
+        await RegisterAsync(store, "c1");
+        await RegisterAsync(store, "c2");
+        var token = Refresh("r1");
+        token.ExpiresAt = _time.GetUtcNow().AddDays(45);
+        await store.SaveRefreshTokenAsync(token);
+        await store.RevokeFamilyAsync("f1");
+        var code = Code("k1");
+        code.ClientId = "c2";
+        code.ExpiresAt = _time.GetUtcNow().AddDays(45);
+        await store.SaveCodeAsync(code);
+
+        _time.Advance(TimeSpan.FromDays(40));
+        Assert.Equal(new SweepResult(0, 0), await store.SweepAsync());
+        Assert.NotNull(await store.GetRegistrationAsync("c1"));
+        Assert.NotNull(await store.GetRegistrationAsync("c2"));
+
+        // The same sweep that removes the expired token and code removes the registrations they kept.
+        _time.Advance(TimeSpan.FromDays(10));
+        Assert.Equal(new SweepResult(2, 2), await store.SweepAsync());
+        Assert.Null(await store.GetRegistrationAsync("c1"));
+        Assert.Null(await store.GetRegistrationAsync("c2"));
     }
 
     [Fact]

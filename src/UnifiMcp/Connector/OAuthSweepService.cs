@@ -2,7 +2,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace UnifiMcp;
 
-/// <summary>Removes expired OAuth rows at startup and then every hour. Logs only counts, never row contents.</summary>
+/// <summary>Removes expired OAuth rows and stale client registrations at startup and then every hour. Logs only counts, never row contents.</summary>
 /// <remarks>
 /// The ledger (and so the store) is resolved inside the try, and only while the public side is ready: opening it can fail (a corrupt
 /// oauth.db), the startup check has already said so once, and a hosted service that throws would stop the host.
@@ -20,7 +20,9 @@ public sealed class OAuthSweepService(IServiceProvider services, ConnectorState 
             try
             {
                 var removed = await services.GetRequiredService<GrantLedger>().SweepAsync(stoppingToken);
-                if (removed > 0) log.LogInformation("OAuth sweep removed {Count} expired rows", removed);
+                if (removed.Expired > 0 || removed.Registrations > 0)
+                    log.LogInformation("OAuth sweep removed {Count} expired rows and {Registrations} unused client registrations",
+                        removed.Expired, removed.Registrations);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

@@ -61,8 +61,11 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
         return await store.IssueCodeUnderConsentAsync(stored, client.ConsentKey, ct) ? code : null;
     }
 
-    /// <summary>The owner approves a client: a consent with a fresh family (replacing any earlier one) and its first code.</summary>
-    internal async Task<string> ApproveAsync(OAuthUser user, Client client, CodeRequest request, CancellationToken ct = default)
+    /// <summary>
+    /// The owner approves a client: a consent with a fresh family (replacing any earlier one) and its first code. Null,
+    /// and nothing saved, when the client's registration was swept after it was resolved.
+    /// </summary>
+    internal async Task<string?> ApproveAsync(OAuthUser user, Client client, CodeRequest request, CancellationToken ct = default)
     {
         var consent = new Consent
         {
@@ -70,8 +73,8 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
             Scope = request.Scope, FamilyId = TokenIssuer.NewSecret(), CreatedAt = time.GetUtcNow(), LastUsedAt = time.GetUtcNow(),
         };
         var (code, stored) = NewCode(user, client, request);
-        await store.ApproveAsync(consent, stored, ct);
-        return code;
+        // Checked in the same transaction as the writes, so the sweep can never leave this consent without its registration.
+        return await store.ApproveAsync(consent, stored, client.FromMetadataDocument ? null : client.ClientId, ct) ? code : null;
     }
 
     /// <summary>A single-use code and the record of it the store keeps (its hash only; the store fills in its family).</summary>
@@ -211,8 +214,11 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
     internal Task<IReadOnlyList<Consent>> ListConsentsAsync(OAuthUser owner, CancellationToken ct = default) =>
         store.ListConsentsAsync(owner.Subject, ct);
 
-    /// <summary>Removes expired codes and refresh tokens and old family tombstones; returns how many rows went.</summary>
-    internal Task<int> SweepAsync(CancellationToken ct = default) => store.SweepExpiredAsync(ct);
+    /// <summary>
+    /// Removes expired codes and refresh tokens, old family tombstones, and the registrations nothing points at that
+    /// were never used or have gone unused; says how many of each went.
+    /// </summary>
+    internal Task<SweepResult> SweepAsync(CancellationToken ct = default) => store.SweepAsync(ct);
 
     /// <summary>A refresh token in a family and the record of it the store keeps (its hash only).</summary>
     private (string Token, RefreshToken Stored) NewRefreshToken(Client client, string familyId, string scope, OAuthUser user)

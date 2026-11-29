@@ -163,6 +163,7 @@ public static class OAuthEndpoints
                 }
 
                 var code = await ledger.ApproveAsync(user, client, new CodeRequest(pending.RedirectUri, pending.CodeChallenge, pending.Scope, pending.Resource), ct);
+                if (code is null) return Page(400, Pages.ErrorPage("Unknown client", "This application is no longer registered."));
                 Log(lf).LogInformation("OAuth: {Email} granted client {ClientId} '{Name}' scope {Scope}", LogText.Clean(user.Label), LogText.Clean(client.ClientId),
                     LogText.Clean(client.DisplayName), pending.Scope);
                 return CodeRedirect(issuer, pending.RedirectUri, code, pending.State);
