@@ -64,6 +64,7 @@ public sealed class SqliteOAuthStore
                 client_uri TEXT, logo_uri TEXT, software_id TEXT, software_version TEXT, registered_from TEXT,
                 created_at INTEGER NOT NULL,
                 last_used_at INTEGER,
+                -- Unused: nothing ever set it. Kept so every database has the same shape.
                 disabled INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS codes (
@@ -184,16 +185,15 @@ public sealed class SqliteOAuthStore
         await using var conn = await OpenAsync(ct);
         await using var cmd = Cmd(conn, """
             INSERT INTO clients (client_id, client_name, redirect_uris, client_uri, logo_uri, software_id, software_version,
-                                 registered_from, created_at, last_used_at, disabled)
-            VALUES ($id, $name, $uris, $curi, $logo, $sid, $sver, $from, $created, $used, $disabled)
+                                 registered_from, created_at, last_used_at)
+            VALUES ($id, $name, $uris, $curi, $logo, $sid, $sver, $from, $created, $used)
             """,
             ("$id", client.ClientId), ("$name", client.ClientName),
             ("$uris", JsonSerializer.Serialize(client.RedirectUris)),
             ("$curi", client.ClientUri), ("$logo", client.LogoUri),
             ("$sid", client.SoftwareId), ("$sver", client.SoftwareVersion), ("$from", client.RegisteredFrom),
             ("$created", Ms(client.CreatedAt)),
-            ("$used", client.LastUsedAt is { } u ? Ms(u) : null),
-            ("$disabled", client.Disabled ? 1 : 0));
+            ("$used", client.LastUsedAt is { } u ? Ms(u) : null));
         await cmd.ExecuteNonQueryAsync(ct);
         return client;
     }
@@ -203,7 +203,7 @@ public sealed class SqliteOAuthStore
         await using var conn = await OpenAsync(ct);
         await using var cmd = Cmd(conn, """
             SELECT client_id, client_name, redirect_uris, client_uri, logo_uri, software_id, software_version,
-                   registered_from, created_at, last_used_at, disabled
+                   registered_from, created_at, last_used_at
             FROM clients WHERE client_id = $id
             """, ("$id", clientId));
         await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -220,7 +220,6 @@ public sealed class SqliteOAuthStore
             RegisteredFrom = r.IsDBNull(7) ? null : r.GetString(7),
             CreatedAt = FromMs(r.GetInt64(8)),
             LastUsedAt = r.IsDBNull(9) ? null : FromMs(r.GetInt64(9)),
-            Disabled = r.GetInt64(10) != 0,
         };
     }
 

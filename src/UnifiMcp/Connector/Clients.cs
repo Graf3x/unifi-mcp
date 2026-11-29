@@ -56,7 +56,7 @@ public sealed class Clients(SqliteOAuthStore store, IClientMetadataDocuments doc
 
     /// <summary>
     /// The client a <c>client_id</c> names, or null with a reason. A document address is fetched (and cached by the
-    /// fetcher); anything else is looked up as a registration, and a disabled one is unknown.
+    /// fetcher); anything else is looked up as a registration.
     /// </summary>
     public async Task<(Client? Client, string? Problem)> ResolveAsync(string clientId, CancellationToken ct = default)
     {
@@ -69,7 +69,7 @@ public sealed class Clients(SqliteOAuthStore store, IClientMetadataDocuments doc
             return document is null || problem is not null ? (null, problem) : (Client.Documented(document), null);
         }
         var registered = await store.GetRegistrationAsync(clientId, ct);
-        return registered is null || registered.Disabled ? (null, Unknown) : (Client.Registered(registered), null);
+        return registered is null ? (null, Unknown) : (Client.Registered(registered), null);
     }
 
     internal const int MaxRegistrationRedirectUris = 5;

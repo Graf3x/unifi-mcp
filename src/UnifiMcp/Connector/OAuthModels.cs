@@ -20,7 +20,6 @@ public sealed class ClientRegistration
     public string? RegisteredFrom { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset? LastUsedAt { get; set; }
-    public bool Disabled { get; set; }
 }
 
 /// <summary>Single-use authorization code, keyed by the SHA-256 of the code the client receives.</summary>
