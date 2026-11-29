@@ -269,13 +269,20 @@ public sealed class SqliteOAuthStore
 
     /// <summary>
     /// The owner approves a client: their consent (replacing any earlier one for the client) and its first code, in
-    /// one transaction. The only way a consent is created.
+    /// one transaction. The only way a consent is created. For a registered client, <paramref name="registrationId"/>
+    /// names its registration: false, and nothing written, when the sweep has removed it since the client was resolved.
     /// </summary>
-    public async Task ApproveAsync(Consent consent, AuthorizationCode code, CancellationToken ct = default)
+    public async Task<bool> ApproveAsync(Consent consent, AuthorizationCode code, string? registrationId, CancellationToken ct = default)
     {
         code.FamilyId = consent.FamilyId;
         await using var conn = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        if (registrationId is not null)
+        {
+            await using var find = Cmd(conn, "SELECT 1 FROM clients WHERE client_id = $id", ("$id", registrationId));
+            find.Transaction = tx;
+            if (await find.ExecuteScalarAsync(ct) is null) return false;
+        }
         await using (var save = Cmd(conn, """
             INSERT OR REPLACE INTO consents (user_id, client_id, client_name, client_uri, scope, family_id, last_used_at, created_at)
             VALUES ($user, $client, $name, $uri, $scope, $family, $used, $created)
@@ -290,6 +297,7 @@ public sealed class SqliteOAuthStore
         await using (var insert = InsertCode(conn, code, tx))
             await insert.ExecuteNonQueryAsync(ct);
         await tx.CommitAsync(ct);
+        return true;
     }
 
     /// <summary>

@@ -20,7 +20,13 @@ public sealed class GrantLedgerTests : IDisposable
     private static readonly Client OtherClient =
         Client.Registered(new ClientRegistration { ClientId = "client-2", ClientName = "Other", RedirectUris = ["https://other.example/cb"] });
 
-    public GrantLedgerTests() => _store = new SqliteOAuthStore(_path, _time);
+    public GrantLedgerTests()
+    {
+        _store = new SqliteOAuthStore(_path, _time);
+        foreach (var client in new[] { Client, OtherClient })
+            _store.CreateRegistrationAsync(new ClientRegistration { ClientId = client.ClientId, ClientName = client.DisplayName, RedirectUris = [.. client.RedirectUris] })
+                .GetAwaiter().GetResult();
+    }
 
     public void Dispose()
     {
@@ -237,7 +243,7 @@ public sealed class GrantLedgerTests : IDisposable
     [Fact]
     public async Task Approve_starts_a_family_and_its_code_exchanges_into_it()
     {
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
 
         var consent = await _store.GetConsentAsync(User.Subject, Client.ConsentKey);
         Assert.NotNull(consent);
@@ -281,7 +287,7 @@ public sealed class GrantLedgerTests : IDisposable
         var old = (await _store.GetConsentAsync(User.Subject, Client.ConsentKey))!.FamilyId;
         await _store.RevokeFamilyAsync(old);
 
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
 
         var fresh = (await _store.GetConsentAsync(User.Subject, Client.ConsentKey))!.FamilyId;
         Assert.NotEqual(old, fresh);
@@ -291,7 +297,7 @@ public sealed class GrantLedgerTests : IDisposable
     [Fact]
     public async Task A_code_lasts_five_minutes()
     {
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
         _time.Advance(GrantLedger.CodeLifetime);
 
         Assert.Equal(GrantRefusal.Invalid, Refused(await Ledger().ExchangeAsync(code, Verifier, Redirect, Client)).Kind);
@@ -301,7 +307,7 @@ public sealed class GrantLedgerTests : IDisposable
     [Fact]
     public async Task A_code_carries_the_requested_redirect_and_challenge()
     {
-        var code = await Ledger().ApproveAsync(User, Client, Request with { RedirectUri = "https://claude.ai/other" });
+        var code = (await Ledger().ApproveAsync(User, Client, Request with { RedirectUri = "https://claude.ai/other" }))!;
 
         Assert.Equal("redirect_uri does not match.", Refused(await Ledger().ExchangeAsync(code, Verifier, Redirect, Client)).Description);
     }
@@ -317,6 +323,19 @@ public sealed class GrantLedgerTests : IDisposable
         var consent = (await _store.GetConsentAsync(User.Subject, client.ConsentKey))!;
         Assert.Equal(url, consent.ClientUri);
         Assert.Equal("claude.ai", consent.ClientName);
+    }
+
+    [Fact]
+    public async Task Approving_a_client_whose_registration_was_swept_saves_nothing()
+    {
+        // Resolved on the consent page, then swept (a day old, never used) before the owner pressed Allow.
+        _time.Advance(SqliteOAuthStore.UnusedRegistrationRetention);
+        Assert.Equal(2, (await Ledger().SweepAsync()).Registrations);
+
+        Assert.Null(await Ledger().ApproveAsync(User, Client, Request));
+
+        Assert.Null(await _store.GetConsentAsync(User.Subject, Client.ConsentKey));
+        Assert.Equal(new SweepResult(0, 0), await Ledger().SweepAsync());
     }
 
     // ---- revoke, disconnect, list, sweep ---------------------------------------------------------------------------
@@ -350,7 +369,7 @@ public sealed class GrantLedgerTests : IDisposable
     [Fact]
     public async Task Disconnecting_withdraws_the_consent_and_revokes_its_family()
     {
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
         var token = Issued(await Ledger().ExchangeAsync(code, Verifier, Redirect, Client)).RefreshToken;
 
         Assert.True(await Ledger().DisconnectAsync(User, Client.ConsentKey));
@@ -588,10 +607,10 @@ public sealed class GrantLedgerTests : IDisposable
     [Fact]
     public async Task A_code_from_before_a_disconnect_yields_nothing_after_the_owner_approves_again()
     {
-        var old = await Ledger().ApproveAsync(User, Client, Request);
+        var old = (await Ledger().ApproveAsync(User, Client, Request))!;
         Assert.True(await Ledger().DisconnectAsync(User, Client.ConsentKey));
         _time.Advance(TimeSpan.FromMinutes(1));
-        var fresh = await Ledger().ApproveAsync(User, Client, Request);
+        var fresh = (await Ledger().ApproveAsync(User, Client, Request))!;
 
         var refused = Refused(await Ledger().ExchangeAsync(old, Verifier, Redirect, Client));
 
@@ -607,7 +626,7 @@ public sealed class GrantLedgerTests : IDisposable
     {
         await Ledger().ApproveAsync(User, Client, Request);
         var old = (await Ledger().AuthorizeAsync(User, Client, Request))!;
-        var fresh = await Ledger().ApproveAsync(User, Client, Request);
+        var fresh = (await Ledger().ApproveAsync(User, Client, Request))!;
 
         var refused = Refused(await Ledger().ExchangeAsync(old, Verifier, Redirect, Client));
 
@@ -651,7 +670,7 @@ public sealed class GrantLedgerTests : IDisposable
     [InlineData(Revocation.Disconnect)]
     public async Task A_revoked_family_still_needs_the_owners_approval_once_its_tombstone_is_swept(Revocation how)
     {
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
         var token = Issued(await Ledger().ExchangeAsync(code, Verifier, Redirect, Client)).RefreshToken;
 
         await RevokeAsync(how, token);
@@ -667,7 +686,7 @@ public sealed class GrantLedgerTests : IDisposable
     {
         var old = await GrantAsync("old-family");
         Issued(await Ledger().RotateAsync(old, Client));
-        var code = await Ledger().ApproveAsync(User, Client, Request);
+        var code = (await Ledger().ApproveAsync(User, Client, Request))!;
 
         Assert.Equal(GrantRefusal.Reuse, Refused(await Ledger().RotateAsync(old, Client)).Kind);
         Assert.NotNull(await Ledger().RevokeAsync(old));
@@ -806,7 +825,7 @@ public sealed class GrantLedgerTests : IDisposable
         async Task<string> SignWhileTheOwnerReconnects(OAuthUser user, string scope, CancellationToken ct)
         {
             Assert.True(await Ledger().DisconnectAsync(User, Client.ConsentKey, ct));
-            code = await Ledger().ApproveAsync(User, Client, Request, ct);
+            code = (await Ledger().ApproveAsync(User, Client, Request, ct))!;
             return "at";
         }
 
@@ -841,7 +860,7 @@ public sealed class GrantLedgerTests : IDisposable
 
             var (_, code) = await BothAtOnceAsync(
                 () => ledger.RotateAsync(token, Client),
-                async () => { await ledger.DisconnectAsync(User, Client.ConsentKey); return await ledger.ApproveAsync(User, Client, Request); });
+                async () => { await ledger.DisconnectAsync(User, Client.ConsentKey); return (await ledger.ApproveAsync(User, Client, Request))!; });
 
             Assert.NotEqual(family, (await _store.GetConsentAsync(User.Subject, Client.ConsentKey))!.FamilyId);
             Issued(await ledger.ExchangeAsync(code, Verifier, Redirect, Client));
@@ -859,7 +878,7 @@ public sealed class GrantLedgerTests : IDisposable
 
             var (_, code) = await BothAtOnceAsync(
                 () => ledger.AuthorizeAsync(User, Client, Request),
-                async () => { await ledger.DisconnectAsync(User, Client.ConsentKey); return await ledger.ApproveAsync(User, Client, Request); });
+                async () => { await ledger.DisconnectAsync(User, Client.ConsentKey); return (await ledger.ApproveAsync(User, Client, Request))!; });
 
             Assert.NotEqual(family, (await _store.GetConsentAsync(User.Subject, Client.ConsentKey))!.FamilyId);
             Issued(await ledger.ExchangeAsync(code, Verifier, Redirect, Client));

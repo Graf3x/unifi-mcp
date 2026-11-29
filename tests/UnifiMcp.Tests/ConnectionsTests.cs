@@ -17,9 +17,14 @@ public sealed class ConnectionsTests
 
     private static readonly CodeRequest Request = new("https://claude.ai/cb", "challenge", "mcp:tools", null);
 
-    /// <summary>A client approved straight through the ledger, as if it had gone through the consent page.</summary>
-    private static Task<string> ApproveAsync(PublicHarness h, OAuthUser user, Client client) =>
-        Ledger(h).ApproveAsync(user, client, Request);
+    /// <summary>A client approved straight through the ledger, as if it had registered and gone through the consent page.</summary>
+    private static async Task ApproveAsync(PublicHarness h, OAuthUser user, Client client)
+    {
+        if (!client.FromMetadataDocument)
+            await h.App.Services.GetRequiredService<SqliteOAuthStore>().CreateRegistrationAsync(
+                new ClientRegistration { ClientId = client.ClientId, ClientName = client.DisplayName, RedirectUris = [.. client.RedirectUris] });
+        Assert.NotNull(await Ledger(h).ApproveAsync(user, client, Request));
+    }
 
     /// <summary>A client known by a metadata document: <paramref name="clientId"/> is what the page shows as its address.</summary>
     private static Client Client(string key, string name, string? clientId = null) =>
