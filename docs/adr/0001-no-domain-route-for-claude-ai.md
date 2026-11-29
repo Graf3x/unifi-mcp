@@ -1,0 +1,61 @@
+---
+status: accepted
+---
+
+# A route to claude.ai without a domain
+
+Claude's connector servers must reach the server over HTTPS from the internet. Guide 2 does that with a Cloudflare
+tunnel, which needs a domain on Cloudflare. This note weighs a route without one, so the owner can decide before any of
+it ships.
+
+## The candidate: Tailscale Funnel to the public socket
+
+`tailscale funnel` on the host publishes one local target at `https://<machine>.<tailnet>.ts.net` on port 443. Pointed
+at `run-public/public.sock`, it would stand in for the `cloudflared` container: `MCP_PUBLIC_BASE_URL` becomes the
+`ts.net` address, and nothing else on the server changes. It needs a free Tailscale account, MagicDNS and HTTPS turned
+on for the tailnet, and the `funnel` node attribute in the tailnet policy (`tailscale funnel` offers to add the last two).
+
+What the internet reaches is the same as with the Cloudflare tunnel: the public socket's routes and nothing else
+(`RouteTable`), behind the same sign-in. Anyone can load the sign-in page and register a client; a client gets tokens
+only after the owner signs in with the code from the log (5 wrong tries end a code, 10 codes an hour) or a listed
+Google account. The tailnet socket and the setup page stay off the internet either way.
+
+## How it differs from the Cloudflare tunnel
+
+- **Better: nobody in the middle reads the traffic.** Tailscale's relay passes TLS through, and the certificate's key
+  stays on the host. Cloudflare ends TLS at its edge and sees every request and answer, tool results included.
+- **Better: fewer accounts.** No domain and no Cloudflare account. Many self-hosters already run Tailscale.
+- **Worse: no edge in front.** Cloudflare can absorb floods and apply rate limits before a request reaches the host
+  (guide 2 already asks for no challenge or WAF rule on the hostname, since Claude's servers cannot pass one). With
+  Funnel, every request reaches the server, and its own limits are all there is.
+- **Worse: the name says whose it is.** The address carries the machine and tailnet names, and like every public
+  certificate it is listed in Certificate Transparency logs, so it can be found. A Cloudflare hostname is also logged,
+  but it is a name you choose.
+- **Worse: beta, with limits.** Tailscale calls Funnel beta and applies bandwidth limits it does not publish. Tool
+  answers are small, so this matters little, but it is outside our control.
+- **Worse: the wrong socket is one word away.** This is the real risk. `run/mcp.sock` admits a caller on the
+  `Tailscale-User-Login` header. Funnel requests carry no identity headers, and Tailscale documents stripping a
+  client's own copy for tailnet requests, not for Funnel ones. Funnel pointed at `mcp.sock`, or a `tailscale serve`
+  of `mcp.sock` on port 443 that Funnel is then turned on for, could let anyone on the internet send an allowed login.
+  The guide must name `run-public/public.sock` and port 443 only, and say why. `mcp.sock` on port 7420, as guide 3
+  serves it, cannot be funnelled: Funnel takes only 443, 8443 and 10000. As a second line, `/healthz` names the
+  listener it came in on, and the setup page's tunnel check fails when the public address reaches the tailnet one.
+- **To check: the setup page's tunnel check.** It fetches the public `/healthz`. Inside the container the `ts.net` name
+  may resolve through the internet as intended, but on a host that uses MagicDNS it could be answered over the tailnet
+  instead, which proves less. The guide should ask for one test from a phone off Wi-Fi and off Tailscale.
+
+## Routes ruled out
+
+- **The plain-HTTP LAN listener.** claude.ai cannot reach a LAN address, and a port forward to it would put a bearer
+  token on the internet over plain HTTP.
+- **A port forward with a certificate of your own.** It needs a domain anyway, and an open inbound port.
+- **Cloudflare quick tunnels (`trycloudflare.com`).** No account or domain, but a new random hostname on every start,
+  so `MCP_PUBLIC_BASE_URL` and the connector break each time; Cloudflare offers them for testing only.
+- **Other tunnel services.** Each adds an account and a party that ends TLS, like Cloudflare, without Funnel's gain.
+
+## Recommendation
+
+Offer Funnel as a second way through guide 2, after the Cloudflare tunnel, with its own Compose file (no `cloudflared`)
+and the warning above. Keep Cloudflare first: it is the route with an edge in front, and the one the owner runs.
+
+Accepted by the owner on 2026-11-28, for 0.13.
