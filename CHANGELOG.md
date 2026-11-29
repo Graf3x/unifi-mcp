@@ -11,6 +11,34 @@ follow [Semantic Versioning](https://semver.org/).
   was registered, or one not used for 30 days. A registration is kept while any consent, refresh token or code points at
   it, so no connection loses it. Anyone may call `/oauth/register`, and until now nothing ever removed a registration.
   The sweep's log line counts the registrations it removed apart from the expired rows.
+- Guide 2 reaches a working claude.ai connector in 7 steps instead of 17, and the README says so (a test keeps the
+  count true). The console's fingerprint is read on the console over SSH, so the server starts once instead of starting
+  unpinned and restarting; one command writes `.env` with your user ids and a new `UNIFI_MCP_DATA_KEY`; every value
+  goes into `.env` in one edit, with an editor rather than the shell.
+- The setup page's Connect panel, and its LAN check, offer the `unifi-token` plugin instead of a `claude mcp add` line
+  with the token in it. Guide 1 reads the API key with a prompt that keeps it out of the shell history.
+- `/healthz` answers with a `Unifi-Mcp-Listener` header naming the listener it came in on, and the setup page's tunnel
+  check fails when the public address reaches the tailnet listener, whose login header anyone on the internet could
+  then send.
+
+### Added
+
+- A route to claude.ai with no domain: Tailscale Funnel, pointed at the public socket, in place of the Cloudflare
+  tunnel (guide 2, step 4, and `docker-compose.funnel.yml` without the tunnel container). `docs/adr/0001` weighs it:
+  TLS ends on your host and no Cloudflare account is needed, but nothing stands in front of the server and the address
+  names your machine and tailnet. The setup page's tunnel check names Funnel's problems for a `ts.net` address.
+- A Claude Code plugin marketplace in this repository: `/plugin marketplace add Graf3x/unifi-mcp`, then `unifi-token`
+  (an address and a token, kept in Claude Code's credential store) or `unifi` (an address where you sign in in the
+  browser, or the tailnet). Both carry a `getting-started` skill.
+- An Unraid template, `unraid/unifi-mcp.xml`, for the token-only LAN listener: the API key and token are masked form
+  fields, and the container runs read-only with nothing on disk. It is installed by hand, not from Community
+  Applications.
+
+### Maintenance
+
+- CI starts every image as Unraid runs the template (`tools/unraid-gate.sh`): healthy, read-only, the MCP port on the
+  LAN listener, `/mcp` with and without the token, and the setup page locked without its key.
+- `tools/release.sh` also moves each plugin's version, and `ReleaseTests` fail when one disagrees with the release.
 
 ## 0.12.0
 

@@ -21,8 +21,8 @@ on your network next to one UniFi Network console, and it only reads unless you 
 - **Pinned to your console.** TLS to the console is pinned to its certificate or public key, or checked against a
   trusted CA, and there is no way to turn the check off ([Safety](#safety)).
 - **Claude on the web and phone, with no open ports.** Add it as a custom connector in claude.ai, Claude Desktop or the
-  phone apps. A Cloudflare tunnel that dials out carries the traffic, and you sign in with a one-time code from the
-  server's log or a Google account you allow ([Setup](#setup)).
+  phone apps. A Cloudflare tunnel or Tailscale Funnel that dials out carries the traffic, and you sign in with a
+  one-time code from the server's setup page or log, or a Google account you allow ([Setup](#setup)).
 - **Gentle on the console.** Reads from its internal API go one at a time, at most 30 a minute after a burst of 20, and
   an identical read within 10 seconds comes from cache. One composite answer makes at most 100 requests and reads at
   most 32 MB ([FAQ](#faq)).
@@ -96,7 +96,7 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   you hand them out through Claude, set `UNIFI_REVEAL_SECRETS=voucher-codes`. Nothing shows a Wi-Fi passphrase or key;
   read those in the UniFi app.
 - No published ports unless you add the LAN listener. The server listens on two Unix sockets, each in a folder of its own:
-  - `run-public/public.sock`, the Claude connector, reached through a Cloudflare tunnel. It takes OAuth bearer tokens, issued only
+  - `run-public/public.sock`, the Claude connector, reached through a Cloudflare tunnel or Tailscale Funnel. It takes OAuth bearer tokens, issued only
     after the owner signs in (see [guide 2](#guide-2-claudeai-with-a-sign-in-code) and [guide 3](#guide-3-full-setup-with-google-sign-in)), and, if you set one, the fixed `MCP_ACCESS_TOKEN`.
   - `run/mcp.sock`, optional tailnet access: reached through `tailscale serve`, which stamps `Tailscale-User-Login`; the server
     checks it against an allow-list. The public socket ignores that header. The tunnel container mounts only
@@ -152,9 +152,9 @@ There are four ways to run it. Pick the one that matches where you use Claude; e
 | | [Guide 1: Quick local](#guide-1-quick-local-setup) | [Guide 2: claude.ai](#guide-2-claudeai-with-a-sign-in-code) | [Guide 3: Full](#guide-3-full-setup-with-google-sign-in) | [Guide 4: LAN](#guide-4-claude-code-across-your-lan) |
 |---|---|---|---|---|
 | Use it from | Claude Code on the same machine | claude.ai, Claude Desktop and the phone apps | Everything in guide 2, plus Claude Code anywhere on your tailnet | Claude Code on other machines on your network |
-| You need | The .NET 10 SDK | Docker Compose and a domain on Cloudflare (free plan is fine) | Guide 2, plus a Google Cloud project and, optionally, Tailscale | Docker Compose |
+| You need | The .NET 10 SDK | Docker Compose, and a domain on Cloudflare (free plan is fine) or a Tailscale account | Guide 2, plus a Google Cloud project and, optionally, Tailscale | Docker Compose |
 | You sign in with | A name you allow, sent as a header | A one-time code from the server's log | A Google account on an allow-list | A token you generate, sent as a header |
-| Reachable from the internet | No | Only through the Cloudflare tunnel | Only through the Cloudflare tunnel | Not if your router or firewall keeps port 7420 to the LAN: it is published on every host address |
+| Reachable from the internet | No | Only through the tunnel or Funnel | Only through the tunnel or Funnel | Not if your router or firewall keeps port 7420 to the LAN: it is published on every host address |
 
 Placeholders used throughout: `192.168.1.1` is your console, `192.168.1.20` is the machine that runs the server,
 `unifi.example.com` is the hostname you pick, and `you@example.com` is your address.
@@ -223,7 +223,7 @@ For Claude Code on the machine that runs the server. No domain, no tunnel, no si
    ```sh
    git clone https://github.com/Graf3x/unifi-mcp && cd unifi-mcp
    export UNIFI_URL=https://192.168.1.1
-   export UNIFI_API_KEY='<your API key>'
+   read -rs -p 'API key: ' UNIFI_API_KEY && export UNIFI_API_KEY && echo   # not shown, not kept in your history
    export UNIFI_CERT_SHA256='<the fingerprint>'
    export MCP_LISTEN=http://127.0.0.1:5199 MCP_ALLOW_LOOPBACK_TCP=true MCP_ALLOWED_LOGINS=me
    dotnet run --project src/UnifiMcp
@@ -235,7 +235,7 @@ For Claude Code on the machine that runs the server. No domain, no tunnel, no si
    ```powershell
    git clone https://github.com/Graf3x/unifi-mcp; cd unifi-mcp
    $env:UNIFI_URL = 'https://192.168.1.1'
-   $env:UNIFI_API_KEY = '<your API key>'
+   $env:UNIFI_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'API key' -AsSecureString)).Password
    $env:UNIFI_CERT_SHA256 = '<the fingerprint>'
    $env:MCP_LISTEN = 'http://127.0.0.1:5199'; $env:MCP_ALLOW_LOOPBACK_TCP = 'true'; $env:MCP_ALLOWED_LOGINS = 'me'
    dotnet run --project src/UnifiMcp
@@ -259,10 +259,15 @@ starts read-only; see [Writes](#writes).
 ### Guide 2: claude.ai with a sign-in code
 
 Adds the server to Claude as a custom connector, so it works in claude.ai, Claude Desktop and the phone apps. Claude's
-servers reach it through a Cloudflare tunnel: the tunnel container dials out, so you open no ports. You sign in with a
-one-time code that the server writes to its own log, which proves you run the server; there is nothing else to set up.
+servers reach it at a public address that dials out from your machine, so you open no ports: a Cloudflare tunnel on a
+domain you have on Cloudflare, or, with no domain, Tailscale Funnel. You sign in with a one-time code that the server
+shows on its setup page and writes to its log, which proves you run the server; there is nothing else to set up.
 
-You need a machine on the same network as the console with Docker and Docker Compose, and a domain on Cloudflare.
+You need a machine on the same network as the console with Docker and Docker Compose, SSH access to the console, and
+either a domain on Cloudflare (the free plan is fine) or a Tailscale account.
+
+It takes 7 steps, each one thing done in one place: a dashboard, a block of commands pasted at once, one edit of `.env`,
+or a form in Claude. Counted the same way, this guide took 17 up to version 0.12.
 
 Each value in `.env` comes from one place. The striped ones are only for [guide 3](#guide-3-full-setup-with-google-sign-in):
 
@@ -275,63 +280,103 @@ Each value in `.env` comes from one place. The striped ones are only for [guide 
 
 ```sh
 git clone https://github.com/Graf3x/unifi-mcp && cd unifi-mcp
-cp .env.example .env
 mkdir -p data run run-public
+sed -e "s/^PUID=.*/PUID=$(id -u)/" -e "s/^PGID=.*/PGID=$(id -g)/" \
+    -e "s|^UNIFI_MCP_DATA_KEY=.*|UNIFI_MCP_DATA_KEY=$(openssl rand -base64 32)|" .env.example > .env
+chmod 600 .env
 ```
 
-Only `docker-compose.yml` and `.env.example` are needed at run time if you would rather copy those two files. Create
-`data`, `run` and `run-public` as yourself: the containers run as `PUID:PGID` from `.env` (your `id -u` / `id -g`) and
-must be able to write there.
+This makes `.env` with your user and group (the containers run as them, and must be able to write to the three
+folders) and a new `UNIFI_MCP_DATA_KEY`, which wraps the connector's signing keys in `./data`. Copy that key into your
+password manager: a backup of `./data` opens nothing without it ([Backup and rollback](#backup-and-rollback)). Only
+`docker-compose.yml` (or `docker-compose.funnel.yml`) and `.env.example` are needed at run time if you would rather
+copy those files than clone.
 
-#### Step 2: Console values
+#### Step 2: An API key
 
-Put the two values from [Before you start](#before-you-start-two-values-from-your-console) in `.env` as `UNIFI_API_KEY`
-and `UNIFI_CERT_SHA256`, and set `UNIFI_URL` to the console's address (`https://192.168.1.1`).
+In UniFi Network, open Settings, Control Plane, Integrations and create an API key (the menu may move between
+versions). Keep it for step 5.
 
-#### Step 3: Cloudflare tunnel
+#### Step 3: The console's fingerprint
 
-In Cloudflare Zero Trust, Networks, Tunnels: create a Cloudflared tunnel and copy its token (the long value after
-`--token` in the Docker command shown). Put it in `.env` as `TUNNEL_TOKEN`. The wizard waits for a connection; you can
-leave it and come back under Networks, Tunnels.
-
-On the tunnel, add a published application route (public hostname): `unifi.example.com`, Path empty, Service URL
-`unix:/run/unifi-mcp-public/public.sock`, defaults otherwise.
-
-Make sure nothing on that hostname asks for a login or a challenge: no Access application (watch for a wildcard such as
-`*.example.com`), no WAF, bot-fight or challenge rule. Claude's servers cannot pass one.
-
-#### Step 4: The rest of `.env`, then start
+The server pins the console's public key instead of trusting a CA, since the console's certificate is self-signed. Read
+the fingerprint on the console itself, so nothing in between can hand you another one (SSH is under Control Plane,
+Console in UniFi OS):
 
 ```sh
-openssl rand -base64 32   # paste as UNIFI_MCP_DATA_KEY, once; keep it
+ssh root@192.168.1.1 'openssl x509 -in /data/unifi-core/config/unifi-core.crt -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256'
 ```
 
-Set `MCP_PUBLIC_BASE_URL=https://unifi.example.com`. Leave `MCP_SIGNIN=code` as `.env.example` has it.
-`UNIFI_ALLOW_WRITES=false` keeps the server read-only; see [Writes](#writes). Every variable is described in
-`.env.example`.
+Keep the 64 hex digits after `=` for step 5. [Before you start](#before-you-start-two-values-from-your-console) has more:
+what to do when the certificate changes, and a certificate from a trusted CA instead of a pin.
+
+#### Step 4: A public address
+
+Pick one.
+
+**A Cloudflare tunnel, on your domain.** In Cloudflare Zero Trust, Networks, Tunnels: create a Cloudflared tunnel and
+copy its token (the long value after `--token` in the Docker command shown). On the next page, add a published
+application route (public hostname): `unifi.example.com`, Path empty, Service URL
+`unix:/run/unifi-mcp-public/public.sock`, defaults otherwise. The wizard waits for a connection; you can leave it, the
+tunnel connects in step 6. Make sure nothing on that hostname asks for a login or a challenge: no Access application
+(watch for a wildcard such as `*.example.com`), no WAF, bot-fight or challenge rule. Claude's servers cannot pass one.
+
+**Or Tailscale Funnel, with no domain.** On this machine, with Tailscale signed in:
 
 ```sh
-docker compose up -d
-docker compose logs unifi-mcp
+sudo tailscale funnel --bg unix:$PWD/run-public/public.sock
 ```
+
+It offers to turn on HTTPS and Funnel for your tailnet if they are off, and prints your address,
+`https://<machine>.<tailnet>.ts.net`. Point Funnel at `run-public/public.sock` and nothing else. Never at
+`run/mcp.sock`: that socket lets in whoever names an allowed Tailscale login, and from the internet anyone can name one.
+For the same reason, never turn Funnel on for a port where `tailscale serve` already serves `mcp.sock`; the setup page
+fails its tunnel check if the public address reaches that socket. Funnel has no edge in front of the server, and its
+address names your machine and tailnet in public certificate logs; the
+[note on this route](docs/adr/0001-no-domain-route-for-claude-ai.md) weighs it against the Cloudflare tunnel. To turn
+it off: `sudo tailscale funnel reset`.
+
+#### Step 5: Fill in `.env`
+
+Open `.env` in an editor (`nano .env`; values typed into a file stay out of your shell history) and set:
+
+- `UNIFI_URL` to the console's address, `https://192.168.1.1`.
+- `UNIFI_API_KEY` to the key from step 2, and `UNIFI_CERT_SHA256` to the fingerprint from step 3.
+- `MCP_PUBLIC_BASE_URL` to the address from step 4, with no path: `https://unifi.example.com`, or the `ts.net` one.
+- `TUNNEL_TOKEN` to the token from step 4, for the Cloudflare tunnel only.
+
+Leave the rest as it is: `MCP_SIGNIN=code` signs you in with a code, and `UNIFI_ALLOW_WRITES=false` keeps the server
+read-only (see [Writes](#writes)). Every variable is described in `.env.example`.
+
+#### Step 6: Start it
+
+```sh
+docker compose up -d && docker compose logs unifi-mcp
+```
+
+With Funnel, start it from the Compose file without the tunnel container instead:
+`docker compose -f docker-compose.funnel.yml up -d && docker compose -f docker-compose.funnel.yml logs unifi-mcp`.
 
 The startup line should read `configured, writes off, ... connector ready, sign-in code, access token off`. If it says
-`not configured (...)` it lists what is still missing. The next line is the `Setup page:` link: open it to test every
-value, including the tunnel from the outside. `UNIFI_MCP_DATA_KEY` wraps the OAuth signing keys in `./data`: a
-different value cannot open them (the connector answers 503 and nothing is overwritten). To start over, stop the app and
-delete `./data`; every client then has to connect again.
+`not configured (...)` it lists what is still missing. The next line is the `Setup page:` link: open it in a browser on
+this machine (on a server without one, forward the port first: `ssh -L 5198:localhost:5198 you@server`). Every check
+should pass, including the tunnel, which it tests from the outside.
 
-#### Step 5: Add the connector in Claude
+`UNIFI_MCP_DATA_KEY` must stay the same from now on: a different value cannot open the keys in `./data` (the connector
+answers 503 and nothing is overwritten). To start over, stop the app and delete `./data`; every client then has to
+connect again.
 
-In Claude: Settings, Connectors, Add custom connector, URL `https://unifi.example.com/mcp`. Claude opens a sign-in page
-in your browser, and the server writes a one-time code to its log as the page loads:
+#### Step 7: Add the connector in Claude
+
+In Claude: Settings, Connectors, Add custom connector, URL `https://unifi.example.com/mcp` (or your `ts.net` address
+with `/mcp`). Claude opens a sign-in page in your browser, and the server makes a one-time code as the page loads:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-sign-in-dark.svg">
   <img alt="Signing in with a code. 1: you add the custom connector in Claude. 2: Claude opens the sign-in page in your browser. 3: the browser loads the page from unifi-mcp. 4: unifi-mcp writes a one-time code to its log, for example Sign-in code 01234-56789. 5: you copy it from docker compose logs unifi-mcp. 6: you enter the code in the browser and approve. 7: Claude is connected and can call the tools." src="docs/images/code-sign-in-light.svg" width="100%">
 </picture>
 
-The code also shows on the setup page the moment the sign-in page loads, so with that page open you don't need the log.
+The code shows on the setup page the moment the sign-in page loads, so with that page open you don't need the log.
 Otherwise run `docker compose logs unifi-mcp` and look for `Sign-in code 01234-56789`. Enter it and approve, then ask
 Claude to call `getting_started`. A code works once, expires after 10 minutes, and is thrown away after 5 wrong tries; at most 10 new
 codes are issued per hour.
@@ -346,17 +391,14 @@ Some clients send a static header instead of signing in: Claude's connector dial
 for some organisations), and Claude Code takes `--header`. Set `MCP_ACCESS_TOKEN` to a long random value
 (`openssl rand -hex 32`, at least 32 characters) and send it as `Authorization: Bearer <token>` or `X-Api-Key: <token>`.
 It works next to the sign-in, only on `/mcp`, and anyone holding it has the same access as you; to revoke it, change or
-clear it and run `docker compose up -d`.
-
-```sh
-claude mcp add --transport http unifi https://unifi.example.com/mcp --header "Authorization: Bearer <token>"
-```
+clear it and run `docker compose up -d`. For Claude Code, the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins)
+takes the address and the token on a form and keeps the token out of your shell history.
 
 ### Guide 3: Full setup with Google sign-in
 
 Everything in guide 2, but you sign in with a Google account on an allow-list instead of a code from the log, so
 nobody needs access to the server to connect, and you can add a second way in for Claude Code over Tailscale. Do
-[guide 2](#guide-2-claudeai-with-a-sign-in-code) steps 1 to 4 first, then:
+[guide 2](#guide-2-claudeai-with-a-sign-in-code) steps 1 to 6 first, then:
 
 #### Step 1: A Google OAuth client
 
@@ -382,7 +424,7 @@ Changing `MCP_SIGNIN` later signs everyone out and ends the connections made und
 
 #### Step 3: Connect in Claude
 
-As in guide 2 step 5, but the sign-in page sends you to Google. Removing an address from `MCP_ALLOWED_GOOGLE_EMAILS`
+As in guide 2 step 7, but the sign-in page sends you to Google. Removing an address from `MCP_ALLOWED_GOOGLE_EMAILS`
 (and running `docker compose up -d`) ends its access; Disconnect on `/connections` still works too.
 
 #### Step 4 (optional): Claude Code over Tailscale
@@ -428,14 +470,23 @@ Compose.
    The startup line ends in `LAN http://0.0.0.0:7420`, followed by a reminder that the listener is plain HTTP. Open the
    `Setup page:` link: it checks the console values and shows the command for the next step.
 
-3. On each machine that runs Claude Code, add the server with its address and the token:
+3. On each machine that runs Claude Code, add the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins): it asks
+   for the address, `http://192.168.1.20:7420/mcp`, and the token on a form, and keeps the token in Claude Code's
+   credential store rather than your shell history. Then ask Claude to call `getting_started`.
+
+   <details>
+   <summary>Without the plugin</summary>
+
+   This puts the token in your shell history, and in Claude Code's settings in plain text:
 
    ```sh
    claude mcp add --transport http unifi http://192.168.1.20:7420/mcp --header "Authorization: Bearer <token>"
    ```
 
-   Then ask Claude to call `getting_started`. Any client that speaks MCP over Streamable HTTP and can send a header works
-   the same way; `X-Api-Key: <token>` is accepted too.
+   </details>
+
+   Any client that speaks MCP over Streamable HTTP and can send a header works the same way; `X-Api-Key: <token>` is
+   accepted too.
 
 The listener serves `/mcp` and `/healthz` and nothing else, and accepts only `MCP_LAN_ACCESS_TOKEN`; the server refuses to
 start without one. It is plain HTTP, so anyone who can see your network's traffic can read the token, and anyone with the
@@ -447,6 +498,60 @@ you trust, limit port 7420 to the machines that need it if your firewall can, or
 Already running guide 2 or 3? Add the listener to `docker-compose.yml` instead: set `MCP_LAN_ACCESS_TOKEN` in `.env` and
 uncomment the `MCP_LAN_LISTEN` and `7420:7420` lines. Its token must differ from `MCP_ACCESS_TOKEN`, so the one that
 crosses your network in plain HTTP never opens the internet-facing connector.
+
+### Claude Code from a form: the plugins
+
+This repository is a Claude Code plugin marketplace with two plugins. Each adds the server to Claude Code from a form
+that asks for its address, so nothing you type lands in your shell history, and each brings a `getting-started` skill
+that has Claude check the connection first and pick the right tool. Add the marketplace once, in Claude Code:
+
+```text
+/plugin marketplace add Graf3x/unifi-mcp
+```
+
+Then install the one that matches how you reach the server:
+
+| Plugin | For | The form asks for |
+|---|---|---|
+| `unifi-token` | The LAN listener ([guide 4](#guide-4-claude-code-across-your-lan)), or the connector's address with `MCP_ACCESS_TOKEN` | The address, such as `http://192.168.1.20:7420/mcp`, and the token |
+| `unifi` | The connector's address ([guide 2](#guide-2-claudeai-with-a-sign-in-code) or [3](#guide-3-full-setup-with-google-sign-in)), where you sign in in the browser, or the tailnet ([guide 3, step 4](#step-4-optional-claude-code-over-tailscale)) | The address, such as `https://unifi.example.com/mcp` |
+
+```text
+/plugin install unifi-token@unifi-mcp
+```
+
+or `/plugin install unifi@unifi-mcp`. Claude Code keeps the token in its credential store, apart from its settings
+(on macOS, the Keychain). To change the address or the token later, run `/plugin configure unifi-token@unifi-mcp` and
+restart Claude Code. With `unifi` on the connector's address, run `/mcp` and choose Authenticate to sign in: the
+browser shows the same sign-in page as in Claude, and the code is on the setup page. Each release moves the plugins'
+version, so `/plugin update` picks up a new skill.
+
+### Unraid
+
+The template in `unraid/unifi-mcp.xml` runs the published image with the token-only LAN listener of
+[guide 4](#guide-4-claude-code-across-your-lan), for Claude Code on other machines on your network. It is not in
+Community Applications; add it by hand, in the Unraid terminal:
+
+```sh
+wget -O /boot/config/plugins/dockerMan/templates-user/my-unifi-mcp.xml \
+  https://raw.githubusercontent.com/Graf3x/unifi-mcp/main/unraid/unifi-mcp.xml
+openssl rand -hex 32   # the token: copy it into the form below, not into a command
+```
+
+Then Docker, Add Container, and pick `unifi-mcp` under User templates. The form asks for the console's address, the API
+key, the fingerprint and the token; the key and the token are masked. Unraid saves the form's values in that template
+file on the flash drive, readable by root, so they stay out of your shell history but not off the server. Leave the
+fingerprint empty at first: once the container runs, open the `Setup page:` link from its log (the WebUI button opens
+the page locked), copy the fingerprint its certificate check shows, confirm it on the console as in
+[Before you start](#before-you-start-two-values-from-your-console), and set it in the form. Then add the server to
+Claude Code with the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins), at
+`http://<unraid address>:7420/mcp`.
+
+The listener is plain HTTP, with the same caution as guide 4: keep port 7420 off the internet. The setup page's port,
+5198, is published on your network too; it opens only with the key from the log, which crosses the network in plain
+HTTP when you open the link from another machine, and the server makes a new key on every start. The template runs the
+container read-only, with its socket folders in memory, and keeps nothing on disk. The Claude connector (guides 2
+and 3) needs a tunnel container next to this one and a `/data` folder; use the Compose files for that.
 
 ### Sharing one server
 
@@ -487,7 +592,8 @@ some sites, or to viewing only), give each group such a key; check what your Uni
 
 Before you update, note the image you run and back up `./data`: see [Backup and rollback](#backup-and-rollback).
 
-For guides 2, 3 and 4 (add `-f docker-compose.lan.yml` to both commands for guide 4). If `image:` is pinned to a
+For guides 2, 3 and 4 (add `-f docker-compose.lan.yml` to both commands for guide 4, or `-f docker-compose.funnel.yml`
+with Funnel). On Unraid, the Docker tab's update link pulls the new image. If `image:` is pinned to a
 digest, set it to the new release's verified digest first (below), since a pull keeps a pinned digest:
 
 ```sh
@@ -530,7 +636,7 @@ you move it, the connector is down (the log says `Public socket not bound`) and 
    next step, which recreates the containers with whatever `.env` says.
 4. In Cloudflare Zero Trust, Networks, Tunnels, edit the route's Service URL to
    `unix:/run/unifi-mcp-public/public.sock`.
-5. `docker compose pull && docker compose up -d`, then open the setup page: the Cloudflare tunnel check should pass.
+5. `docker compose pull && docker compose up -d`, then open the setup page: the tunnel check should pass.
    Once it does, you may delete the old `run/public.sock`.
 
 ### Backup and rollback
@@ -594,6 +700,9 @@ every backup made under that key, and set a new key: every client signs in again
 - 421: the request reached the server under another hostname. `MCP_PUBLIC_BASE_URL` must match the tunnel's public
   hostname exactly.
 - The tunnel never connects: the host may be blocked from Cloudflare on outbound port 7844.
+- Funnel: `sudo tailscale funnel status` shows what is published. The tunnel check fails with "reaches this server's
+  tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at
+  `run-public/public.sock` as in [guide 2 step 4](#step-4-a-public-address).
 - Start with the setup page: its checks name most of the problems below and link to the step that fixes each.
 - The setup page says it is locked: open the `Setup page:` link from the server's latest start. The key changes each
   time the server starts.
@@ -720,7 +829,7 @@ If such a typo is what stops the server starting, the warning is printed next to
 ## FAQ
 
 **Does it need a UI.com account or cloud access?** No. The server talks to the console over your network with a local
-API key. Claude reaches the server only the way you set up: locally, through your Cloudflare tunnel, over Tailscale, or
+API key. Claude reaches the server only the way you set up: locally, through your Cloudflare tunnel or Tailscale Funnel, over Tailscale, or
 over your LAN with a token.
 
 **Can Claude change my network?** Only if you set `UNIFI_ALLOW_WRITES=true`. Even then each change asks you first, on a
@@ -829,7 +938,7 @@ deploy an app that declares a key that is unset or not granted to it). `<host>` 
 1. Owner, Google Cloud Console: as in step 1 of [guide 3](#step-1-a-google-oauth-client), with redirect URI
    `https://<host>/signin-google`. Store the client ID and secret with `fleet-key set GOOGLE_CLIENT_ID` and
    `fleet-key set GOOGLE_CLIENT_SECRET`, then `fleet-key allow` each for `unifi-mcp`.
-2. Owner, Cloudflare Zero Trust: as in [guide 2 step 3](#step-3-cloudflare-tunnel), route `<host>` to
+2. Owner, Cloudflare Zero Trust: as in [guide 2 step 4](#step-4-a-public-address), route `<host>` to
    `unix:/run/unifi-mcp-public/public.sock`. Store the token with `fleet-key set UNIFI_MCP_TUNNEL_TOKEN` and `fleet-key allow` it.
 3. Owner: put your Google address in `config/allowed-google-emails`, one per line:
    `echo 'you@example.com' | sudo tee allowed-google-emails >/dev/null`.

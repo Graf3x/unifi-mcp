@@ -198,14 +198,15 @@ public static class SetupHtml
         }
         else if (g == 4)
         {
-            sb.Append("<p>On each machine that runs Claude Code, add the server. Put the token from <code>MCP_LAN_ACCESS_TOKEN</code> in place of the placeholder; this page never shows it.</p>");
-            sb.Append(Code(SetupChecks.LanCommand(s)));
-            sb.Append("<p>Use the address of the machine that runs the server, and the port you published. Then ask Claude to call <code>getting_started</code>.</p>");
+            sb.Append("<p>On each machine that runs Claude Code, type these in Claude Code. The install asks for the address and the token from <code>MCP_LAN_ACCESS_TOKEN</code> on a form, and keeps the token out of your shell history; this page never shows it.</p>");
+            sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+            sb.Append($"<p>The address, with the machine that runs the server and the port you published:</p>{Code(SetupChecks.LanUrl(s))}");
+            sb.Append("<p>Then ask Claude to call <code>getting_started</code>.</p>");
             sb.Append("<p class=\"aside\">It is plain HTTP: use it on a network you trust. Anyone with the token has the same access as you.</p>");
         }
         else if (s.PublicBaseUrl is not { } pub0)
         {
-            sb.Append("<p>Set <code>MCP_PUBLIC_BASE_URL</code> to the tunnel's public hostname and restart; the connector URL then appears here.</p>");
+            sb.Append("<p>Set <code>MCP_PUBLIC_BASE_URL</code> to the public address (the tunnel's hostname or the Funnel address) and restart; the connector URL then appears here.</p>");
         }
         else
         {
@@ -221,14 +222,14 @@ public static class SetupHtml
             if (s.AccessToken is not null)
             {
                 sb.Append("<h3>Claude Code with the access token</h3>");
-                sb.Append(Code($"claude mcp add --transport http unifi {pub}/mcp --header \"Authorization: Bearer <MCP_ACCESS_TOKEN>\""));
-                sb.Append("<p class=\"aside\">Put the token from <code>.env</code> in place of the placeholder. This page never shows it.</p>");
+                sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+                sb.Append($"<p class=\"aside\">The form asks for the address, <code>{E(pub)}/mcp</code>, and the token from <code>.env</code>. This page never shows it.</p>");
             }
             if (s.LanListen is not null)
             {
                 sb.Append("<h3>Claude Code over the LAN</h3>");
-                sb.Append(Code(SetupChecks.LanCommand(s)));
-                sb.Append("<p class=\"aside\">With the token from <code>MCP_LAN_ACCESS_TOKEN</code> in place of the placeholder.</p>");
+                sb.Append(Code(SetupChecks.PluginInstall("unifi-token")));
+                sb.Append($"<p class=\"aside\">The form asks for the address, <code>{E(SetupChecks.LanUrl(s))}</code>, and the token from <code>MCP_LAN_ACCESS_TOKEN</code>.</p>");
             }
             if (s.AllowedLogins().Count > 0)
             {

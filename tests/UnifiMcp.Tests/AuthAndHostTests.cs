@@ -71,6 +71,18 @@ public class EndpointTests
         Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         Assert.DoesNotContain(Harness.ApiKey, await resp.Content.ReadAsStringAsync());
     }
+
+    [Fact]
+    public async Task Health_names_the_listener_it_came_in_on()
+    {
+        // The setup page's tunnel check reads it to catch a public address that reaches the tailnet socket.
+        await using var tailnet = await Harness.StartAsync(login: null);
+        var t = await tailnet.Http.GetAsync("/healthz");
+        Assert.Equal("tailnet", Assert.Single(t.Headers.GetValues(McpHost.HealthListenerHeader)));
+        await using var pub = await PublicHarness.StartAsync();
+        var p = await pub.Http.GetAsync("/healthz");
+        Assert.Equal("public", Assert.Single(p.Headers.GetValues(McpHost.HealthListenerHeader)));
+    }
 }
 
 public class HostTests

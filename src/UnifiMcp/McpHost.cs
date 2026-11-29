@@ -9,6 +9,9 @@ namespace UnifiMcp;
 /// <summary>Builds the server: Unix socket or dev listener, Tailscale-User-Login caller identity, stateless MCP over HTTP.</summary>
 public static class McpHost
 {
+    /// <summary>The header on /healthz that names the listener the request came in on: public, tailnet, lan or setup.</summary>
+    public const string HealthListenerHeader = "Unifi-Mcp-Listener";
+
     /// <summary>What every client is told first; <paramref name="apiVersion"/> is the pinned document's version.</summary>
     public static string Instructions(string apiVersion) =>
         $"""
@@ -129,7 +132,13 @@ public static class McpHost
         ConnectorHosting.UseConnector(app);
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapGet("/healthz", () => "ok").AllowAnonymous();
+        // Names the listener it came in on, so the setup page can tell a public address that reaches the tailnet socket
+        // (Funnel pointed at mcp.sock, which trusts a login header) from one that reaches the public socket.
+        app.MapGet("/healthz", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers[HealthListenerHeader] = ctx.ListenerOf().ToString().ToLowerInvariant();
+            return "ok";
+        }).AllowAnonymous();
         app.MapMcp("/mcp").RequireAuthorization("unifi");
         ConnectorHosting.MapConnector(app);
         SetupPage.Map(app);

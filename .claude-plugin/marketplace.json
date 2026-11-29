@@ -1,0 +1,22 @@
+{
+  "name": "unifi-mcp",
+  "description": "Claude Code plugins for unifi-mcp, a self-hosted MCP server for one UniFi Network console.",
+  "owner": {
+    "name": "Graf3x",
+    "url": "https://github.com/Graf3x"
+  },
+  "plugins": [
+    {
+      "name": "unifi",
+      "source": "./plugins/unifi",
+      "description": "Connects to your unifi-mcp server where you sign in in the browser (the claude.ai connector's address) or over your tailnet.",
+      "category": "monitoring"
+    },
+    {
+      "name": "unifi-token",
+      "source": "./plugins/unifi-token",
+      "description": "Connects to your unifi-mcp server with a token (the LAN listener or MCP_ACCESS_TOKEN), kept in Claude Code's credential store.",
+      "category": "monitoring"
+    }
+  ]
+}

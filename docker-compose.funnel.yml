@@ -1,0 +1,35 @@
+# unifi-mcp for claude.ai with no domain: Tailscale Funnel on the host stands in for the Cloudflare tunnel. See README,
+# guide 2, step 4, and docs/adr/0001-no-domain-route-for-claude-ai.md for how this route compares.
+#   cp .env.example .env    # then fill it in; MCP_PUBLIC_BASE_URL is https://<machine>.<tailnet>.ts.net, TUNNEL_TOKEN stays empty
+#   mkdir -p data run run-public   # create these as you, so the container (PUID:PGID) can write to them
+#   sudo tailscale funnel --bg unix:$PWD/run-public/public.sock
+#   docker compose -f docker-compose.funnel.yml up -d
+#
+# Funnel must point at run-public/public.sock, the Claude connector, and at nothing else. run/mcp.sock admits whoever
+# names an allowed Tailscale login in a header: funnelled, anyone on the internet could. The setup page's tunnel check
+# fails if the public address reaches it. The setup page is on the host's 127.0.0.1:5198; its link is in
+# `docker compose -f docker-compose.funnel.yml logs unifi-mcp`.
+services:
+  unifi-mcp:
+    # The image is published by this repo's GitHub workflow. Pin a version (e.g. :0.13.0) if you prefer.
+    # Each release is started and checked on amd64 and arm64 before it is tagged. Before you pull a new one, back up ./data
+    # and note this image's digest, so you can roll back (README, "Backup and rollback").
+    image: ghcr.io/graf3x/unifi-mcp:latest
+    # To build from this checkout instead of pulling, uncomment these two lines:
+    # build: .
+    # pull_policy: build
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    tmpfs:
+      - /tmp
+    env_file: .env
+    environment:
+      # Inside the container the page must listen on every interface to be published; the port below keeps it local.
+      MCP_SETUP_LISTEN: http://0.0.0.0:5198
+    ports:
+      - "127.0.0.1:5198:5198"
+    volumes:
+      - ./data:/data
+      - ./run:/run/unifi-mcp
+      - ./run-public:/run/unifi-mcp-public

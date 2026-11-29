@@ -43,6 +43,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
+| `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README |
+| `unraid/` | The Unraid template and its icon; `tools/unraid-gate.sh` starts it in CI as Unraid would |
+| `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route |
 | `deploy/` | The maintainer's own deployment bundle; you can ignore it |
 
 ## Conventions
@@ -80,7 +83,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   Merge a .NET image update before the `dotnet-runtime` package update that needs it.
 - **Releases:** from a clean, current `main`, run `tools/release.sh X.Y.Z` in Git Bash. It turns the Unreleased
   section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
-  source), `deploy/compose.yaml`, `server.json` and the Dockerfile label, regenerates `deploy/SHA256SUMS`, and commits
+  source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's `plugin.json`, regenerates `deploy/SHA256SUMS`, and commits
   `chore: vX.Y.Z` on `release/vX.Y.Z`. It pushes nothing. Push it, merge its pull request, then tag the merge commit
   `vX.Y.Z`: the tag builds, gates, tags and attests the image, makes the GitHub release from that CHANGELOG section and
   lists `server.json` in the MCP Registry. `ReleaseTests` fail when the versions disagree.
