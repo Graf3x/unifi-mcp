@@ -6,7 +6,7 @@ namespace UnifiMcp.Tests;
 /// <summary>
 /// The three versions an owner compares: the server's (UnifiMcp.csproj), the API document's (the bundled document that
 /// fits the console) and the console's (from /v1/info). unifi_status shows the console's raw version, the document,
-/// where it came from and how it fits, and a Warn line when no document fits or the write tools need a restart.
+/// where it came from and how it fits, and a Warn line when no document fits or the tool list needs a restart.
 /// </summary>
 public class VersionTests
 {

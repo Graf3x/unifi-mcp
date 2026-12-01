@@ -45,7 +45,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
     }
 
     [McpServerTool(Name = "unifi_status", Title = "Connection status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("[Start] Configuration and connection status: what is still missing, the server's version, the API document matched to the console and where it came from, and when configured the console's application version (with a warning when no bundled document fits it, or the write tools need a restart) and the resolved default site.")]
+    [Description("[Start] Configuration and connection status: what is still missing, the server's version, the API document matched to the console and where it came from, and when configured the console's application version (with a warning when no bundled document fits it, or the tool list needs a restart) and the resolved default site.")]
     public async Task<string> Status(CancellationToken ct)
     {
         var sb = new StringBuilder(StateLine()).AppendLine();
