@@ -37,9 +37,11 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         var manifest = folder.ReadManifest();
         var documents = manifest?.Documents.ToList() ?? [];
         var versions = new Dictionary<string, string>(manifest?.Versions ?? new Dictionary<string, string>(), StringComparer.Ordinal);
-        if (documents.Count > 0 && NetworkVersion.Parse(version) < documents.Min(d => d.Parsed))
+        // The floor is the oldest known version, which the oldest document serves (it can be a newer copy of that contract).
+        var floor = versions.Keys.Select(v => NetworkVersion.Parse(v)!.Value).Concat(documents.Select(d => d.Parsed)).DefaultIfEmpty().Min();
+        if (documents.Count > 0 && NetworkVersion.Parse(version) < floor)
         {
-            output.WriteLine($"{version} is older than the oldest bundled document ({documents.MinBy(d => d.Parsed)!.Version}), the oldest version this server supports.");
+            output.WriteLine($"{version} is older than {floor}, the oldest version this server supports.");
             return 2;
         }
         var serving = versions.TryGetValue(version, out var target) ? documents.First(d => d.Version == target) : null;

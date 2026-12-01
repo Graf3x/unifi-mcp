@@ -38,11 +38,10 @@ public sealed class IntakeTests : IDisposable
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
-    [Fact]
-    public async Task An_official_copy_that_matches_a_newer_official_document_folds_its_version_into_that_one()
+    /// <summary>10.0.5 is a community copy of its own contract, also serving 10.0.4; 10.0.9 is official.</summary>
+    private void TwoDocuments()
     {
         Directory.CreateDirectory(Folder.Directory);
-        // 10.0.5 is a community copy of its own contract; 10.0.9 is official. The official 10.0.5 turns out to have 10.0.9's contract.
         var community = Put("10.0.5", Document("10.0.5", "string"), official: false);
         var newer = Put("10.0.9", Document("10.0.9", "integer"), official: true);
         var manifest = new DocumentManifest
@@ -54,6 +53,27 @@ public sealed class IntakeTests : IDisposable
         };
         Folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, Folder) });
         Assert.Empty(Verifier.Run(Folder));
+    }
+
+    [Fact]
+    public async Task The_floor_is_the_oldest_known_version_not_the_oldest_document()
+    {
+        TwoDocuments();
+        using var http = new HttpClient(new Source([]));
+        var output = new StringWriter();
+        // 10.0.4 is known (the 10.0.5 document serves it): looked at, and with no official copy left as it is.
+        Assert.Equal(0, await new Intake(Folder, http, output).AddAsync("10.0.4"));
+        Assert.Contains("already served by 10.0.5", output.ToString());
+        // Older than every known version: refused.
+        Assert.Equal(2, await new Intake(Folder, http, output).AddAsync("10.0.3"));
+        Assert.Contains("older than 10.0.4", output.ToString());
+    }
+
+    [Fact]
+    public async Task An_official_copy_that_matches_a_newer_official_document_folds_its_version_into_that_one()
+    {
+        // The official 10.0.5 turns out to have 10.0.9's contract.
+        TwoDocuments();
 
         var output = new StringWriter();
         using var http = new HttpClient(new Source(new() { ["10.0.5"] = Document("10.0.5", "integer") }));
