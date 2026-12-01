@@ -73,7 +73,15 @@ follow [Semantic Versioning](https://semver.org/).
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
-  `redaction:` line naming the field and the copy that marked it.
+  `redaction:` line naming the field and the copy that marked it. A marking the document that stays has under the
+  operation's new name from the manifest's renames counts as kept.
+- When the console's version was read at startup and the console later fits a document from before the DPI rename,
+  `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
+  `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
+  notes the console's own name. `search_operations` no longer lists those names as only in newer documents there.
+- The public listener's rate limits count an IPv6 caller by its /64, so moving within one prefix no longer gives a fresh
+  limit; an IPv4-mapped address counts as its IPv4 address. This holds on both the Cloudflare and Funnel routes, and the
+  log still names the full address.
 
 ## 0.13.0
 
