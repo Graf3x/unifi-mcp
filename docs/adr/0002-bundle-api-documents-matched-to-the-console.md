@@ -34,9 +34,10 @@ operations and their shapes) changes inside patch series as well as between mino
   changed, so there is no `list_changed` and no swap. After startup, every answer to `/v1/info` (from `unifi_status`,
   the setup page, or `get_info` through `call_read_operation`) updates the server's reading. `describe_operation`,
   `search_operations` and the checks on `call_read_operation` then use the document that fits it, parsed when first
-  needed and kept. They name a read as `call_read_operation`'s fixed enum has it: on a document from before a rename
-  that the enum lacks the old name of, the read goes by its new name, which runs it. The write tools stay as chosen
-  at startup, and `unifi_status` says to restart when the console now maps to another document. This also covers a console that was still booting when the server started.
+  needed and kept. They name a read as `call_read_operation`'s fixed enum has it: on a document from before a rename,
+  a read whose old name the enum lacks goes by its new name, which runs it. The write tools stay as chosen at
+  startup, and `unifi_status` says to restart when the console now maps to another document. This also covers a
+  console that was still booting when the server started.
 - **Writes.** `UNIFI_WRITE_TOOLS` is checked against the writes of every bundled document: a name in none stops the
   server, and a name only a newer document has is a warning. A write that so far only community copies have stays
   off until the owner names it; it joins the default set once an official document has it. Today that is the four
