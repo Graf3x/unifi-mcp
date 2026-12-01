@@ -85,7 +85,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
         if (hits.Count == 0) return $"No operation matches '{query}'.{more}";
         return Answer.Table(["operation", "method", "category", "summary", "parameters", "run with"], hits.Select(h => new string[]
         {
-            h.Api.ToolName, $"{h.Api.Method}", h.Api.Tag, h.Api.Summary,
+            h.Name, $"{h.Api.Method}", h.Api.Tag, h.Api.Summary,
             string.Join(", ", h.Api.Params.Where(p => p.Name != "siteId").Select(p => p.Required ? p.Name + "*" : p.Name).Concat(h.Api.HasBody ? ["body*"] : [])),
             RunWith(h),
         })) + more;
@@ -94,7 +94,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
     private static string RunWith(ConsoleOperation o) =>
         !o.Api.IsWrite ? $"{ReadOperationTool.ToolName}"
         : o.Disabled is { } why ? $"disabled ({why})"
-        : $"its own tool {o.Api.ToolName} (destructive, needs the owner's approval)";
+        : $"its own tool {o.Name} (destructive, needs the owner's approval)";
 
     [McpServerTool(Name = "describe_operation", Title = "Describe an API operation", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Start] Full detail for one operation: parameters plus the complete request body schema, and for a read its complete response schema, with references inlined. A write names the read that returns its result, or lists the result's fields. Use before composing a write body.")]
@@ -104,9 +104,11 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
         if (lookup.Found is not { } found)
             return ToolText.Error(lookup.Why ?? $"No operation named '{operation}'. Use search_operations to find one.");
         var op = found.Api;
-        var how = op.IsWrite ? RunWith(found) : $"{ReadOperationTool.ToolName} with operation \"{op.ToolName}\" and its parameters in arguments";
+        var how = op.IsWrite ? RunWith(found) : $"{ReadOperationTool.ToolName} with operation \"{found.Name}\" and its parameters in arguments";
         var state = !op.IsWrite ? "read" : found.Disabled is { } why ? $"disabled ({why})" : "write";
-        return ToolText.Ok($"State: {state}. Run with: {how}.\n\n{found.Describe()}");
+        // The console's own name, for its documentation, when the operation goes by the newer name the schema has.
+        var own = found.Name == op.ToolName ? "" : $" The console's API document calls it {op.ToolName}, its name before a rename.";
+        return ToolText.Ok($"State: {state}. Run with: {how}.{own}\n\n{found.Describe()}");
     }
 
     private string StateLine()

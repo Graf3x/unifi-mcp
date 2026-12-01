@@ -14,7 +14,8 @@ namespace UnifiMcp;
 /// The enum is the startup document's reads, and the reads newer documents add (and, when no version was read at startup,
 /// the old names of renamed reads too), fixed for the process like the rest of the tool list
 /// (<see cref="ConsoleOperations.AcceptedReads"/>). A call is looked up in the document for the console as last read, so
-/// after an upgrade a read the newer document adds runs too.
+/// after an upgrade a read the newer document adds runs too. What it says about a read uses the name the enum has
+/// (<see cref="ConsoleOperation.Name"/>), so a console older than the startup document's is not named a read it cannot be sent.
 /// </remarks>
 public sealed class ReadOperationTool(ConsoleOperations operations, UnifiClient client) : McpServerTool
 {
@@ -91,7 +92,7 @@ public sealed class ReadOperationTool(ConsoleOperations operations, UnifiClient 
         var valid = op.Params.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
         var unknown = args.Keys.Where(k => !valid.Contains(k)).ToList();
         if (unknown.Count > 0)
-            return ToolText.Error($"{op.ToolName} has no parameter {string.Join(", ", unknown.Select(u => $"'{u}'"))}. "
+            return ToolText.Error($"{found.Name} has no parameter {string.Join(", ", unknown.Select(u => $"'{u}'"))}. "
                                   + (valid.Count == 0 ? "It takes none." : $"It takes: {string.Join(", ", op.Params.Select(p => p.Required && p.Name != "siteId" ? p.Name + " (required)" : p.Name))}."));
 
         return await ApiTool.RunAsync(op, client, args, request, cancellationToken);

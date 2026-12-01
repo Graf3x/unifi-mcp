@@ -111,12 +111,13 @@ public sealed partial class OpenApiCatalog
     /// Full detail for one operation, with every schema reference inlined: what describe_operation returns. Compact JSON,
     /// because indented, the firewall policy operations come to well over ToolText's cap.
     /// </summary>
-    public string Describe(ApiOperation op)
+    /// <param name="name">The name to show it under, when that is not its own (<see cref="ConsoleOperation.Name"/>).</param>
+    public string Describe(ApiOperation op, string? name = null)
     {
         var raw = _paths[op.Path]![op.Method.Method.ToLowerInvariant()]!;
         var result = new JsonObject
         {
-            ["tool"] = op.ToolName,
+            ["tool"] = name ?? op.ToolName,
             ["method"] = op.Method.Method,
             ["path"] = op.Path,
             ["category"] = op.Tag,

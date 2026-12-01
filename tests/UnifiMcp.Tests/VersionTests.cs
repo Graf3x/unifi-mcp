@@ -95,6 +95,36 @@ public class VersionTests
         Assert.DoesNotContain("new write tools", warn);
     }
 
+    [Fact]
+    public async Task On_a_console_older_than_the_startup_document_discovery_names_only_reads_the_schema_accepts()
+    {
+        await using var h = await Harness.StartAsync(console: "11.0.97");
+        var tool = (await h.Client.ListToolsAsync()).Single(t => t.Name == "call_read_operation").ProtocolTool;
+        var accepted = tool.InputSchema.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToList();
+        h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"10.0.162"}""")
+            .Route("GET", "/v1/dpi/categories", """{"offset":0,"limit":25,"count":0,"totalCount":0,"data":[]}""");
+        await h.CallAsync("unifi_status");
+
+        var (search, _) = await h.CallAsync("search_operations", new() { ["query"] = "dpi" });
+        Assert.Contains("| get_dpi_application_categories |", search);
+        Assert.Contains("| get_dpi_applications |", search);
+        Assert.DoesNotContain("get_categories", search);
+        Assert.DoesNotContain("get_applications", search);
+        Assert.DoesNotContain("newer UniFi Network versions", search);
+        var (described, isError) = await h.CallAsync("describe_operation", new() { ["operation"] = "get_dpi_application_categories" });
+        Assert.False(isError, described);
+        Assert.Contains("operation \"get_dpi_application_categories\"", described);
+        Assert.Contains("\"tool\":\"get_dpi_application_categories\"", described);
+        Assert.All(new[] { "get_dpi_application_categories", "get_dpi_applications" }, n => Assert.Contains(n, accepted));
+        Assert.DoesNotContain("get_categories", accepted);
+
+        var (answer, failed) = await h.CallAsync("call_read_operation", new() { ["operation"] = "get_dpi_application_categories" });
+        Assert.False(failed, answer);
+        Assert.Contains(h.Unifi.Requests, r => r.Path.StartsWith("/v1/dpi/categories", StringComparison.Ordinal));
+        var (refused, _) = await h.CallAsync("call_read_operation", new() { ["operation"] = "get_dpi_applications", ["arguments"] = new Dictionary<string, object?> { ["appId"] = "x" } });
+        Assert.StartsWith("get_dpi_applications has no parameter 'appId'", refused);
+    }
+
     [Theory]
     [InlineData("12.0.3", "newer than every API document in this release")]
     [InlineData("9.5.21", "older than every API document in this release")]

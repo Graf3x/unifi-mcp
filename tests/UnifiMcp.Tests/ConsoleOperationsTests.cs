@@ -301,6 +301,53 @@ public sealed class ConsoleOperationsTests : IDisposable
     }
 
     [Fact]
+    public async Task On_an_older_document_than_a_read_startup_a_renamed_read_goes_by_the_name_the_enum_has()
+    {
+        var operations = Of(writes: false, console: "11.0.97");
+        Assert.DoesNotContain("get_categories", operations.AcceptedReads);
+        await Upgrade("10.0.162");
+
+        foreach (var (old, name) in new[] { ("get_categories", "get_dpi_application_categories"), ("get_applications", "get_dpi_applications") })
+        {
+            Assert.Contains(name, operations.AcceptedReads);
+            Assert.Equal(name, Found(operations, name).Name);
+            Assert.Equal(old, Found(operations, name).Api.ToolName);
+            Assert.Equal(name, Found(operations, old).Name);
+            Assert.Contains($"\"tool\":\"{name}\"", Found(operations, name).Describe());
+        }
+        var dpi = operations.Search(["dpi"]);
+        Assert.Contains(dpi.Matches, o => o.Name == "get_dpi_application_categories");
+        Assert.Contains(dpi.Matches, o => o.Name == "get_dpi_applications");
+        Assert.DoesNotContain(dpi.Later, o => o.Tool.StartsWith("get_dpi_", StringComparison.Ordinal));
+        // A search by the name the enum has finds the operation too.
+        Assert.Contains(operations.Search(["get_dpi_applications"]).Matches, o => o.Api.ToolName == "get_applications");
+        Assert.All(operations.Search([]).Matches.Where(o => !o.Api.IsWrite), o => Assert.Contains(o.Name, operations.AcceptedReads));
+    }
+
+    [Fact]
+    public async Task With_no_version_at_startup_a_renamed_read_on_an_older_document_keeps_its_old_name()
+    {
+        var operations = Of(writes: false);
+        await Upgrade("10.0.162");
+        Assert.Equal("get_categories", Found(operations, "get_dpi_application_categories").Name);
+        Assert.Equal("get_categories", Found(operations, "get_categories").Name);
+        Assert.Contains("\"tool\":\"get_categories\"", Found(operations, "get_categories").Describe());
+        var dpi = operations.Search(["dpi"]);
+        Assert.Contains(dpi.Matches, o => o.Name == "get_categories");
+        Assert.Contains(dpi.Matches, o => o.Name == "get_applications");
+        // The new names run here too, through the rename, so they are not called newer.
+        Assert.DoesNotContain(dpi.Later, o => o.Tool.StartsWith("get_dpi_", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void On_the_startup_document_every_operation_goes_by_its_own_name()
+    {
+        var operations = Of(writes: true, console: "11.0.97");
+        Assert.All(operations.Search([]).Matches, o => Assert.Equal(o.Api.ToolName, o.Name));
+        Assert.Equal("get_dpi_application_categories", Found(operations, "get_dpi_application_categories").Name);
+    }
+
+    [Fact]
     public async Task The_accepted_reads_and_categories_hold_still_when_the_console_moves()
     {
         var operations = Of(writes: false, console: "10.1.68");
