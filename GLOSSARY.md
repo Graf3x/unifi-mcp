@@ -12,11 +12,19 @@ _Avoid_: network (a site holds many networks), location
 The console's official, documented API. Everything the server changes goes through it.
 
 **API document**:
-The pinned OpenAPI description of the Integration API that the server is built on, with its own version. The operations the server offers are the ones it lists.
+The OpenAPI description of the Integration API for one UniFi Network version. The server bundles one for each contract, from 10.0.162 up, and uses the one that fits the console: the operations it offers are the ones that document lists. Each bundled document is an official copy or a community copy.
 _Avoid_: spec, schema
 
+**Contract**:
+What an API document promises, without its prose: its operations and the shapes of their requests and answers. Several UniFi Network versions often share one, and then the bundle keeps one document for all of them; it also changes inside a patch series, so all three parts of a version count.
+_Avoid_: API version (a contract has no version of its own)
+
+**Official copy**, **community copy**:
+Where a bundled document came from: Ubiquiti's own site, or a community mirror of the documents consoles carry, pinned to a commit. An official copy replaces a community one as soon as Ubiquiti publishes it, and a write only community copies have stays off until the owner names it.
+_Avoid_: unofficial, third-party document
+
 **Console version**:
-The UniFi Network application version the console reports. It is newer than the API document when its major.minor is higher, and then the console has operations and fields the server does not know; a newer patch does not count.
+The UniFi Network application version the console reports, as major.minor.patch; one without a patch cannot be read. It chooses the API document: the document of that exact version, else of the nearest lower one. The document chosen at startup gives the tool list and the write tools; a later reading moves describe, search and reads onto the document that fits it.
 _Avoid_: firmware (UniFi OS and each device have their own), controller version
 
 **Internal API**:

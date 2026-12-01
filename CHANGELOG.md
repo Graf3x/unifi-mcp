@@ -5,6 +5,38 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- The API document now matches the console. The server bundles 14 UniFi Network API documents, 10.0.162 to 11.1.58,
+  one per contract: 8 official copies and 6 community copies from `beezly/unifi-apis`, each pinned to a commit and a
+  sha256 in `openapi/network/manifest.json`. At startup it reads `/v1/info` once (5 seconds, no retry, never a reason
+  not to start) and uses the document of the console's exact version, else the nearest lower one; a console outside the
+  bundle gets the newest or oldest with a warning, and one whose version can't be read gets the newest official
+  document, 11.0.97, as before. The tool list and write tools are fixed for the process. Any later read of the version,
+  `get_info` through `call_read_operation` included, moves `describe_operation`, `search_operations` and
+  `call_read_operation` onto the matching document; new write tools need a restart, and `unifi_status` says when.
+- `UNIFI_API_DOCUMENT`: `auto` (the default), `official` (Ubiquiti's own documents only) or a bundled version to pin.
+- `unifi_status`, `getting_started` and the setup page show the console's version as it reports it, the document with
+  where it came from and how it fits (the console's own version, the same contract as it, or the nearest lower), and
+  the bundled range.
+- `tools/ApiDocuments`: `add <version>` takes a version in (official first, then the community mirror), `verify` checks
+  the bundle offline (pins, sources, safe paths, names and paths that hold still, no clash with the server's own tools,
+  the manifest's lists) and runs in CI, `regenerate` and `readme` print or rewrite the generated parts.
+- `docs/adr/0002` records the decision.
+
+### Changed
+
+- `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
+  only a newer document has is a warning. With it unset, writes that only community copies have so far (the four
+  hotspot guest writes of 11.1.56 and later) stay off until named.
+- Redaction hides the fields any bundled document marks secret, not only the current one's. Two fields 11.1.56 marks
+  only because their descriptions mention the password (a guest password's `ssid` and `chosenByGuest`) are recorded
+  as reviewed exceptions in the manifest.
+- The newer-console warning is gone: matching replaces it, and a newer patch now picks its own document.
+- The README's write tools table lists every bundled write, with the version it came in with.
+- The Fleet build carries `openapi/network/` in its context, covered by `deploy/SHA256SUMS`, instead of downloading the
+  document from developer.ui.com, which has no copy of the community-only versions.
+
 ## 0.13.0
 
 ### Changed
