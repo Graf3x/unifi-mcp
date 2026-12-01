@@ -44,6 +44,22 @@ public class DocumentBundleTests
     }
 
     [Fact]
+    public void A_versions_map_that_goes_back_fails_at_load()
+    {
+        var manifest = Bundle.Manifest;
+        Stream Never(string name) => throw new InvalidOperationException("not opened");
+        // The real map loads; one version sent back to an older document, or the oldest version sent forward, does not.
+        _ = new BundledDocuments(manifest, Never);
+        var back = new Dictionary<string, string>(manifest.Versions) { ["11.1.58"] = "10.1.68" };
+        var e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = back }, Never));
+        Assert.Contains("11.1.58 maps to 10.1.68", e.Message);
+        var oldest = manifest.Versions.MinBy(v => NetworkVersion.Parse(v.Key)).Key;
+        var forward = new Dictionary<string, string>(manifest.Versions) { [oldest] = "10.1.68" };
+        e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = forward }, Never));
+        Assert.Contains($"the oldest known version, {oldest}", e.Message);
+    }
+
+    [Fact]
     public void The_operation_counts_are_tied_to_two_documents()
     {
         var oldContract = Bundle.Catalog(Bundle.Find("11.0.97")!);

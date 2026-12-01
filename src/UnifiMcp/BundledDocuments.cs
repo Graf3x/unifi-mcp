@@ -163,6 +163,26 @@ public sealed class BundledDocuments
             .Select(v => (NetworkVersion.Parse(v.Key) ?? throw new InvalidOperationException($"manifest: '{v.Key}' is not a version."), v.Key, byVersion[v.Value]))
             .OrderBy(v => v.Item1)
             .ToArray();
+        CheckForward();
+    }
+
+    /// <summary>
+    /// The version map moves forward: every version a later document serves is above every version an earlier one serves,
+    /// and the oldest known version maps to the oldest document. The tools tell "came in later" from
+    /// "not in this document" by comparing an operation's first console version with a document's version, which is
+    /// right only then. tools/ApiDocuments verify checks it too; this makes a bad manifest fail at load, not answer wrongly.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The map goes back, or does not start at the oldest document.</exception>
+    private void CheckForward()
+    {
+        if (_known.Length == 0) throw new InvalidOperationException("manifest: the versions map is empty.");
+        if (_known[0].Document != Documents[0])
+            throw new InvalidOperationException(
+                $"manifest: the oldest known version, {_known[0].Raw}, maps to {_known[0].Document.Version}, not the oldest document, {Documents[0].Version}.");
+        for (var i = 1; i < _known.Length; i++)
+            if (_known[i].Document.Parsed < _known[i - 1].Document.Parsed)
+                throw new InvalidOperationException(
+                    $"manifest: {_known[i].Raw} maps to {_known[i].Document.Version}, older than {_known[i - 1].Raw}'s {_known[i - 1].Document.Version}.");
     }
 
     /// <summary>The documents in a folder laid out as openapi/network/ is: for tools/ApiDocuments and the tests.</summary>
