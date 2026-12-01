@@ -389,9 +389,18 @@ public static class OAuthEndpoints
         var who = client.FromMetadataDocument
             ? $"An application published by <b>{Pages.Encode(client.DisplayName)}</b>"
             : $"<b>{Pages.Encode(client.DisplayName)}</b>";
-        var can = settings.AllowWrites
-            ? "Read your UniFi network's devices, clients and settings, and change them. Each change shows a preview and needs a separate confirmation."
-            : "Read your UniFi network's devices, clients and settings. It cannot change anything.";
+        // Whether this client can show the form is known only per MCP session, so the writes copy covers both kinds.
+        // With the confirm fallback on, a client without the form writes on its first call: say so, not that a yes waits.
+        var can = (settings.AllowWrites, settings.AllowConfirmFallback) switch
+        {
+            (false, _) => "Read your UniFi network's devices, clients and settings. It cannot change anything.",
+            (true, false) => "Read your UniFi network's devices, clients and settings, and change them. "
+                + "You approve each change yourself, on a confirmation form that shows the whole change. "
+                + "An application that cannot show the form cannot change anything.",
+            (true, true) => "Read your UniFi network's devices, clients and settings, and change them. "
+                + "If it can show a confirmation form, you approve each change there. "
+                + "If it cannot, the confirm fallback is on, and the application approves its own changes: nothing waits for your yes.",
+        };
         var connections = settings.PublicBaseUrl is { } b ? new Uri(b, "/connections").ToString() : "/connections";
         var body = $"""
             <h1>Connect to UniFi Network</h1>

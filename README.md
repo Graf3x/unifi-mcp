@@ -728,9 +728,10 @@ too big for the form (over 10,000 characters) is refused and nothing is sent, so
 
 The form needs a client on MCP revision 2026-07-28 that declares form elicitation. A client without it is refused every
 write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
-client gets a preview, and the write is sent when the model calls the tool again with `confirm` set to the tool's own name.
-Know what that means: the model sets `confirm` itself, so on that client the model approves its own writes. Nothing
-checks that you saw the preview or said yes. Turn it on only if you trust the model, and what it reads, with your network.
+client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
+call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
+that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page
+says so when the fallback is on. Turn it on only if you trust the model, and what it reads, with your network.
 Clients that can show the form still get it, and ignore `confirm`.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example

@@ -415,6 +415,43 @@ public sealed partial class OAuthFlowTests
         Assert.Contains("form-action 'self' https://claude.ai", csp);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Consent_page_says_who_approves_each_change(bool writes, bool fallback)
+    {
+        await using var h = await PublicHarness.StartAsync(writes: writes,
+            settings: s => s with { AllowConfirmFallback = fallback });
+        var url = AuthorizeUrl(await RegisterAsync(h));
+        await h.SignInAsync(PublicHarness.GoogleEmail, start: url);
+
+        var page = await h.Http.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var html = await page.Content.ReadAsStringAsync();
+        // A preview is not a yes: no copy may promise one comes before every change.
+        Assert.DoesNotContain("preview", html);
+        if (!writes)
+        {
+            // The fallback means nothing without writes.
+            Assert.Contains("It cannot change anything.", html);
+            Assert.DoesNotContain("approves its own changes", html);
+        }
+        else if (!fallback)
+        {
+            Assert.Contains("You approve each change yourself, on a confirmation form that shows the whole change.", html);
+            Assert.Contains("An application that cannot show the form cannot change anything.", html);
+            Assert.DoesNotContain("approves its own changes", html);
+        }
+        else
+        {
+            Assert.Contains("If it can show a confirmation form, you approve each change there.", html);
+            Assert.Contains("the application approves its own changes: nothing waits for your yes.", html);
+            Assert.DoesNotContain("cannot change anything", html);
+        }
+    }
+
     [Fact]
     public async Task A_redirect_uri_with_its_own_query_keeps_it_and_gets_only_our_answer()
     {

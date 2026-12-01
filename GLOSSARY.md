@@ -74,7 +74,7 @@ A write operation of the API document chosen at startup that has its own tool un
 _Avoid_: allowed write, active write
 
 **Confirm fallback**:
-The owner's opt-in (UNIFI_ALLOW_CONFIRM_FALLBACK) that lets a client without the form write when the model repeats the call with the tool's own name in `confirm`. It is not a write approval: the model gives it in the same call it makes, so the model approves its own writes. Without the opt-in, such a client is refused every write.
+The owner's opt-in (UNIFI_ALLOW_CONFIRM_FALLBACK) that lets a client without the form write when the model sends the tool's own name in `confirm`, which it can do on the first call: a preview comes only from a call without it. It is not a write approval: the model gives it in the same call it makes, so the model approves its own writes. Without the opt-in, such a client is refused every write.
 _Avoid_: preview approval, confirm approval
 
 **Admission**:
