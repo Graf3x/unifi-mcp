@@ -250,9 +250,11 @@ public sealed class ConsoleOperations
     public string DocumentsInUse()
     {
         var startup = $"UniFi Network API {_boot.Document.Version}";
-        var now = Current().Document;
-        return now == _boot.Document ? startup
-            : $"{startup}; the console now fits {now.Version}, so restart the server to pick up the write tools";
+        var now = Current();
+        // Only a version that was read moves the document, as in ConsoleVersion: an unreadable one falls back to the
+        // default, which is no upgrade.
+        return now.Document == _boot.Document || now.Kind is MatchKind.Unreadable or MatchKind.NotRead ? startup
+            : $"{startup}; the console now fits {now.Document.Version}, so restart the server to pick up the write tools";
     }
 
     /// <summary>

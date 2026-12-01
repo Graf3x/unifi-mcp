@@ -342,6 +342,15 @@ public sealed class ConsoleOperationsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_unreadable_version_after_startup_is_not_called_a_move_on_the_setup_page()
+    {
+        var operations = Of(writes: true, console: "11.1.58");
+        _fake.Route("GET", "/v1/info", "{}"); // no version: the document falls back to the default
+        await _version!.ReadAsync(default);
+        Assert.Equal("UniFi Network API 11.1.58", operations.DocumentsInUse());
+    }
+
+    [Fact]
     public void The_key_check_s_document_is_the_one_for_its_own_reading()
     {
         var operations = Of(writes: false, console: "10.1.68");
