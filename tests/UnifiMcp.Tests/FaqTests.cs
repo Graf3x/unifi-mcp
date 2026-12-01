@@ -437,6 +437,23 @@ public class FaqTests
     }
 
     [Fact]
+    public async Task Dhcp_reservation_prefers_the_network_whose_primary_subnet_holds_the_address()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        // Lab, listed after Office, has the printer's range as its primary subnet: its pool is the one to check.
+        const string Lab = "eeeeeeee-0000-0000-0000-000000000002";
+        h.Unifi.Route("GET", $"{Site}/networks", FakeUnifi.Page(
+            $$"""{"id":"{{Office}}","name":"Office","vlanId":10}""",
+            $$"""{"id":"{{Lab}}","name":"Lab","vlanId":30}"""));
+        h.Unifi.Route("GET", $"{Site}/networks/{Lab}", """{"ipv4Configuration":{"hostIpAddress":"198.51.100.1","prefixLength":24,"dhcpConfiguration":{"mode":"SERVER","ipAddressRange":{"start":"198.51.100.10","stop":"198.51.100.99"} } } }""");
+        var (text, isError) = await h.CallAsync("dhcp_reservation_faq", new() { ["client"] = "Printer" });
+        Assert.False(isError, text);
+        Assert.Contains("Lab (VLAN 30, 198.51.100.1/24). DHCP server pool 198.51.100.10 to 198.51.100.99. The client's address is inside the pool.", text);
+        Assert.DoesNotContain("additional subnet", text);
+    }
+
+    [Fact]
     public async Task A_malformed_additional_subnet_is_ignored_and_the_rest_still_match()
     {
         await using var h = await Harness.StartAsync();
