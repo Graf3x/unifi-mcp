@@ -25,7 +25,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="..\..\openapi\unifi-network-11.0.97.json" LogicalName="openapi.json" />
+    <!-- Every bundled API document and its manifest; the server picks one at startup (BundledDocuments). -->
+    <EmbeddedResource Include="..\..\openapi\network\*.json" LogicalName="openapi/network/%(Filename)%(Extension)" />
     <EmbeddedResource Include="Views\device-diagnostics.html" LogicalName="views/device-diagnostics.html" />
     <EmbeddedResource Include="Setup\setup.css" LogicalName="setup/setup.css" />
     <EmbeddedResource Include="Setup\setup.js" LogicalName="setup/setup.js" />

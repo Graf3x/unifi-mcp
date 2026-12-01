@@ -1,0 +1,46 @@
+using ApiDocumentsTool;
+using UnifiMcp;
+
+// The bundled API documents' intake and check. Run from the repository root:
+//   dotnet run --project tools/ApiDocuments -- verify          offline; CI runs it on every change
+//   dotnet run --project tools/ApiDocuments -- add 11.1.61     fetches, pins and dedupes one version (set GITHUB_TOKEN)
+//   dotnet run --project tools/ApiDocuments -- regenerate      rewrites the contract hashes and generated lists from the files
+//   dotnet run --project tools/ApiDocuments -- readme          prints the README's write tools table
+// Options: --root <repository root> (default: the current directory).
+var root = Directory.GetCurrentDirectory();
+var rest = new List<string>();
+for (var i = 0; i < args.Length; i++)
+    if (args[i] == "--root" && i + 1 < args.Length) root = args[++i];
+    else rest.Add(args[i]);
+
+var folder = BundleFolder.Of(root);
+switch (rest)
+{
+    case ["verify"]:
+        var problems = Verifier.Run(folder);
+        foreach (var problem in problems) Console.Error.WriteLine(problem);
+        Console.WriteLine(problems.Count == 0
+            ? $"openapi/network: {folder.ReadManifest()!.Documents.Count} documents, all checks passed."
+            : $"openapi/network: {problems.Count} problem(s).");
+        return problems.Count == 0 ? 0 : 1;
+
+    case ["add", var version]:
+        using (var http = Intake.Client())
+            return await new Intake(folder, http, Console.Out).AddAsync(version);
+
+    case ["regenerate"]:
+        var manifest = folder.ReadManifest() ?? throw new InvalidOperationException("openapi/network/manifest.json is missing.");
+        // Contract hashes too, for when the hash itself changes; pins (sha256, blob) are never rewritten here.
+        manifest = manifest with { Documents = manifest.Documents.Select(d => d with { Contract = folder.Read(d.Version).Contract }).ToList() };
+        folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, folder) });
+        Console.WriteLine("Rewrote the manifest's contract hashes and generated lists; review the diff.");
+        return 0;
+
+    case ["readme"]:
+        Console.WriteLine(WriteToolsTable.Markdown(BundledDocuments.FromDirectory(folder.Directory)));
+        return 0;
+
+    default:
+        Console.Error.WriteLine("usage: api-documents [--root <repo>] verify | add <version> | regenerate | readme");
+        return 2;
+}

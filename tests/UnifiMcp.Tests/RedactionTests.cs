@@ -280,15 +280,14 @@ public sealed class RedactionTests : IDisposable
     }
 
     /// <summary>
-    /// A new document version that adds a credential field fails here, so someone decides whether the name rule already
-    /// covers it. Fields the document marks secret are listed with the schema they belong to.
+    /// A new document that adds a credential field fails here, so someone decides whether the name rule already covers it.
+    /// Fields a document marks secret are listed with the schema they belong to, over every bundled document.
     /// </summary>
     [Fact]
-    public void The_secret_fields_of_the_document_are_the_reviewed_ones()
+    public void The_secret_fields_of_the_documents_are_the_reviewed_ones()
     {
         Assert.Equal(["Hotspot voucher details.code"], Redaction.DocumentedSecrets().Order(StringComparer.Ordinal));
 
-        using var stream = typeof(Redaction).Assembly.GetManifestResourceStream("openapi.json")!;
         var names = new HashSet<string>(StringComparer.Ordinal);
         void Walk(JsonElement e)
         {
@@ -298,12 +297,51 @@ public sealed class RedactionTests : IDisposable
                 foreach (var p in ps.EnumerateObject()) names.Add(p.Name);
             foreach (var p in e.EnumerateObject()) Walk(p.Value);
         }
-        Walk(JsonDocument.Parse(stream).RootElement);
-        Assert.Equal(["passphrase"], names.Where(Redaction.IsSecretName).Order(StringComparer.Ordinal));
+        foreach (var document in BundledDocuments.Embedded.Documents)
+        {
+            using var stream = typeof(Redaction).Assembly.GetManifestResourceStream($"{BundledDocuments.Prefix}{document.Version}.json")!;
+            Walk(JsonDocument.Parse(stream).RootElement);
+        }
+        Assert.Equal(["passphrase", "password", "personalWifiPassword"], names.Where(Redaction.IsSecretName).Order(StringComparer.Ordinal));
 
         Assert.True(Redaction.IsSecretName("passphrase"));
         Assert.False(Redaction.IsSecretName("presharedKeyNetworkIds"));
         Assert.False(Redaction.IsSecretName("code"));
+    }
+
+    /// <summary>
+    /// The two fields 11.1.56 marks secret only because their descriptions mention the password, reviewed and recorded as
+    /// exceptions in the manifest. The password itself stays hidden.
+    /// </summary>
+    [Fact]
+    public void The_reviewed_exceptions_show_while_the_password_stays_hidden()
+    {
+        var exceptions = BundledDocuments.Embedded.Manifest.RedactionExceptions;
+        Assert.Equal(["chosenByGuest", "ssid"], exceptions.Select(e => e.Field).Order(StringComparer.Ordinal));
+        Assert.All(exceptions, e => Assert.Equal("Hotspot guest personal WiFi password", e.Schema));
+        Assert.All(exceptions, e => Assert.False(string.IsNullOrWhiteSpace(e.Reason)));
+
+        var newest = BundledDocuments.Embedded.Documents[^1];
+        var op = BundledDocuments.Embedded.Catalog(newest).Find("issue_personal_wifi_password")!;
+        var shown = Redaction.Answer(op, $$"""{"ssid":"Guest WiFi","chosenByGuest":false,"password":"{{Passphrase}}"}""", new Settings())!;
+        Assert.Contains("Guest WiFi", shown);
+        Assert.Contains("\"chosenByGuest\":false", shown);
+        Assert.DoesNotContain(Passphrase, shown);
+    }
+
+    /// <summary>
+    /// Redaction counts every bundled document's markings, so a field only a newer document marks is hidden even on a
+    /// server whose document is older: here a guest's password, which 11.1.56 marks, is hidden in an answer of the
+    /// default document's operations.
+    /// </summary>
+    [Fact]
+    public void A_secret_only_a_newer_document_marks_is_hidden_whatever_document_is_in_use()
+    {
+        var guests = BundledDocuments.Embedded.Catalog(BundledDocuments.Embedded.Documents[^1]).Find("get_guests")!;
+        Assert.Null(OpenApiCatalog.Load().Find("get_guests"));
+        var answer = FakeUnifi.Page($$$"""{"id":"g1","personalWifiPassword":{"ssid":"Guest WiFi","password":"{{{Passphrase}}}"}}""");
+        Assert.DoesNotContain(Passphrase, Redaction.Answer(guests, answer, new Settings()));
+        Assert.Contains(BundledDocuments.Embedded.Manifest.Generated.Secrets["getGuests"], f => f.Field == "password");
     }
 
     [Theory]

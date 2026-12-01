@@ -2,6 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/UnifiMcp/UnifiMcp.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/ApiDocuments/ApiDocuments.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/UnifiMcp.Tests/UnifiMcp.Tests.csproj" />
   </Folder>

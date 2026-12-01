@@ -158,7 +158,7 @@ public sealed partial class EnvironmentNamesTests
         {
             ["UNIFI_URL"] = "https://192.0.2.1", ["UNIFI_SITE"] = "home", ["UNIFI_API_KEY"] = "key", ["UNIFI_API_KEY_FILE"] = "/k",
             ["UNIFI_CERT_SHA256"] = new string('A', 64), ["UNIFI_CERT_SHA256_FILE"] = "/c", ["UNIFI_CERT_TRUST"] = "pin",
-            ["UNIFI_ALLOW_WRITES"] = "true", ["UNIFI_WRITE_TOOLS"] = "create_dns_policy", ["UNIFI_REVEAL_SECRETS"] = "voucher-codes",
+            ["UNIFI_ALLOW_WRITES"] = "true", ["UNIFI_WRITE_TOOLS"] = "create_dns_policy", ["UNIFI_REVEAL_SECRETS"] = "voucher-codes", ["UNIFI_API_DOCUMENT"] = "official",
             ["UNIFI_ALLOW_CONFIRM_FALLBACK"] = "true", ["UNIFI_MCP_DATA_KEY"] = new string('d', 32),
             ["MCP_PUBLIC_BASE_URL"] = "https://unifi.example.com", ["MCP_SIGNIN"] = "code", ["MCP_ACCESS_TOKEN"] = new string('a', 32),
             ["MCP_ALLOWED_LOGINS"] = "owner@example.com", ["MCP_ALLOWED_LOGINS_FILE"] = "/l",

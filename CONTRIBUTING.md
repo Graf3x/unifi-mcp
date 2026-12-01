@@ -24,7 +24,10 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 
 | Path | What it is |
 |---|---|
-| `src/UnifiMcp/ApiTool.cs`, `ReadOperationTool.cs`, `OpenApiCatalog.cs` | Tools generated from the OpenAPI document in `openapi/` |
+| `src/UnifiMcp/ApiTool.cs`, `ReadOperationTool.cs`, `OpenApiCatalog.cs` | Tools generated from an API document (OpenAPI) |
+| `openapi/network/` | The bundled API documents, upstream's exact bytes, and `manifest.json`: where each came from, which console versions it serves, and lists generated from them |
+| `src/UnifiMcp/BundledDocuments.cs`, `ConsoleVersion.cs` | The bundle as the server reads it, which document fits a console version, and the console's version as last read |
+| `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`. Never part of the server |
 | `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, or the `confirm` fallback where the owner opted in |
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
@@ -68,16 +71,27 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 - **The console's internal API:** add a read as a named method on `ConsoleSite` in `ConsoleReads.cs`, never a way to
   send a path of the caller's choosing, and return chosen fields, never the raw JSON (it carries secrets).
 - **Secrets:** console JSON that reaches the client whole (an operation's answer, an error body) goes through
-  `Redaction` first. A new credential field the name rule misses fails `RedactionTests` when the OpenAPI document
-  marks it; add it to the rule there.
+  `Redaction` first. It hides every field any bundled document marks secret (the manifest lists them per operation).
+  A new credential field the name rule misses fails `RedactionTests` when a document marks it; add it to the rule
+  there. A field a document marks only because its description mentions a password goes in the manifest's
+  `redactionExceptions`, with the reason, after review. `verify` fails when a newer document drops a marking.
+- **API documents:** a new UniFi Network version comes in through a pull request, never automatically. From the repo
+  root, with a GitHub token for the API's rate limit, run
+  `GITHUB_TOKEN=$(gh auth token) dotnet run --project tools/ApiDocuments -- add <version>`. It prefers an official copy
+  (developer.ui.com, then apidoc-cdn.ui.com) and falls back to the community mirror, pinned to a commit. It keeps one
+  document per contract (official over community, then the newest), maps the version, regenerates the manifest's
+  lists, runs `verify` and prints a draft CHANGELOG line and the README's write tools table. Review the document's
+  prose before it reaches the model: descriptions go to Claude through `describe_operation` and `search_operations`.
+  The server never fetches a document itself; nothing under `src/` may name a source (`DocumentBundleTests`).
 - **Docs:** if you change setup steps or settings, update the README and `.env.example` together. The setup page renders
   the README's Setup section, and a test checks that every heading it links to still exists. A new API document can
-  change the README's table of write tools; `WriteToolsReadmeTests` then fails and prints the new block to paste. After editing
+  change the README's table of write tools; `WriteToolsReadmeTests` then fails and prints the new block to paste
+  (`dotnet run --project tools/ApiDocuments -- readme` prints it too). After editing
   `tools/make-diagrams.mjs`, run `node tools/make-diagrams.mjs` and commit the regenerated SVGs.
-- **Checksums:** `deploy/SHA256SUMS` covers `src/UnifiMcp/`, for the owner's Fleet build, which deploys only release
-  commits. CI checks on every pull request that it lists exactly the tracked files there, so if you add, rename or
-  delete one, regenerate it from the repo root:
-  `sha256sum -b $(git ls-files src/UnifiMcp | LC_ALL=C sort) > deploy/SHA256SUMS`. The hashes themselves are checked
+- **Checksums:** `deploy/SHA256SUMS` covers `src/UnifiMcp/` and `openapi/network/`, for the owner's Fleet build, which
+  deploys only release commits. CI checks on every pull request that it lists exactly the tracked files there, so if you
+  add, rename or delete one, regenerate it from the repo root:
+  `sha256sum -b $(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort) > deploy/SHA256SUMS`. The hashes themselves are checked
   only on release commits, and `tools/release.sh` regenerates them with the same command.
 - **Dependabot:** a NuGet update needs nothing done to `deploy/SHA256SUMS` (see the header of `.github/dependabot.yml`).
   Merge a .NET image update before the `dotnet-runtime` package update that needs it.

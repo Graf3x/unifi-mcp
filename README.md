@@ -26,11 +26,13 @@ on your network next to one UniFi Network console, and it only reads unless you 
 - **Gentle on the console.** Reads from its internal API go one at a time, at most 30 a minute after a burst of 20, and
   an identical read within 10 seconds comes from cache. One composite answer makes at most 100 requests and reads at
   most 32 MB ([FAQ](#faq)).
-- **A short tool list.** All 73 operations of the official API are generated from its OpenAPI document. The 41 reads
-  share one tool, so Claude sees 15 tools, or 47 with writes on ([Tools](#tools)).
+- **A short tool list, matched to your console.** Up to 79 operations of the official API are generated from the
+  API document that fits your console's version. The reads share one tool, so Claude sees 15 tools, or about 47 with
+  writes on ([Tools](#tools)).
 
-It is built with .NET 10 and the official `ModelContextProtocol` SDK, from the UniFi Network API's OpenAPI document
-(v11.0.97, in `openapi/`). Claude Code can also connect directly, on the same machine, over your tailnet or across your
+It is built with .NET 10 and the official `ModelContextProtocol` SDK. It bundles 14 API documents, 10.0.162 to 11.1.58,
+in `openapi/network/`, and at startup uses the one that fits your console's version, or the newest official one,
+11.0.97, when it can't read it ([FAQ](#faq)). Claude Code can also connect directly, on the same machine, over your tailnet or across your
 LAN, and clients that send a fixed header can use an access token. Each release image must start healthy as a non-root
 user on a read-only filesystem, on amd64 and arm64, before any tag points at it.
 
@@ -65,10 +67,11 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 
 ## Tools
 
-- All 73 API operations. The 41 reads run through one tool, `call_read_operation` (its `operation` lists them), which
-  keeps the tool list short: Claude picks tools less well past 30 to 50. The 32 writes are a destructive tool each,
-  listed only when writes are on. `search_operations` finds an operation and `describe_operation` shows its schema.
-  Read-only, the server lists 15 tools; with writes on, 47.
+- Up to 79 operations of the official API, from the API document that fits the console: on the default document,
+  11.0.97, that is 73, 41 reads and 32 writes. The reads run through one tool, `call_read_operation` (its `operation`
+  lists them), which keeps the tool list short: Claude picks tools less well past 30 to 50. The writes are a
+  destructive tool each, listed only when writes are on. `search_operations` finds an operation and
+  `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 47 on 11.0.97.
 - 4 task-oriented composites: `who_is_on_network_faq`, `client_path_faq`, `dhcp_reservation_faq`, `network_health_faq`.
 - 6 read-only diagnostics the official API does not cover, from the console's internal API (the one its own UI uses):
   `system_log`, `internet_health_faq`, `wifi_health_faq`, `client_diagnostics_faq`, `device_diagnostics_faq`,
@@ -732,10 +735,21 @@ Clients that can show the form still get it, and ignore `confirm`.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example
 `UNIFI_WRITE_TOOLS=create_dns_policy,update_dns_policy,delete_dns_policy`. Only those are listed; the others do not exist
-for the client and cannot be called. Names are exact and case-sensitive, with no wildcards. A name that is not a write tool
-stops the server at startup, and the error lists the write tools ([below](#write-tools), and `search_operations` shows
-them too). Leave it empty for every write tool. It does nothing while `UNIFI_ALLOW_WRITES` is off, but the names are
-still checked, so a typo shows before you turn writes on. `getting_started` tells the model how many write tools you allowed.
+for the client and cannot be called. Names are exact and case-sensitive, with no wildcards. A name that no bundled API
+document has as a write stops the server at startup, and the error lists the write tools ([below](#write-tools), and
+`search_operations` shows them too). A name only a newer document has (the console runs an older version) is not an
+error: the server logs a warning and `getting_started` says so. Leave it empty for every write tool. It does nothing
+while `UNIFI_ALLOW_WRITES` is off, but the names are still checked, so a typo shows before you turn writes on.
+`getting_started` tells the model how many write tools you allowed.
+
+With `UNIFI_WRITE_TOOLS` empty, a write that so far only [community copies](#faq) of the API document have stays off
+until you name it, or until an official document has it. Today that is the four hotspot guest writes of UniFi Network
+11.1.56 and later, one of which sets a guest's Wi-Fi password.
+
+The write tools are chosen when the server starts, from the document that fits the console then. If you upgrade the
+console while the server runs, `describe_operation`, `search_operations` and `call_read_operation` follow the new
+version as soon as anything reads it, but new write tools appear only after a restart; `unifi_status` says when one is
+due.
 
 The audit log says how each change was approved, or why it was refused. Set `UNIFI_ALLOW_WRITES` back to `false` and
 restart to make the server read-only.
@@ -743,43 +757,49 @@ restart to make the server read-only.
 ### Write tools
 
 These are the names `UNIFI_WRITE_TOOLS` takes. "Deletes" marks the ones that remove something from the console.
+"Since" is the UniFi Network version whose API document first has it; 10.0.162 is the oldest this server supports, so
+there it means "10.0.162 or earlier". The table is generated (`dotnet run --project tools/ApiDocuments -- readme`).
 
 <!-- write-tools:start -->
 
-| Tool | Category | What it does | Deletes |
-|---|---|---|---|
-| `create_acl_rule` | Access Control (ACL Rules) | Create ACL Rule | no |
-| `delete_acl_rule` | Access Control (ACL Rules) | Delete ACL Rule | yes |
-| `update_acl_rule` | Access Control (ACL Rules) | Update ACL Rule | no |
-| `update_acl_rule_ordering` | Access Control (ACL Rules) | Reorder User-Defined ACL Rules | no |
-| `execute_connected_client_action` | Clients | Execute Client Action | no |
-| `create_dns_policy` | DNS Policies | Create DNS Policy | no |
-| `delete_dns_policy` | DNS Policies | Delete DNS Policy | yes |
-| `update_dns_policy` | DNS Policies | Update DNS Policy | no |
-| `create_firewall_policy` | Firewall | Create Firewall Policy | no |
-| `create_firewall_zone` | Firewall | Create Custom Firewall Zone | no |
-| `delete_firewall_policy` | Firewall | Delete Firewall Policy | yes |
-| `delete_firewall_zone` | Firewall | Delete Custom Firewall Zone | yes |
-| `patch_firewall_policy` | Firewall | Patch Firewall Policy | no |
-| `update_firewall_policy` | Firewall | Update Firewall Policy | no |
-| `update_firewall_policy_ordering` | Firewall | Reorder User-Defined Firewall Policies | no |
-| `update_firewall_zone` | Firewall | Update Firewall Zone | no |
-| `create_vouchers` | Hotspot | Generate Vouchers | no |
-| `delete_voucher` | Hotspot | Delete Voucher | yes |
-| `delete_vouchers` | Hotspot | Delete Vouchers | yes |
-| `create_network` | Networks | Create Network | no |
-| `delete_network` | Networks | Delete Network | yes |
-| `update_network` | Networks | Update Network | no |
-| `create_traffic_matching_list` | Traffic Matching Lists | Create Traffic Matching List | no |
-| `delete_traffic_matching_list` | Traffic Matching Lists | Delete Traffic Matching List | yes |
-| `update_traffic_matching_list` | Traffic Matching Lists | Update Traffic Matching List | no |
-| `adopt_device` | UniFi Devices | Adopt Devices | no |
-| `execute_adopted_device_action` | UniFi Devices | Execute Adopted Device Action | no |
-| `execute_port_action` | UniFi Devices | Execute Port Action | no |
-| `remove_device` | UniFi Devices | Remove (Unadopt) Device | yes |
-| `create_wifi_broadcast` | WiFi Broadcasts | Create Wifi Broadcast | no |
-| `delete_wifi_broadcast` | WiFi Broadcasts | Delete Wifi Broadcast | yes |
-| `update_wifi_broadcast` | WiFi Broadcasts | Update Wifi Broadcast | no |
+| Tool | Category | What it does | Deletes | Since |
+|---|---|---|---|---|
+| `create_acl_rule` | Access Control (ACL Rules) | Create ACL Rule | no | 10.0.162 |
+| `delete_acl_rule` | Access Control (ACL Rules) | Delete ACL Rule | yes | 10.0.162 |
+| `update_acl_rule` | Access Control (ACL Rules) | Update ACL Rule | no | 10.0.162 |
+| `update_acl_rule_ordering` | Access Control (ACL Rules) | Reorder User-Defined ACL Rules | no | 10.1.68 |
+| `execute_connected_client_action` | Clients | Execute Client Action | no | 10.0.162 |
+| `create_dns_policy` | DNS Policies | Create DNS Policy | no | 10.1.68 |
+| `delete_dns_policy` | DNS Policies | Delete DNS Policy | yes | 10.1.68 |
+| `update_dns_policy` | DNS Policies | Update DNS Policy | no | 10.1.68 |
+| `create_firewall_policy` | Firewall | Create Firewall Policy | no | 10.1.68 |
+| `create_firewall_zone` | Firewall | Create Custom Firewall Zone | no | 10.0.162 |
+| `delete_firewall_policy` | Firewall | Delete Firewall Policy | yes | 10.1.68 |
+| `delete_firewall_zone` | Firewall | Delete Custom Firewall Zone | yes | 10.0.162 |
+| `patch_firewall_policy` | Firewall | Patch Firewall Policy | no | 10.1.68 |
+| `update_firewall_policy` | Firewall | Update Firewall Policy | no | 10.1.68 |
+| `update_firewall_policy_ordering` | Firewall | Reorder User-Defined Firewall Policies | no | 10.1.68 |
+| `update_firewall_zone` | Firewall | Update Firewall Zone | no | 10.0.162 |
+| `create_vouchers` | Hotspot | Generate Vouchers | no | 10.0.162 |
+| `delete_voucher` | Hotspot | Delete Voucher | yes | 10.0.162 |
+| `delete_vouchers` | Hotspot | Delete Vouchers | yes | 10.0.162 |
+| `issue_personal_wifi_password` | Hotspot | Issue Personal WiFi Password | no | 11.1.56, community copy only |
+| `revoke_personal_wifi_password` | Hotspot | Revoke Personal WiFi Password | yes | 11.1.56, community copy only |
+| `unauthorize_guest` | Hotspot | End Hotspot Guest Access | yes | 11.1.56, community copy only |
+| `unauthorize_guests` | Hotspot | End Hotspot Guest Access by Filter | yes | 11.1.56, community copy only |
+| `create_network` | Networks | Create Network | no | 10.0.162 |
+| `delete_network` | Networks | Delete Network | yes | 10.0.162 |
+| `update_network` | Networks | Update Network | no | 10.0.162 |
+| `create_traffic_matching_list` | Traffic Matching Lists | Create Traffic Matching List | no | 10.0.162 |
+| `delete_traffic_matching_list` | Traffic Matching Lists | Delete Traffic Matching List | yes | 10.0.162 |
+| `update_traffic_matching_list` | Traffic Matching Lists | Update Traffic Matching List | no | 10.0.162 |
+| `adopt_device` | UniFi Devices | Adopt Devices | no | 10.1.68 |
+| `execute_adopted_device_action` | UniFi Devices | Execute Adopted Device Action | no | 10.0.162 |
+| `execute_port_action` | UniFi Devices | Execute Port Action | no | 10.0.162 |
+| `remove_device` | UniFi Devices | Remove (Unadopt) Device | yes | 10.1.78 |
+| `create_wifi_broadcast` | WiFi Broadcasts | Create Wifi Broadcast | no | 10.0.162 |
+| `delete_wifi_broadcast` | WiFi Broadcasts | Delete Wifi Broadcast | yes | 10.0.162 |
+| `update_wifi_broadcast` | WiFi Broadcasts | Update Wifi Broadcast | no | 10.0.162 |
 
 <!-- write-tools:end -->
 
@@ -798,7 +818,8 @@ If such a typo is what stops the server starting, the warning is printed next to
 | `UNIFI_CERT_SHA256` | none | Pinned fingerprints of the console's public key or certificate, comma separated. |
 | `UNIFI_CERT_TRUST` | `pin` | `ca` checks a CA-issued certificate instead of a pin. |
 | `UNIFI_ALLOW_WRITES` | `false` | Exactly `true` lists the write tools; see [Writes](#writes). |
-| `UNIFI_WRITE_TOOLS` | none (all) | With writes on, only these write tools, by exact name, comma or space separated; see [Writes](#writes). A name that is not a write tool stops the server. |
+| `UNIFI_WRITE_TOOLS` | none (all) | With writes on, only these write tools, by exact name, comma or space separated; see [Writes](#writes). A name that is no bundled document's write tool stops the server. |
+| `UNIFI_API_DOCUMENT` | `auto` | Which bundled API document to use: `auto` matches the console's version, `official` does the same among Ubiquiti's own documents only, and an exact bundled version (e.g. `11.0.97`) pins that one; see [FAQ](#faq). Any other value stops the server. |
 | `UNIFI_REVEAL_SECRETS` | none | `voucher-codes` shows hotspot voucher codes in answers; see [Safety](#safety). Any other value stops the server. |
 | `UNIFI_ALLOW_CONFIRM_FALLBACK` | `false` | Exactly `true` lets a client that cannot show the confirmation form write with `confirm`, so the model approves its own writes there; see [Writes](#writes). |
 | `MCP_PUBLIC_BASE_URL` | none | The connector's public origin, e.g. `https://unifi.example.com`. |
@@ -854,11 +875,28 @@ internal API returns, such as device keys.
 
 **I have several sites.** Every tool takes `siteId` (a UUID or a site name); `UNIFI_SITE` sets the default. If two sites share a name, use the UUID: the server refuses a name that fits more than one site.
 
-**Which UniFi versions work?** It is built against UniFi Network's Integration API 11.0.97 and tested on UniFi Network 11.
-`unifi_status`, `getting_started` and the setup page show three versions: the server's, the API document's and the
-console's. When the console runs a newer minor or major version than the document (11.1 against 11.0, say), the server
-logs one warning, and `unifi_status` and the setup page's API key check show a Warn line naming both: the operations and
-fields added since are missing until a release moves to the newer document. A newer patch release is not flagged.
+**Which UniFi versions work?** UniFi Network 10.0.162 and later. The server bundles 14 API documents, 10.0.162 to
+11.1.58, one for each version of the API's contract (its operations and their shapes). At startup it asks the console
+its version once (`GET /v1/info`, 5 seconds, no retry) and uses the document of that exact version, or else of the
+nearest lower version a document exists for: no operation has ever been removed, so everything that document lists is
+on the console. A console newer than every document gets the newest, and one older than 10.0.162 the oldest, each with
+a warning. When the version can't be read (the console is still booting, say), it uses the newest official one,
+11.0.97, and says why. The tool list is fixed for the life of the server, since Claude caches it; any later read of
+the console's version (`unifi_status`, `get_info`, the setup page) moves `describe_operation`, `search_operations` and
+`call_read_operation` onto the matching document, and a restart picks up new write tools. `unifi_status`,
+`getting_started` and the setup page show the server's version, the document with where it came from and how it fits
+the console (its own version, the same contract as it, or the nearest lower), and the console's version as it reports
+it.
+
+**Where do the documents come from?** Ubiquiti publishes some versions at developer.ui.com, the official copies. Other
+versions, early-access ones included, come from [beezly/unifi-apis](https://github.com/beezly/unifi-apis), a community
+mirror of the documents the consoles themselves carry, credited here with thanks. Each community copy is pinned to a
+commit and a sha256, an official copy replaces it as soon as one is published, and every new document comes in through a
+reviewed pull request with the tool in `tools/ApiDocuments`. The server reads them from its own build: at run time it
+talks to your console and nothing else, never to developer.ui.com or GitHub. To use only official documents, set
+`UNIFI_API_DOCUMENT=official`. A new UniFi Network version is covered once its document has come in and a release has
+shipped it, which usually takes days after the build appears.
+
 The diagnostics use internal endpoints Ubiquiti can change without notice; if one moves, that tool says so and the rest
 keep working.
 
@@ -878,11 +916,12 @@ or the access token it only needs to send a header.
 The owner runs this in their own homelab under Fleet, from the bundle in `deploy/` (`fleet.yaml`, `compose.yaml`,
 `Dockerfile`, `SHA256SUMS`). Fleet builds it from checksummed source (`deploy/Dockerfile`, context `./build`), and
 supplies values as owner keys set with `fleet-key`; the public hostname is set in `deploy/compose.yaml`. It uses Google sign-in (`MCP_SIGNIN` unset) and no access token. None of this is
-needed to run it yourself. After changing anything under `src/UnifiMcp/`, regenerate `deploy/SHA256SUMS` from the repo
-root and check it:
+needed to run it yourself. The bundle's `build` folder holds `src/UnifiMcp/` and the API documents in
+`openapi/network/`; the build downloads nothing. After changing anything in either, regenerate `deploy/SHA256SUMS`
+from the repo root and check it:
 
 ```sh
-sha256sum -b $(git ls-files src/UnifiMcp | LC_ALL=C sort) > deploy/SHA256SUMS && sha256sum -c deploy/SHA256SUMS
+sha256sum -b $(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort) > deploy/SHA256SUMS && sha256sum -c deploy/SHA256SUMS
 ```
 
 ### Who does what

@@ -1,0 +1,916 @@
+{
+  "default": "11.0.97",
+  "documents": [
+    {
+      "version": "10.0.162",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.0.162/openapi.json",
+      "commit": null,
+      "blob": "aca1aaef2b0bf4e51310a3f3e08a1ba722638332",
+      "sha256": "8f49a0e4424108f11ef761f781428f01dbb9f1c372a0da0e534028c10592fe2f",
+      "contract": "9d2a36195f368f68a888188ef51cb1d6b1d51ff3d1b8577b4f27d81a779afce8",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.1.68",
+      "source": "official",
+      "url": "https://apidoc-cdn.ui.com/network/v10.1.68/integration.json",
+      "commit": null,
+      "blob": "4e649fd6e7818af12cb8cc0e1421f914b93589d8",
+      "sha256": "cc9c3070891f541bc46adc21f3ee6af0cddad69a8d97205a1d2a9da4a6f91a2e",
+      "contract": "53bfbe596f8572f0866076097c3a958b3c38875abf84214543e15008820f210b",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.1.78",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/f54c87ac58b98c3abe227b070df6a2ecf7e48ed4/unifi-network/10.1.78.json",
+      "commit": "f54c87ac58b98c3abe227b070df6a2ecf7e48ed4",
+      "blob": "4dc0ca2ad6cb66775ace77bad7609253d66c4eb6",
+      "sha256": "1a66f51ed999803af64a1a9bca3c8a51b4812afe1145f2fafbf4b6fd8b0a0d7d",
+      "contract": "7b5c911d90a10cba39d906843a95ef1db7393001bf9ba0199f86b4769f0ec4d6",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.1.84",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.1.84/openapi.json",
+      "commit": null,
+      "blob": "d02ac0efda3f8536fa398e31c94523c3c15729b4",
+      "sha256": "822d5af98ce5db62a27c34a4a41eae7e854e133067c0d6ecb09fa0f7dc4ad355",
+      "contract": "9e2f0929e663ddf993cfd4ab1dd273aaa22b16a3cde3e44825be593544829701",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.2.105",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/5a589adeeb687bdaa83e5acc1d7d88c35beb0da4/unifi-network/10.2.105.json",
+      "commit": "5a589adeeb687bdaa83e5acc1d7d88c35beb0da4",
+      "blob": "96a2274e280c8ebfd34ce9073035c126c30581fc",
+      "sha256": "04040c724bb5329c6b9cf117573f9cd96d21a5a47bd28af22c47b0d228aafac5",
+      "contract": "45517bc5a8a96102226cbeff39187a90ae24b82e65576198519344f63f712907",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.3.58",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.3.58/openapi.json",
+      "commit": null,
+      "blob": "598055534400c701fe4296b552b2bc5f4b42a8f4",
+      "sha256": "f3ed847816513e6d92084e8cfae40cd6438b2a788af88cede28a73eeb9a9d157",
+      "contract": "4a7c18b7898d069d1e60108bec3c34e2f5d10011434361a5d9dd36bb4d76ec0e",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.4.46",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/fe68d1a0bb67212e1496ff339dca11201c286d57/unifi-network/10.4.46.json",
+      "commit": "fe68d1a0bb67212e1496ff339dca11201c286d57",
+      "blob": "3395e2a8cbadd05a1595905768211759e53cf9fd",
+      "sha256": "e9dea24f4b6a1aa4d78bef1d99dce2e20a6e0a4d61ef98aacfa4e6c6c9c94ee2",
+      "contract": "dbd6d04077322a5d3a203c812d5c9490c49a57c67b22e02681b9482e043594d4",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.4.57",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.4.57/openapi.json",
+      "commit": null,
+      "blob": "360392487d286d0f0dbc59177bc3ac26f1a1055e",
+      "sha256": "3773947b4572b1bdc84272d3d2b9ebb5cad0d9aaa2640c3418568df97c9df59d",
+      "contract": "1acc1f5ef286d6c1749315edae7c7b364e5302af18610ae2d991afbed4c19d1e",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.5.67",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.5.67/openapi.json",
+      "commit": null,
+      "blob": "d4449fdca55dce3b67b91bb9506e5343ba9b5c6e",
+      "sha256": "e5ca9961a26d273d1acb2f40a22b25caac4a28ce882820933a215ba9084a066b",
+      "contract": "77b70f017887682a7abe062642061b6e9a07cab532b5201e10762fe7e96cfa9d",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "10.6.109",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.6.109/openapi.json",
+      "commit": null,
+      "blob": "83b1674df19555e32978bc1c74b64f961b62da45",
+      "sha256": "2356b910f76c175db9a22ce18070c2c40af02d9843ca67628410a5afbfc5086c",
+      "contract": "28bfd520cdd492484f890dbaf40dd541382b3c1f667208b27830cf737528b0e1",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "11.0.83",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/76fc816a2debcf98d92003af87ad2e46c60ffaa0/unifi-network/11.0.83.json",
+      "commit": "76fc816a2debcf98d92003af87ad2e46c60ffaa0",
+      "blob": "97bb9589740c9434779c606cfa8495c6337998b3",
+      "sha256": "0ddb498ec9fac3c1d7a4a03f7628d6d802024e2d2fd9fe2ca7912a9ab7569c53",
+      "contract": "cf0aa74837a84e190b2414ef694ee668a7d02bfcc27f76c9edd2fbb3c739b9b7",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "11.0.97",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v11.0.97/openapi.json",
+      "commit": null,
+      "blob": "8111abe521c4e4b13d9f8b98324d6a5db7d47039",
+      "sha256": "0828aa9f017cce92cd035429c7e19c933d0b3387c561aac17c468b4c2ca8be66",
+      "contract": "5d8d4098ed98ffe52cbc8ca1cb9ab213d59d650b21ddd061eebb1c46f9fbb600",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "11.1.50",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/009c24ceb05290c03f229756e865b731ad948c01/unifi-network/11.1.50.json",
+      "commit": "009c24ceb05290c03f229756e865b731ad948c01",
+      "blob": "5953b3336b83453400687b3e2e343fe5590695e9",
+      "sha256": "fbbe2d4b76a51e40eb68acb45a0fee70f569c4dd9c905faec55790e653cbf50b",
+      "contract": "0ad952e274ce8d124bacd565c221692a13e04707a2f0573d31e417a85f6c4810",
+      "retrieved": "2026-12-01"
+    },
+    {
+      "version": "11.1.58",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/1248099183221c19cd6172fb58156883f58a2175/unifi-network/11.1.58.json",
+      "commit": "1248099183221c19cd6172fb58156883f58a2175",
+      "blob": "d9d26d8717b9bd2b6b0dd70cd6091aad3ccb35d3",
+      "sha256": "a994c44bc294d1b9d7783dd1f29b2d0ad9e8ce335cf2127ceb644e259172216b",
+      "contract": "0c01119a556016bc61383ad94465b5f12fc0799c1afc29d6c86abf723905419e",
+      "retrieved": "2026-12-01"
+    }
+  ],
+  "versions": {
+    "10.0.162": "10.0.162",
+    "10.1.68": "10.1.68",
+    "10.1.78": "10.1.78",
+    "10.1.80": "10.1.84",
+    "10.1.83": "10.1.84",
+    "10.1.84": "10.1.84",
+    "10.1.85": "10.1.84",
+    "10.1.89": "10.1.84",
+    "10.2.78": "10.2.105",
+    "10.2.84": "10.2.105",
+    "10.2.93": "10.2.105",
+    "10.2.97": "10.2.105",
+    "10.2.104": "10.2.105",
+    "10.2.105": "10.2.105",
+    "10.3.47": "10.3.58",
+    "10.3.52": "10.3.58",
+    "10.3.55": "10.3.58",
+    "10.3.58": "10.3.58",
+    "10.4.46": "10.4.46",
+    "10.4.55": "10.4.57",
+    "10.4.57": "10.4.57",
+    "10.5.43": "10.5.67",
+    "10.5.51": "10.5.67",
+    "10.5.54": "10.5.67",
+    "10.5.56": "10.5.67",
+    "10.5.61": "10.5.67",
+    "10.5.62": "10.5.67",
+    "10.5.66": "10.5.67",
+    "10.5.67": "10.5.67",
+    "10.6.88": "10.6.109",
+    "10.6.90": "10.6.109",
+    "10.6.94": "10.6.109",
+    "10.6.97": "10.6.109",
+    "10.6.101": "10.6.109",
+    "10.6.102": "10.6.109",
+    "10.6.106": "10.6.109",
+    "10.6.109": "10.6.109",
+    "11.0.81": "11.0.83",
+    "11.0.83": "11.0.83",
+    "11.0.89": "11.0.97",
+    "11.0.94": "11.0.97",
+    "11.0.97": "11.0.97",
+    "11.0.99": "11.0.97",
+    "11.1.47": "11.1.50",
+    "11.1.50": "11.1.50",
+    "11.1.56": "11.1.58",
+    "11.1.58": "11.1.58"
+  },
+  "renames": [
+    {
+      "from": "get_categories",
+      "to": "get_dpi_application_categories",
+      "at": "10.1.68"
+    },
+    {
+      "from": "get_applications",
+      "to": "get_dpi_applications",
+      "at": "10.1.68"
+    }
+  ],
+  "redactionExceptions": [
+    {
+      "schema": "Hotspot guest personal WiFi password",
+      "field": "ssid",
+      "reason": "Matches the description rule only because its description names the network 'the password joins'. The value is the WiFi network's name, which the WiFi broadcast reads show anyway; hiding it would only hide which network a guest's password is for. Reviewed 2026-11-30 for 11.1.56 and 11.1.58."
+    },
+    {
+      "schema": "Hotspot guest personal WiFi password",
+      "field": "chosenByGuest",
+      "reason": "Matches the description rule only because its description says whether the guest chose the password. The value is a boolean, never the password itself. Reviewed 2026-11-30 for 11.1.56 and 11.1.58."
+    }
+  ],
+  "generated": {
+    "operations": [
+      {
+        "tool": "adopt_device",
+        "operationId": "adoptDevice",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/devices",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "create_acl_rule",
+        "operationId": "createAclRule",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/acl-rules",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "create_dns_policy",
+        "operationId": "createDnsPolicy",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/dns/policies",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "create_firewall_policy",
+        "operationId": "createFirewallPolicy",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/firewall/policies",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "create_firewall_zone",
+        "operationId": "createFirewallZone",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/firewall/zones",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "create_network",
+        "operationId": "createNetwork",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/networks",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "create_traffic_matching_list",
+        "operationId": "createTrafficMatchingList",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/traffic-matching-lists",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "create_vouchers",
+        "operationId": "createVouchers",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/hotspot/vouchers",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "create_wifi_broadcast",
+        "operationId": "createWifiBroadcast",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/wifi/broadcasts",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_acl_rule",
+        "operationId": "deleteAclRule",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/acl-rules/{aclRuleId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_dns_policy",
+        "operationId": "deleteDnsPolicy",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/dns/policies/{dnsPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "delete_firewall_policy",
+        "operationId": "deleteFirewallPolicy",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/firewall/policies/{firewallPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "delete_firewall_zone",
+        "operationId": "deleteFirewallZone",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/firewall/zones/{firewallZoneId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_network",
+        "operationId": "deleteNetwork",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/networks/{networkId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_traffic_matching_list",
+        "operationId": "deleteTrafficMatchingList",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/traffic-matching-lists/{trafficMatchingListId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_voucher",
+        "operationId": "deleteVoucher",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/hotspot/vouchers/{voucherId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_vouchers",
+        "operationId": "deleteVouchers",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/hotspot/vouchers",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "delete_wifi_broadcast",
+        "operationId": "deleteWifiBroadcast",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/wifi/broadcasts/{wifiBroadcastId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "execute_adopted_device_action",
+        "operationId": "executeAdoptedDeviceAction",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/devices/{deviceId}/actions",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "execute_connected_client_action",
+        "operationId": "executeConnectedClientAction",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/clients/{clientId}/actions",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "execute_port_action",
+        "operationId": "executePortAction",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/devices/{deviceId}/interfaces/ports/{portIdx}/actions",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_acl_rule",
+        "operationId": "getAclRule",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/acl-rules/{aclRuleId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_acl_rule_ordering",
+        "operationId": "getAclRuleOrdering",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/acl-rules/ordering",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_acl_rule_page",
+        "operationId": "getAclRulePage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/acl-rules",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_adopted_device_details",
+        "operationId": "getAdoptedDeviceDetails",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/devices/{deviceId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_adopted_device_latest_statistics",
+        "operationId": "getAdoptedDeviceLatestStatistics",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/devices/{deviceId}/statistics/latest",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_adopted_device_overview_page",
+        "operationId": "getAdoptedDeviceOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/devices",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_applications",
+        "operationId": "getApplications",
+        "method": "GET",
+        "path": "/v1/dpi/applications",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_categories",
+        "operationId": "getCategories",
+        "method": "GET",
+        "path": "/v1/dpi/categories",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_connected_client_details",
+        "operationId": "getConnectedClientDetails",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/clients/{clientId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_connected_client_overview_page",
+        "operationId": "getConnectedClientOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/clients",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_countries",
+        "operationId": "getCountries",
+        "method": "GET",
+        "path": "/v1/countries",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_device_tag_page",
+        "operationId": "getDeviceTagPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/device-tags",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_dns_policy",
+        "operationId": "getDnsPolicy",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/dns/policies/{dnsPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_dns_policy_page",
+        "operationId": "getDnsPolicyPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/dns/policies",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_dpi_application_categories",
+        "operationId": "getDpiApplicationCategories",
+        "method": "GET",
+        "path": "/v1/dpi/categories",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_dpi_applications",
+        "operationId": "getDpiApplications",
+        "method": "GET",
+        "path": "/v1/dpi/applications",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_firewall_policies",
+        "operationId": "getFirewallPolicies",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/firewall/policies",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_firewall_policy",
+        "operationId": "getFirewallPolicy",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/firewall/policies/{firewallPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_firewall_policy_ordering",
+        "operationId": "getFirewallPolicyOrdering",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/firewall/policies/ordering",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "get_firewall_zone",
+        "operationId": "getFirewallZone",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/firewall/zones/{firewallZoneId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_firewall_zones",
+        "operationId": "getFirewallZones",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/firewall/zones",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_guest",
+        "operationId": "getGuest",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "get_guests",
+        "operationId": "getGuests",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/hotspot/guests",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "get_info",
+        "operationId": "getInfo",
+        "method": "GET",
+        "path": "/v1/info",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_lag",
+        "operationId": "getLag",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/lags/{lagId}",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_lag_page",
+        "operationId": "getLagPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/lags",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_mc_lag_domain",
+        "operationId": "getMcLagDomain",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/mc-lag-domains/{mcLagDomainId}",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_mc_lag_domain_page",
+        "operationId": "getMcLagDomainPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/mc-lag-domains",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_network_details",
+        "operationId": "getNetworkDetails",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/networks/{networkId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_network_references",
+        "operationId": "getNetworkReferences",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/networks/{networkId}/references",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_networks_overview_page",
+        "operationId": "getNetworksOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/networks",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_pending_device_page",
+        "operationId": "getPendingDevicePage",
+        "method": "GET",
+        "path": "/v1/pending-devices",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_radius_profile_overview_page",
+        "operationId": "getRadiusProfileOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/radius/profiles",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_site_overview_page",
+        "operationId": "getSiteOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_site_to_site_vpn_tunnel_page",
+        "operationId": "getSiteToSiteVpnTunnelPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/vpn/site-to-site-tunnels",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_switch_stack",
+        "operationId": "getSwitchStack",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/switch-stacks/{switchStackId}",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_switch_stack_page",
+        "operationId": "getSwitchStackPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/switching/switch-stacks",
+        "since": "10.2.78",
+        "officialSince": "10.3.47"
+      },
+      {
+        "tool": "get_traffic_matching_list",
+        "operationId": "getTrafficMatchingList",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/traffic-matching-lists/{trafficMatchingListId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_traffic_matching_lists",
+        "operationId": "getTrafficMatchingLists",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/traffic-matching-lists",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_voucher",
+        "operationId": "getVoucher",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/hotspot/vouchers/{voucherId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_vouchers",
+        "operationId": "getVouchers",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/hotspot/vouchers",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_vpn_server_page",
+        "operationId": "getVpnServerPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/vpn/servers",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_wans_overview_page",
+        "operationId": "getWansOverviewPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/wans",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_wifi_broadcast_details",
+        "operationId": "getWifiBroadcastDetails",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/wifi/broadcasts/{wifiBroadcastId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "get_wifi_broadcast_page",
+        "operationId": "getWifiBroadcastPage",
+        "method": "GET",
+        "path": "/v1/sites/{siteId}/wifi/broadcasts",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "issue_personal_wifi_password",
+        "operationId": "issuePersonalWifiPassword",
+        "method": "POST",
+        "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}/personal-wifi-password",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "patch_firewall_policy",
+        "operationId": "patchFirewallPolicy",
+        "method": "PATCH",
+        "path": "/v1/sites/{siteId}/firewall/policies/{firewallPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "remove_device",
+        "operationId": "removeDevice",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/devices/{deviceId}",
+        "since": "10.1.78",
+        "officialSince": "10.1.80"
+      },
+      {
+        "tool": "revoke_personal_wifi_password",
+        "operationId": "revokePersonalWifiPassword",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}/personal-wifi-password",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "unauthorize_guest",
+        "operationId": "unauthorizeGuest",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "unauthorize_guests",
+        "operationId": "unauthorizeGuests",
+        "method": "DELETE",
+        "path": "/v1/sites/{siteId}/hotspot/guests",
+        "since": "11.1.56",
+        "officialSince": null
+      },
+      {
+        "tool": "update_acl_rule",
+        "operationId": "updateAclRule",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/acl-rules/{aclRuleId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "update_acl_rule_ordering",
+        "operationId": "updateAclRuleOrdering",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/acl-rules/ordering",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "update_dns_policy",
+        "operationId": "updateDnsPolicy",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/dns/policies/{dnsPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "update_firewall_policy",
+        "operationId": "updateFirewallPolicy",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/firewall/policies/{firewallPolicyId}",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "update_firewall_policy_ordering",
+        "operationId": "updateFirewallPolicyOrdering",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/firewall/policies/ordering",
+        "since": "10.1.68",
+        "officialSince": "10.1.68"
+      },
+      {
+        "tool": "update_firewall_zone",
+        "operationId": "updateFirewallZone",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/firewall/zones/{firewallZoneId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "update_network",
+        "operationId": "updateNetwork",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/networks/{networkId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "update_traffic_matching_list",
+        "operationId": "updateTrafficMatchingList",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/traffic-matching-lists/{trafficMatchingListId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      },
+      {
+        "tool": "update_wifi_broadcast",
+        "operationId": "updateWifiBroadcast",
+        "method": "PUT",
+        "path": "/v1/sites/{siteId}/wifi/broadcasts/{wifiBroadcastId}",
+        "since": "10.0.162",
+        "officialSince": "10.0.162"
+      }
+    ],
+    "secrets": {
+      "createVouchers": [
+        {
+          "schema": "Hotspot voucher details",
+          "field": "code"
+        }
+      ],
+      "getGuest": [
+        {
+          "schema": "Hotspot guest",
+          "field": "personalWifiPassword"
+        },
+        {
+          "schema": "Hotspot guest personal WiFi password",
+          "field": "password"
+        }
+      ],
+      "getGuests": [
+        {
+          "schema": "Hotspot guest",
+          "field": "personalWifiPassword"
+        },
+        {
+          "schema": "Hotspot guest personal WiFi password",
+          "field": "password"
+        }
+      ],
+      "getVoucher": [
+        {
+          "schema": "Hotspot voucher details",
+          "field": "code"
+        }
+      ],
+      "getVouchers": [
+        {
+          "schema": "Hotspot voucher details",
+          "field": "code"
+        }
+      ],
+      "issuePersonalWifiPassword": [
+        {
+          "schema": "Hotspot guest personal WiFi password",
+          "field": "password"
+        }
+      ]
+    }
+  }
+}

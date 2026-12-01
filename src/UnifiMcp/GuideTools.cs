@@ -7,7 +7,9 @@ namespace UnifiMcp;
 
 /// <summary>Onboarding and discovery: how Claude finds its way around before calling the API.</summary>
 [McpServerToolType]
-public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCatalog catalog, EnabledWrites enabled, ConsoleVersion consoleVersion)
+/// <remarks>search_operations and describe_operation go by the API document for the console as last read, which can be
+/// newer than the one the tool list was built from at startup (<see cref="ConsoleVersion"/>).</remarks>
+public sealed class GuideTools(Settings settings, UnifiClient client, EnabledWrites enabled, ConsoleVersion consoleVersion)
 {
     [McpServerTool(Name = "getting_started", Title = "Getting started", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Start] Read this first: whether the server is configured, whether writes are on, conventions for siteId, filters and paging, and which tools to use. Makes no calls to the console.")]
@@ -40,8 +42,12 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
         sb.AppendLine("## Changes");
         var writes = enabled.AllWrites;
         var listed = !enabled.Limited
-            ? $"{writes} write tools are listed"
+            ? $"{enabled.Operations.Count} write tools are listed"
             : $"{enabled.Operations.Count} of {writes} write tools are listed, because the owner limited them with UNIFI_WRITE_TOOLS; the others cannot be called, and `describe_operation` still shows them";
+        if (enabled.On && !enabled.Limited && enabled.CommunityOnlyCount > 0)
+            listed += $" (the other {enabled.CommunityOnlyCount}, which only community copies of the API document have so far, stay off unless the owner names them in UNIFI_WRITE_TOOLS)";
+        foreach (var missing in enabled.Missing)
+            listed += $"; UNIFI_WRITE_TOOLS names `{missing.Tool}`, but API document {consoleVersion.Boot.Document.Version} does not have it (from UniFi Network {missing.Since})";
         sb.AppendLine(!enabled.On
             ? $"This server is read-only: {writes} write operations exist but are not listed, because UNIFI_ALLOW_WRITES is off. `describe_operation` still shows them."
             : $"Writes are on: {listed}. Each is marked destructive and asks the owner to approve it on a confirmation form that shows the whole change; a change too big for the form is refused, so make smaller changes. "
@@ -52,7 +58,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
     }
 
     [McpServerTool(Name = "unifi_status", Title = "Connection status", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("[Start] Configuration and connection status: what is still missing, the server's and the API document's versions, and when configured the console's application version (with a warning when it is newer than the document) and the resolved default site.")]
+    [Description("[Start] Configuration and connection status: what is still missing, the server's version, the API document matched to the console and where it came from, and when configured the console's application version (with a warning when no bundled document fits it, or the write tools need a restart) and the resolved default site.")]
     public async Task<string> Status(CancellationToken ct)
     {
         var sb = new StringBuilder(StateLine()).AppendLine();
@@ -83,16 +89,26 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
     public string Search([Description("Keyword, e.g. 'dns', 'firewall', 'port'. Words must all match.")] string query)
     {
         var words = (query ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var catalog = consoleVersion.Catalog;
         var hits = catalog.Operations
             .Where(o => words.All(w => $"{o.ToolName} {o.Tag} {o.Summary}".Contains(w, StringComparison.OrdinalIgnoreCase)))
             .Take(40).ToList();
-        if (hits.Count == 0) return $"No operation matches '{query}'.";
+        // Operations only a newer document has, matched by name: the manifest keeps no summary or category for them.
+        var document = NetworkVersion.Parse(catalog.Version);
+        var later = consoleVersion.Documents.Manifest.Generated.Operations
+            .Where(o => catalog.Find(o.Tool) is null && NetworkVersion.Parse(o.Since) > document)
+            .Where(o => words.All(w => o.Tool.Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        var more = later.Count == 0 ? ""
+            : $"\n\n{later.Count} more operation{(later.Count == 1 ? "" : "s")} match in newer UniFi Network versions than this console's document ({catalog.Version}): "
+              + string.Join(", ", later.Select(o => $"{o.Tool} (from {o.Since})")) + ".";
+        if (hits.Count == 0) return $"No operation matches '{query}'.{more}";
         return Answer.Table(["operation", "method", "category", "summary", "parameters", "run with"], hits.Select(o => new string[]
         {
             o.ToolName, $"{o.Method}", o.Tag, o.Summary,
             string.Join(", ", o.Params.Where(p => p.Name != "siteId").Select(p => p.Required ? p.Name + "*" : p.Name).Concat(o.HasBody ? ["body*"] : [])),
             RunWith(o),
-        }));
+        })) + more;
     }
 
     private string RunWith(ApiOperation o) =>
@@ -103,6 +119,8 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
     {
         WriteState.WritesOff => "disabled (writes off)",
         WriteState.NotListed => "disabled (not in UNIFI_WRITE_TOOLS)",
+        WriteState.CommunityOnly => "disabled (only community copies of the API document have it; the owner can name it in UNIFI_WRITE_TOOLS)",
+        WriteState.NotAtStartup => "disabled (the console was upgraded after the server started; a restart picks it up)",
         _ => null,
     };
 
@@ -110,8 +128,10 @@ public sealed class GuideTools(Settings settings, UnifiClient client, OpenApiCat
     [Description("[Start] Full detail for one operation: parameters plus the complete request body schema, and for a read its complete response schema, with references inlined. A write names the read that returns its result, or lists the result's fields. Use before composing a write body.")]
     public CallToolResult Describe([Description("Tool name, e.g. 'create_dns_policy'.")] string operation)
     {
+        var catalog = consoleVersion.Catalog;
         if (catalog.Find(operation ?? "") is not { } op)
-            return ToolText.Error($"No operation named '{operation}'. Use search_operations to find one.");
+            return ToolText.Error(consoleVersion.Documents.Elsewhere(catalog, operation ?? "")
+                ?? $"No operation named '{operation}'. Use search_operations to find one.");
         var how = op.IsWrite ? RunWith(op) : $"{ReadOperationTool.ToolName} with operation \"{op.ToolName}\" and its parameters in arguments";
         return ToolText.Ok($"State: {StateOf(op)}. Run with: {how}.\n\n{catalog.Describe(op)}");
     }

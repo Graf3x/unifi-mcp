@@ -1,2 +1,5 @@
 * text=auto eol=lf
+# The bundled API documents are upstream's exact bytes, pinned by sha256 in their manifest: never touch their line ends.
+openapi/network/*.json -text
+openapi/network/manifest.json text eol=lf
 *.png binary

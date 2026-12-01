@@ -35,13 +35,16 @@ jobs:
         with:
           dotnet-version: "10.0.x"
       - run: dotnet test unifi-mcp.slnx -c Release
+      # The bundled API documents: pins, sources, contracts, names that hold still, the manifest's lists. Offline.
+      - name: Verify the bundled API documents
+        run: dotnet run --project tools/ApiDocuments -c Release --no-build -- verify
       # The Fleet build checks deploy/SHA256SUMS, and Fleet deploys only release commits. So every change must keep the
       # list of files right (a file the sums leave out is never checked), but only a release commit must match the
       # hashes: a NuGet update changes UnifiMcp.csproj, and tools/release.sh regenerates the sums at the release.
       - name: deploy/SHA256SUMS lists exactly the tracked sources
         run: |
           set -euo pipefail
-          tracked=$(git ls-files src/UnifiMcp | LC_ALL=C sort)
+          tracked=$(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort)
           listed=$(sed 's/^[0-9a-f]* \*//' deploy/SHA256SUMS)
           diff <(printf '%s\n' "$tracked") <(printf '%s\n' "$listed")
       # A release commit: a release pull request ("chore: vX.Y.Z", from tools/release.sh), a push to main that touches

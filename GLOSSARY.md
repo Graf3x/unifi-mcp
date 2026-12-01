@@ -12,11 +12,19 @@ _Avoid_: network (a site holds many networks), location
 The console's official, documented API. Everything the server changes goes through it.
 
 **API document**:
-The pinned OpenAPI description of the Integration API that the server is built on, with its own version. The operations the server offers are the ones it lists.
+The OpenAPI description of the Integration API for one UniFi Network version. The server bundles one for each contract, from 10.0.162 up, and uses the one that fits the console: the operations it offers are the ones that document lists. Each bundled document is an official copy or a community copy.
 _Avoid_: spec, schema
 
+**Contract**:
+What an API document promises, without its prose: its operations and the shapes of their requests and answers. Several UniFi Network versions often share one, and then the bundle keeps one document for all of them; it also changes inside a patch series, so all three parts of a version count.
+_Avoid_: API version (a contract has no version of its own)
+
+**Official copy**, **community copy**:
+Where a bundled document came from: Ubiquiti's own site, or a community mirror of the documents consoles carry, pinned to a commit. Once Ubiquiti publishes an official copy and a maintainer takes it in with the intake tool, it replaces the community one in the next release; a running server only ever uses the documents built into it. A write only community copies have stays off until the owner names it.
+_Avoid_: unofficial, third-party document
+
 **Console version**:
-The UniFi Network application version the console reports. It is newer than the API document when its major.minor is higher, and then the console has operations and fields the server does not know; a newer patch does not count.
+The UniFi Network application version the console reports, as major.minor.patch; one without a patch cannot be read. It chooses the API document through the manifest's map of known console versions: an exact match picks the document that version maps to (console 10.1.80 gets document 10.1.84, the same contract), and otherwise the nearest lower known version decides. UNIFI_API_DOCUMENT can pin a document instead. The document chosen at startup gives the tool list and the write tools; a later reading moves describe, search and reads onto the document that fits it.
 _Avoid_: firmware (UniFi OS and each device have their own), controller version
 
 **Internal API**:
@@ -59,7 +67,7 @@ The owner's yes to one change to the network, given for that change alone on a c
 _Avoid_: consent, permission, confirmation (except the form itself)
 
 **Enabled write**:
-A write operation that has its own tool under the current settings: writes are on (UNIFI_ALLOW_WRITES), and the owner named it in UNIFI_WRITE_TOOLS, or set no such list. A write that is not enabled has no tool at all, so nothing can call it; describing it still works. Each call to an enabled write still needs a write approval, unless the owner turned on the confirm fallback and the client cannot show the form.
+A write operation of the API document chosen at startup that has its own tool under the current settings: writes are on (UNIFI_ALLOW_WRITES), and the owner named it in UNIFI_WRITE_TOOLS, or set no such list and an official document has it (a write only community copies have stays off until named). A write that is not enabled has no tool at all, so nothing can call it; describing it still works. Each call to an enabled write still needs a write approval, unless the owner turned on the confirm fallback and the client cannot show the form.
 _Avoid_: allowed write, active write
 
 **Confirm fallback**:
