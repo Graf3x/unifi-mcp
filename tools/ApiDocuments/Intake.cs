@@ -150,8 +150,9 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
     /// and a description can mark a field secret. Verify cannot see it, as it compares only the documents left. So every
     /// field the manifest's list hid before must still be on it, and so must every field this copy marks; verify's own
     /// check covers the rest. A field the name rule hides anyway is not lost, nor one the operation's list still has under
-    /// another schema, as its answers hide a listed field by name; but a list that has it only in the voucher schema shows
-    /// it when UNIFI_REVEAL_SECRETS=voucher-codes, so that does not stand in for a marking elsewhere.
+    /// another schema, as its answers hide a listed field by name, or under the name a listed rename gives the operation, as
+    /// the document that stays serves it under that name; but a list that has it only in the voucher schema shows it when
+    /// UNIFI_REVEAL_SECRETS=voucher-codes, so that does not stand in for a marking elsewhere.
     /// </summary>
     private static List<string> Unmarked(DocumentManifest? before, DocumentManifest after,
         List<(ManifestDocument Document, IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Marks)> displaced,
@@ -160,8 +161,16 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         const string Remedy = "extend Redaction's name rule to cover it, or review the document, before this comes in";
         bool Hidden(string operationId, SecretField field) =>
             Redaction.IsSecretName(field.Field)
-            || after.Generated.Secrets.GetValueOrDefault(operationId)?.Any(f => f.Field == field.Field
-                   && (f.Schema != Redaction.VoucherSchema || field.Schema == Redaction.VoucherSchema)) == true;
+            || Named(operationId).Any(id => after.Generated.Secrets.GetValueOrDefault(id)?.Any(f => f.Field == field.Field
+                   && (f.Schema != Redaction.VoucherSchema || field.Schema == Redaction.VoucherSchema)) == true);
+        // The operation under every name the renames give it, either way: a document that stays may serve it under another.
+        IEnumerable<string> Named(string operationId)
+        {
+            var tool = OpenApiCatalog.ToSnakeCase(operationId);
+            var tools = after.Renames.Where(r => r.From == tool).Select(r => r.To)
+                .Concat(after.Renames.Where(r => r.To == tool).Select(r => r.From)).ToHashSet(StringComparer.Ordinal);
+            return after.Generated.Operations.Where(o => tools.Contains(o.Tool)).Select(o => o.OperationId).Prepend(operationId);
+        }
         static string Name(SecretField field) => field.Schema.Length == 0 ? field.Field : $"{field.Schema}.{field.Field}";
 
         var lines = new List<string>();

@@ -17,15 +17,18 @@ public sealed class IntakeTests : IDisposable
     /// <summary>
     /// A minimal document: one read whose answer's one field has <paramref name="type"/>, which sets the contract, and
     /// <paramref name="description"/>, which does not, but can mark the field secret (<see cref="Secret"/>). The answer is
-    /// written out in place, or, with <paramref name="schema"/>, a component of that name (another contract).
+    /// written out in place, or, with <paramref name="schema"/>, a component of that name (another contract). The read is
+    /// <paramref name="operationId"/>, whose name is part of the contract too.
     /// </summary>
-    private static byte[] Document(string version, string type, string description = "The version.", string? schema = null)
+    private static byte[] Document(string version, string type, string description = "The version.", string? schema = null,
+        string operationId = "getInfo")
     {
         var answer = """{"type":"object","properties":{"applicationVersion":{"type":"TYPE","description":"DESCRIPTION"}}}"""
             .Replace("TYPE", type).Replace("DESCRIPTION", description);
         return Encoding.UTF8.GetBytes(
-            """{"openapi":"3.1.0","info":{"title":"t","version":"VERSION"},"paths":{"/v1/info":{"get":{"operationId":"getInfo","responses":{"200":{"content":{"application/json":{"schema":ANSWER}}}}}}},"components":{"schemas":SCHEMAS}}"""
+            """{"openapi":"3.1.0","info":{"title":"t","version":"VERSION"},"paths":{"/v1/info":{"get":{"operationId":"OPERATION","responses":{"200":{"content":{"application/json":{"schema":ANSWER}}}}}}},"components":{"schemas":SCHEMAS}}"""
                 .Replace("VERSION", version)
+                .Replace("OPERATION", operationId)
                 .Replace("ANSWER", schema is null ? answer : $$"""{"$ref":"#/components/schemas/{{schema}}"}""")
                 .Replace("SCHEMAS", schema is null ? "{}" : $$"""{"{{schema}}":{{answer}}}"""));
     }
@@ -67,7 +70,10 @@ public sealed class IntakeTests : IDisposable
     }
 
     /// <summary>A bundle of these documents, oldest first, each serving its own version.</summary>
-    private void Bundle(params (string Version, byte[] Bytes, bool Official)[] documents)
+    private void Bundle(params (string Version, byte[] Bytes, bool Official)[] documents) => RenamedBundle([], documents);
+
+    /// <summary>The same, with these renames listed in the manifest.</summary>
+    private void RenamedBundle(IReadOnlyList<OperationRename> renames, params (string Version, byte[] Bytes, bool Official)[] documents)
     {
         Directory.CreateDirectory(Folder.Directory);
         var entries = documents.Select(d => Put(d.Version, d.Bytes, d.Official)).ToList();
@@ -76,6 +82,7 @@ public sealed class IntakeTests : IDisposable
             Default = entries.Last(d => d.IsOfficial).Version,
             Documents = entries,
             Versions = entries.ToDictionary(d => d.Version, d => d.Version),
+            Renames = renames,
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         });
     }
@@ -218,6 +225,43 @@ public sealed class IntakeTests : IDisposable
         Assert.True(code == 0, output);
         Assert.DoesNotContain("redaction:", output);
         Assert.True(Hidden());
+    }
+
+    // get_info is get_version_info from 10.0.9 on: one route under two names, listed as a rename, and 10.0.1 keeps the
+    // old one. The community 10.0.5 marks the field under getInfo; the official 10.0.5 has 10.0.9's contract, so the
+    // community copy folds into 10.0.9, which serves the operation as getVersionInfo and marks the field in the answer
+    // written out in place, or in the schema given.
+
+    private void RenamedBetweenCopies(string? schema) =>
+        RenamedBundle([new OperationRename("get_info", "get_version_info", "10.0.9")],
+            ("10.0.1", Document("10.0.1", "boolean"), true),
+            ("10.0.5", Document("10.0.5", "string", Secret), false),
+            ("10.0.9", Document("10.0.9", "integer", Secret, schema, operationId: "getVersionInfo"), true));
+
+    [Fact]
+    public async Task A_marking_the_kept_document_has_under_the_operations_new_name_is_not_lost()
+    {
+        RenamedBetweenCopies(schema: null);
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "integer", operationId: "getVersionInfo"));
+
+        Assert.True(code == 0, output);
+        Assert.DoesNotContain("redaction:", output);
+        Assert.Equal(["10.0.1.json", "10.0.9.json"], Folder.JsonFiles());
+    }
+
+    [Fact]
+    public async Task A_marking_the_operations_new_name_has_only_in_the_voucher_schema_is_lost()
+    {
+        // Verify refuses a newer document that drops a marking outright, so the new name's list has the field, but only
+        // in the voucher schema, which UNIFI_REVEAL_SECRETS=voucher-codes shows.
+        RenamedBetweenCopies(schema: Redaction.VoucherSchema);
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "integer", schema: Redaction.VoucherSchema, operationId: "getVersionInfo"));
+
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Assert.Contains("10.0.5 (community copy", output);
     }
 
     [Fact]
