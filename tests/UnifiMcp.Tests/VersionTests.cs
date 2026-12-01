@@ -84,6 +84,17 @@ public class VersionTests
         Assert.Single(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains("restart the server", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_console_older_than_the_startup_document_asks_for_a_restart_to_rebuild_the_tool_list()
+    {
+        await using var h = await Harness.StartAsync(console: "11.0.97");
+        h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"10.0.162"}""");
+        var (text, _) = await h.CallAsync("unifi_status");
+        var warn = text[text.IndexOf("- Warn: ", StringComparison.Ordinal)..];
+        Assert.Contains("the tool list was built at startup from 11.0.97, a newer document: restart the server to rebuild it for this console.", warn);
+        Assert.DoesNotContain("new write tools", warn);
+    }
+
     [Theory]
     [InlineData("12.0.3", "newer than every API document in this release")]
     [InlineData("9.5.21", "older than every API document in this release")]

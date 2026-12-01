@@ -252,10 +252,10 @@ public sealed class ConsoleOperationsTests : IDisposable
     // ---- The reads call_read_operation accepts ------------------------------------------------------------------------
 
     [Theory]
-    [InlineData(null, "11.0.97")]
+    [InlineData("11.0.97", "11.0.97")]
     [InlineData("10.1.68", "10.1.68")]
     [InlineData("11.1.58", "11.1.58")]
-    public void The_accepted_reads_are_the_startup_document_s_then_those_newer_documents_add(string? console, string document)
+    public void The_accepted_reads_are_the_startup_document_s_then_those_newer_documents_add(string console, string document)
     {
         var startup = Bundle.Catalog(Bundle.Find(document)!);
         var own = startup.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName).ToList();
@@ -268,6 +268,36 @@ public sealed class ConsoleOperationsTests : IDisposable
         if (document == "10.1.68") Assert.Contains("get_guests", later);
         if (document == "11.1.58") Assert.Empty(later);
         Assert.DoesNotContain(later, n => Bundle.Manifest.Generated.Operations.Single(o => o.Tool == n).IsWrite);
+    }
+
+    [Theory]
+    [InlineData(null)] // the startup read failed
+    [InlineData("11.1")] // read, but not major.minor.patch
+    public async Task With_no_version_at_startup_the_accepted_reads_also_hold_the_old_names_an_older_console_has(string? console)
+    {
+        var operations = Of(writes: false, console: console);
+        var own = Default.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName).ToList();
+        Assert.Equal(own, operations.AcceptedReads.Take(own.Count));
+        Assert.Contains("get_guests", operations.AcceptedReads);
+
+        await Upgrade("10.0.162");
+        foreach (var name in new[] { "get_categories", "get_applications" })
+        {
+            Assert.Contains(name, operations.AcceptedReads);
+            Assert.Equal(name, Found(operations, name).Api.ToolName);
+        }
+    }
+
+    [Fact]
+    public async Task On_an_older_document_a_renamed_read_answers_to_its_new_name_too()
+    {
+        var operations = Of(writes: false);
+        await Upgrade("10.0.162");
+        Assert.Contains("get_dpi_application_categories", operations.AcceptedReads);
+        var categories = Found(operations, "get_dpi_application_categories");
+        Assert.Equal("get_categories", categories.Api.ToolName);
+        Assert.Equal(WriteState.Read, categories.State);
+        Assert.Equal("get_applications", Found(operations, "get_dpi_applications").Api.ToolName);
     }
 
     [Fact]
@@ -339,6 +369,14 @@ public sealed class ConsoleOperationsTests : IDisposable
         Assert.Equal("UniFi Network API 10.1.68", operations.DocumentsInUse());
         await Upgrade("11.1.58");
         Assert.Equal("UniFi Network API 10.1.68; the console now fits 11.1.58, so restart the server to pick up the write tools", operations.DocumentsInUse());
+    }
+
+    [Fact]
+    public async Task The_setup_page_asks_for_a_restart_to_rebuild_the_tool_list_when_the_console_fits_an_older_document()
+    {
+        var operations = Of(writes: true);
+        await Upgrade("10.0.162");
+        Assert.Equal("UniFi Network API 11.0.97; the console now fits 10.0.162, so restart the server to rebuild the tool list for it", operations.DocumentsInUse());
     }
 
     [Fact]

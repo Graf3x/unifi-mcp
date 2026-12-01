@@ -883,7 +883,8 @@ on the console. A console newer than every document gets the newest, and one old
 a warning. When the version can't be read (the console is still booting, say), it uses the newest official one,
 11.0.97, and says why. The tool list is fixed for the life of the server, since Claude caches it; any later read of
 the console's version (`unifi_status`, `get_info`, the setup page) moves `describe_operation`, `search_operations` and
-`call_read_operation` onto the matching document, and a restart picks up new write tools. `unifi_status`,
+`call_read_operation` onto the matching document, and a restart rebuilds the tool list for it (new write tools after
+an upgrade). `unifi_status`,
 `getting_started` and the setup page show the server's version, the document with where it came from and how it fits
 the console (its own version, the same contract as it, or the nearest lower), and the console's version as it reports
 it.

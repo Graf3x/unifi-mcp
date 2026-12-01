@@ -11,9 +11,10 @@ namespace UnifiMcp;
 /// unsafe methods. The operation names are an enum, so a known lookup needs no search first.
 /// </summary>
 /// <remarks>
-/// The enum is the startup document's reads, and the reads newer documents add, fixed for the process like the rest of
-/// the tool list (<see cref="ConsoleOperations.AcceptedReads"/>). A call is looked up in the document for the console as
-/// last read, so after an upgrade a read the newer document adds runs too.
+/// The enum is the startup document's reads, and the reads newer documents add (and, when no version was read at startup,
+/// the old names of renamed reads too), fixed for the process like the rest of the tool list
+/// (<see cref="ConsoleOperations.AcceptedReads"/>). A call is looked up in the document for the console as last read, so
+/// after an upgrade a read the newer document adds runs too.
 /// </remarks>
 public sealed class ReadOperationTool(ConsoleOperations operations, UnifiClient client) : McpServerTool
 {
