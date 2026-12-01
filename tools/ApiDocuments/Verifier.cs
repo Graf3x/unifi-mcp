@@ -174,8 +174,9 @@ public static partial class Verifier
         for (var i = 1; i < ordered.Count; i++)
             if (NetworkVersion.Parse(ordered[i].Value) < NetworkVersion.Parse(ordered[i - 1].Value))
                 problems.Add($"versions: {ordered[i].Key} maps to {ordered[i].Value}, older than {ordered[i - 1].Key}'s {ordered[i - 1].Value}");
-        if (NetworkVersion.Parse(ordered[0].Key) < documents[0].Parsed)
-            problems.Add($"versions: {ordered[0].Key} is older than the oldest document, {documents[0].Version}");
+        // The oldest known version is served by the oldest document (which may be a newer copy of the same contract).
+        if (ordered[0].Value != documents[0].Version)
+            problems.Add($"versions: the oldest known version, {ordered[0].Key}, maps to {ordered[0].Value}, not the oldest document, {documents[0].Version}");
         var newestOfficial = documents.LastOrDefault(d => d.IsOfficial);
         if (manifest.Default != newestOfficial?.Version)
             problems.Add($"default is {manifest.Default}, but the newest official document is {newestOfficial?.Version ?? "none"}");

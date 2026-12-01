@@ -72,7 +72,8 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             DateTime.UtcNow.ToString("yyyy-MM-dd"));
         // An official copy of a version a community copy already is: replace that entry first, keeping what maps to it.
         // Copies of one version should share a contract; when they do not, say so loudly for the review.
-        if (documents.FirstOrDefault(d => d.Version == version) is { } previous)
+        var previous = documents.FirstOrDefault(d => d.Version == version);
+        if (previous is not null)
         {
             documents.Remove(previous);
             if (previous.Contract != file.Contract)
@@ -102,6 +103,13 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             output.WriteLine($"{version}: the same contract as {same.Version} ({same.SourceText}), which stays; only the versions map changes.");
         }
         if (kept == version) await File.WriteAllBytesAsync(Path.Combine(folder.Directory, version + ".json"), file.Bytes, ct);
+        else if (previous is not null)
+        {
+            // The entry this copy replaced is gone, and another document keeps its contract: drop its file and move
+            // every version it served to the document that stays.
+            File.Delete(Path.Combine(folder.Directory, version + ".json"));
+            foreach (var key in versions.Where(v => v.Value == version).Select(v => v.Key).ToList()) versions[key] = kept;
+        }
         versions[version] = kept;
 
         var ordered = documents.OrderBy(d => d.Parsed).ToList();

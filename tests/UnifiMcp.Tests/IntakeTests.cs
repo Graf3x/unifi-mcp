@@ -1,0 +1,70 @@
+using System.Net;
+using System.Text;
+using ApiDocumentsTool;
+
+namespace UnifiMcp.Tests;
+
+/// <summary>
+/// tools/ApiDocuments' <c>add</c>, on a small synthetic bundle with a fake source, so no test reaches the network.
+/// </summary>
+public sealed class IntakeTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("unifi-intake").FullName;
+    private BundleFolder Folder => BundleFolder.Of(_root);
+
+    public void Dispose() => Directory.Delete(_root, true);
+
+    /// <summary>A minimal document: one read whose answer's one field has <paramref name="type"/>, which sets the contract.</summary>
+    private static byte[] Document(string version, string type) => Encoding.UTF8.GetBytes(
+        """{"openapi":"3.1.0","info":{"title":"t","version":"VERSION"},"paths":{"/v1/info":{"get":{"operationId":"getInfo","responses":{"200":{"content":{"application/json":{"schema":{"type":"object","properties":{"applicationVersion":{"type":"TYPE"}}}}}}}}}},"components":{"schemas":{}}}"""
+            .Replace("VERSION", version).Replace("TYPE", type));
+
+    private ManifestDocument Put(string version, byte[] bytes, bool official)
+    {
+        File.WriteAllBytes(Path.Combine(Folder.Directory, version + ".json"), bytes);
+        var file = new DocumentFile(bytes);
+        const string commit = "0123456789abcdef0123456789abcdef01234567";
+        return official
+            ? new(version, ManifestDocument.Official, $"https://developer.ui.com/network/v{version}/openapi.json", null, file.Blob, file.Sha256, file.Contract, "2026-11-30")
+            : new(version, ManifestDocument.Community, $"{Verifier.MirrorRaw}{commit}/unifi-network/{version}.json", commit, file.Blob, file.Sha256, file.Contract, "2026-11-30");
+    }
+
+    /// <summary>Answers the official URL for each version it has, and 404 to everything else.</summary>
+    private sealed class Source(Dictionary<string, byte[]> official) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Task.FromResult(official.FirstOrDefault(o => request.RequestUri!.ToString() == $"https://developer.ui.com/network/v{o.Key}/openapi.json").Value is { } bytes
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    [Fact]
+    public async Task An_official_copy_that_matches_a_newer_official_document_folds_its_version_into_that_one()
+    {
+        Directory.CreateDirectory(Folder.Directory);
+        // 10.0.5 is a community copy of its own contract; 10.0.9 is official. The official 10.0.5 turns out to have 10.0.9's contract.
+        var community = Put("10.0.5", Document("10.0.5", "string"), official: false);
+        var newer = Put("10.0.9", Document("10.0.9", "integer"), official: true);
+        var manifest = new DocumentManifest
+        {
+            Default = "10.0.9",
+            Documents = [community, newer],
+            Versions = new Dictionary<string, string> { ["10.0.4"] = "10.0.5", ["10.0.5"] = "10.0.5", ["10.0.9"] = "10.0.9" },
+            Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
+        };
+        Folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, Folder) });
+        Assert.Empty(Verifier.Run(Folder));
+
+        var output = new StringWriter();
+        using var http = new HttpClient(new Source(new() { ["10.0.5"] = Document("10.0.5", "integer") }));
+        var code = await new Intake(Folder, http, output).AddAsync("10.0.5");
+
+        Assert.True(code == 0, output.ToString());
+        Assert.Contains("different contract", output.ToString());
+        var after = Folder.ReadManifest()!;
+        Assert.Equal(["10.0.9"], after.Documents.Select(d => d.Version));
+        Assert.Equal(["10.0.9.json"], Folder.JsonFiles());
+        Assert.All(after.Versions.Values, v => Assert.Equal("10.0.9", v));
+        Assert.Equal(["10.0.4", "10.0.5", "10.0.9"], after.Versions.Keys);
+    }
+}

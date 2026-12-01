@@ -53,6 +53,7 @@ public static class Hashes
     {
         "properties", "patternProperties", "schemas", "paths", "responses", "content", "mapping", "headers",
         "parameters", "requestBodies", "securitySchemes", "links", "callbacks", "variables",
+        "dependentRequired", "dependentSchemas", "$defs", "definitions",
     };
 
     /// <summary>

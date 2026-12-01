@@ -260,6 +260,10 @@ public class DocumentBundleTests
               "properties":{"title":{"type":"TYPE"},"summary":{"type":"string"}}}}}}
             """.Replace("TYPE", type))!.AsObject());
         Assert.NotEqual(Contract("string"), Contract("integer"));
+        // Every keyword whose keys are property names keeps them.
+        static string Dependent(string field) => Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse(
+            """{"paths":{},"components":{"schemas":{"T":{"type":"object","dependentRequired":{"title":["FIELD"]}}}}}""".Replace("FIELD", field))!.AsObject());
+        Assert.NotEqual(Dependent("a"), Dependent("b"));
         // Real prose still does not count.
         Assert.Equal(Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse("""{"paths":{},"components":{"schemas":{"T":{"type":"string","description":"a"}}}}""")!.AsObject()),
             Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse("""{"paths":{},"components":{"schemas":{"T":{"type":"string","description":"b"}}}}""")!.AsObject()));
