@@ -58,7 +58,7 @@ plugins=(plugins/*/.claude-plugin/plugin.json)
 sed -i "s|^\(  \"version\": \)\"[^\"]*\"|\1\"${version}\"|" "${plugins[@]}"
 
 # The Fleet build checks these sums (deploy/Dockerfile); the csproj just changed, so they change too.
-sha256sum -b $(git ls-files src/UnifiMcp | LC_ALL=C sort) > deploy/SHA256SUMS
+sha256sum -b $(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort) > deploy/SHA256SUMS
 
 git add CHANGELOG.md src/UnifiMcp/UnifiMcp.csproj deploy/compose.yaml server.json Dockerfile deploy/SHA256SUMS "${plugins[@]}"
 git commit -q -m "chore: v${version}"
