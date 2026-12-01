@@ -290,7 +290,7 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             var body = await r.Content.ReadAsStringAsync(ct);
             var host = pub.Host;
             var reached = funnel ? $"{host} reaches this server through Tailscale Funnel." : $"Cloudflare forwards {host} to this server.";
-            // This machine may reach a ts.net name over the tailnet, which proves less than a request from the internet.
+            // This machine may reach a ts.net name over the tailnet (421, see below); a check from the internet is still the real one.
             var offTailnet = funnel ? " This machine may reach a ts.net address over your tailnet, so check once from a phone off Wi-Fi and off Tailscale." : "";
             if (status == 200 && body.Trim() == "ok")
             {

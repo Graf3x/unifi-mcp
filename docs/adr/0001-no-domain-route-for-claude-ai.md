@@ -46,8 +46,9 @@ Google account. The tailnet socket and the setup page stay off the internet eith
   serves it, cannot be funnelled: Funnel takes only 443, 8443 and 10000. As a second line, `/healthz` names the
   listener it came in on, and the setup page's tunnel check fails when the public address reaches the tailnet one.
 - **To check: the setup page's tunnel check.** It fetches the public `/healthz`. Inside the container the `ts.net` name
-  may resolve through the internet as intended, but on a host that uses MagicDNS it could be answered over the tailnet
-  instead, which proves less. The guide should ask for one test from a phone off Wi-Fi and off Tailscale.
+  may resolve through the internet as intended, but on a host that uses MagicDNS it could go over the tailnet instead,
+  where it carries no `Tailscale-Funnel-Request` and gets 421. The guide should ask for one test from a phone off Wi-Fi
+  and off Tailscale.
 
 ## Routes ruled out
 
