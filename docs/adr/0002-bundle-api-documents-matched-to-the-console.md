@@ -48,8 +48,8 @@ operations and their shapes) changes inside patch series as well as between mino
   drops a marking. The contract leaves descriptions out, so `add` can keep one copy of a contract and drop another
   that differs only in a description that marks a field; it then fails, naming the field and the copy that marked it,
   when a field the list hid before, or one the incoming copy marks, would no longer be hidden in that operation's
-  answers (the list has it under no other schema, nor under the operation's name in a listed rename, and the name
-  rule does not cover it).
+  answers (the list has it under no other schema, nor under the name a listed rename gives the operation in the
+  document that stays, and the name rule does not cover it).
 - **Never fetched at run time.** The server talks to the console and nothing else. Documents come in only through
   `dotnet run --project tools/ApiDocuments -- add <version>` in a pull request the owner reviews, and `verify` runs offline in CI. It checks the
   pins, the sources, safe paths and methods, that tool names and paths hold still across documents (apart from the two

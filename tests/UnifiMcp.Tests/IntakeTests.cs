@@ -265,6 +265,21 @@ public sealed class IntakeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_marking_under_the_new_name_does_not_cover_a_kept_document_that_serves_the_old_one()
+    {
+        // The official 10.0.5 has 10.0.1's contract and replaces it, so the community copy's versions go to a document
+        // that still serves getInfo, whose answers no list now hides the field in; 10.0.9's getVersionInfo is not theirs.
+        RenamedBetweenCopies(schema: null);
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "boolean"));
+
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Assert.Contains("10.0.5 (community copy", output);
+        Assert.Equal(["10.0.5.json", "10.0.9.json"], Folder.JsonFiles());
+    }
+
+    [Fact]
     public async Task A_newer_copy_with_the_same_markings_replaces_the_kept_one()
     {
         Bundle(("10.0.1", Document("10.0.1", "string", Secret), true));
