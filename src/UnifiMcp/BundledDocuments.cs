@@ -43,15 +43,17 @@ public sealed record ManifestDocument(string Version, string Source, string Url,
     public const string Official = "official";
     public const string Community = "community";
 
-    /// <summary>The community mirror, as the manifest's URLs name it.</summary>
-    public const string Mirror = "beezly/unifi-apis";
-
     [JsonIgnore] public bool IsOfficial => Source == Official;
 
     [JsonIgnore] public NetworkVersion Parsed => NetworkVersion.Parse(Version) ?? throw new InvalidOperationException($"'{Version}' is not a version.");
 
-    /// <summary>Where it came from, in words: "official" or "community copy, beezly/unifi-apis @ 1a2b3c4".</summary>
-    [JsonIgnore] public string SourceText => IsOfficial ? "official" : $"community copy, {Mirror} @ {Commit?[..Math.Min(7, Commit.Length)]}";
+    /// <summary>
+    /// Where it came from, in words: "official", or "community copy, owner/repository @ 1a2b3c4" with the mirror taken
+    /// from the first two parts of the pinned URL's path (owner/repository/commit/file), so no source file names it.
+    /// </summary>
+    [JsonIgnore]
+    public string SourceText => IsOfficial ? "official"
+        : $"community copy, {string.Join('/', new Uri(Url).AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).Take(2))} @ {Commit?[..Math.Min(7, Commit.Length)]}";
 }
 
 public sealed record OperationRename(string From, string To, string At);
@@ -149,7 +151,7 @@ public sealed class BundledDocuments
     private readonly ConcurrentDictionary<string, Lazy<OpenApiCatalog>> _catalogs = new(StringComparer.Ordinal);
     private readonly (NetworkVersion Version, string Raw, ManifestDocument Document)[] _known;
 
-    /// <param name="open">Opens a file of the bundle by name (11.0.97.json).</param>
+    /// <param name="open">Opens a file of the bundle by name: a document's version and .json, or manifest.json.</param>
     public BundledDocuments(DocumentManifest manifest, Func<string, Stream> open)
     {
         Manifest = manifest;
@@ -197,6 +199,20 @@ public sealed class BundledDocuments
 
     /// <summary>The operation entry for a tool name in any bundled document, or null.</summary>
     public OperationEntry? Operation(string tool) => Manifest.Generated.Operations.FirstOrDefault(o => o.Tool == tool);
+
+    /// <summary>
+    /// Why <paramref name="catalog"/>, the document for the console, lacks a name another bundled document has: renamed
+    /// since, or added in a later version. Null when no bundled document has it either.
+    /// </summary>
+    public string? Elsewhere(OpenApiCatalog catalog, string tool)
+    {
+        if (Manifest.Renames.FirstOrDefault(r => r.From == tool && catalog.Find(r.To) is not null) is { } rename)
+            return $"{tool} was renamed {rename.To} in UniFi Network {rename.At}: use {rename.To}.";
+        if (Operation(tool) is not { } entry) return null;
+        return NetworkVersion.Parse(entry.Since) > NetworkVersion.Parse(catalog.Version)
+            ? $"{tool} came in with UniFi Network {entry.Since}. API document {catalog.Version}, the one for this console, does not have it, so the console may not either."
+            : $"{tool} is not in API document {catalog.Version}, the one for this console.";
+    }
 
     /// <summary>
     /// Why <paramref name="setting"/> is not a value UNIFI_API_DOCUMENT takes, or null when it is: <c>auto</c>,

@@ -12,7 +12,9 @@ namespace ApiDocumentsTool;
 /// </summary>
 public static partial class Verifier
 {
-    public const string MirrorRaw = "https://raw.githubusercontent.com/" + ManifestDocument.Mirror + "/";
+    /// <summary>The community mirror: a copy of the documents consoles carry, credited in the README.</summary>
+    public const string Mirror = "beezly/unifi-apis";
+    public const string MirrorRaw = "https://raw.githubusercontent.com/" + Mirror + "/";
     public static readonly string[] OfficialHosts = ["https://developer.ui.com/", "https://apidoc-cdn.ui.com/"];
 
     private static readonly HashSet<string> Methods = new(StringComparer.Ordinal) { "get", "post", "put", "patch", "delete" };
@@ -97,7 +99,7 @@ public static partial class Verifier
             case ManifestDocument.Community:
                 if (document.Commit is not { } commit || !Commit().IsMatch(commit)
                     || document.Url != $"{MirrorRaw}{commit}/unifi-network/{document.Version}.json")
-                    problems.Add($"{name}: a community copy is pinned to a 40-hex commit of {ManifestDocument.Mirror}, and its URL names that commit and file");
+                    problems.Add($"{name}: a community copy is pinned to a 40-hex commit of {Mirror}, and its URL names that commit and file");
                 break;
             default:
                 problems.Add($"{name}: source is {document.Source}, not {ManifestDocument.Official} or {ManifestDocument.Community}");

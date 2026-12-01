@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\UnifiMcp\UnifiMcp.csproj" />
+    <ProjectReference Include="..\..\tools\ApiDocuments\ApiDocuments.csproj" />
   </ItemGroup>
 
   <ItemGroup>

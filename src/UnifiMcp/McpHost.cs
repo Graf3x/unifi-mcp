@@ -160,8 +160,9 @@ public static class McpHost
             app.Logger.LogInformation("{Summary}", StartupSummary(settings, writes, total, connector));
             // Built now, so every answer to /v1/info from here on keeps the console's version.
             _ = app.Services.GetRequiredService<ConsoleVersion>();
-            app.Logger.LogInformation("API document: UniFi Network API {Document} ({Source}), {How}.",
-                boot.Document.Version, boot.Document.SourceText, boot.How);
+            // A configured server that could not read the console at startup is worth a warning: it may be on the wrong document.
+            app.Logger.Log(boot.Kind == MatchKind.NotRead && startup is { Read: false } && settings.Missing().Count == 0 ? LogLevel.Warning : LogLevel.Information,
+                "API document: UniFi Network API {Document} ({Source}), {How}.", boot.Document.Version, boot.Document.SourceText, boot.How);
             if (boot.Warning is { } bootWarning) app.Logger.LogWarning("{Warning}", bootWarning);
             foreach (var warning in writes.Warnings(boot.Document.Version))
                 app.Logger.LogWarning("{Warning}", warning);

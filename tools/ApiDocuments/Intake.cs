@@ -15,7 +15,7 @@ namespace ApiDocumentsTool;
 /// </summary>
 public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter output)
 {
-    public const string GitHubApi = "https://api.github.com/repos/" + ManifestDocument.Mirror;
+    public const string GitHubApi = "https://api.github.com/repos/" + Verifier.Mirror;
 
     /// <summary>The client the tool fetches with: a plain user agent, and the caller's GITHUB_TOKEN for GitHub's API limit.</summary>
     public static HttpClient Client()

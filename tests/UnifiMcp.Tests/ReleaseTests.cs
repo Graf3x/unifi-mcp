@@ -217,7 +217,7 @@ public sealed partial class ReleaseTests
         // Fleet deploys only release commits, so a NuGet update (which changes UnifiMcp.csproj) may leave the hashes stale
         // until the release; what it may not do is add or drop a file the Fleet build would then skip.
         var test = Jobs()["test"];
-        var list = Assert.Single(Steps(test), s => s.Contains("git ls-files src/UnifiMcp") && s.Contains("deploy/SHA256SUMS"));
+        var list = Assert.Single(Steps(test), s => s.Contains("git ls-files src/UnifiMcp openapi/network") && s.Contains("deploy/SHA256SUMS"));
         Assert.DoesNotMatch(@"(?m)^        if:", list);
         Assert.DoesNotContain("sha256sum -c", list);
         Assert.Contains("diff <(printf '%s\\n' \"$tracked\") <(printf '%s\\n' \"$listed\")", list);
@@ -249,50 +249,61 @@ public sealed partial class ReleaseTests
         Assert.DoesNotContain("fails CI until", header);
     }
 
-    // ---- The pinned API document -------------------------------------------------------------------------------------
+    // ---- The bundled API documents ----------------------------------------------------------------------------------
 
-    /// <summary>The one committed document and its version, from its file name.</summary>
-    private static (string File, string Version) ApiDocument()
+    [Fact]
+    public void Every_build_embeds_the_bundled_documents_and_the_fleet_build_downloads_nothing()
     {
-        var files = Directory.GetFiles(Path.Combine(Root, "openapi"), "unifi-network-*.json");
-        var file = Assert.Single(files); // a bump replaces the document; two would leave the build guessing
-        var name = Path.GetFileName(file);
-        var m = Regex.Match(name, @"^unifi-network-(\d+\.\d+\.\d+)\.json$");
-        Assert.True(m.Success, $"openapi/{name} is not named unifi-network-<x.y.z>.json");
-        return (file, m.Groups[1].Value);
+        var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
+        Assert.Contains(@"<EmbeddedResource Include=""..\..\openapi\network\*.json"" LogicalName=""openapi/network/%(Filename)%(Extension)"" />", csproj);
+        Assert.DoesNotMatch(@"\d+\.\d+\.\d+\.json", csproj); // no document named on its own
+
+        // The Fleet build gets the documents in its context, checked by SHA256SUMS, and fetches nothing.
+        var fleet = File.ReadAllText(Path.Combine(Root, "deploy", "Dockerfile"));
+        foreach (var never in new[] { "curl", "wget", "http://", "https://" }) Assert.DoesNotContain(never, fleet);
+        Assert.Contains("RUN sha256sum -c SHA256SUMS", fleet);
+        var sums = File.ReadAllLines(Path.Combine(Root, "deploy", "SHA256SUMS"))
+            .Select(l => l.Split(" *", 2)).ToDictionary(p => p[1], p => p[0], StringComparer.Ordinal);
+        var manifest = BundledDocuments.Embedded.Manifest;
+        foreach (var document in manifest.Documents)
+            Assert.Equal(document.Sha256, sums[$"openapi/network/{document.Version}.json"]);
+        Assert.True(sums.ContainsKey("openapi/network/manifest.json"));
+
+        // The published image copies the folder whole.
+        Assert.Contains("COPY openapi/ openapi/", File.ReadAllText(Path.Combine(Root, "Dockerfile")));
+        // The documents keep upstream's exact bytes in every checkout.
+        Assert.Contains("openapi/network/*.json -text", File.ReadAllText(Path.Combine(Root, ".gitattributes")));
     }
 
     [Fact]
-    public void A_bump_of_the_api_document_moves_every_place_that_names_it()
+    public void The_readme_states_the_bundled_range_the_default_and_the_operation_counts()
     {
-        var (file, version) = ApiDocument();
-        var name = Path.GetFileName(file);
+        var bundle = BundledDocuments.Embedded;
+        var (oldest, newest, count) = (bundle.Documents[0].Version, bundle.Documents[^1].Version, bundle.Documents.Count);
+        var readme = File.ReadAllText(Path.Combine(Root, "README.md")).ReplaceLineEndings(" ");
+        // The opening and the versions FAQ.
+        var ranges = Regex.Matches(readme, @"(\d+) API documents, (\d+\.\d+\.\d+) to (\d+\.\d+\.\d+)").ToList();
+        Assert.Equal(2, ranges.Count);
+        Assert.All(ranges, m => Assert.Equal($"{count} {oldest} {newest}", $"{m.Groups[1].Value} {m.Groups[2].Value} {m.Groups[3].Value}"));
+        var defaults = Regex.Matches(readme, @"the newest official one, (\d+\.\d+\.\d+)").Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(defaults);
+        Assert.All(defaults, v => Assert.Equal(bundle.Default.Version, v));
 
-        var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
-        Assert.Contains($@"<EmbeddedResource Include=""..\..\openapi\{name}"" LogicalName=""openapi.json"" />", csproj);
-        Assert.Single(Regex.Matches(csproj, @"unifi-network-[\d.]+\.json"));
+        // "Up to N operations", and the default document's reads and writes.
+        var catalog = bundle.Catalog(bundle.Default);
+        var most = bundle.Documents.Max(d => bundle.Catalog(d).Operations.Count);
+        Assert.Contains($"up to {most} operations", readme, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"{catalog.Operations.Count(o => !o.IsWrite)} reads", readme);
+        Assert.Contains($"{catalog.Operations.Count(o => o.IsWrite)} writes", readme);
+    }
 
-        // The Fleet build downloads the document (its bundle carries src/UnifiMcp only) and checks it against the committed one.
-        var fleet = File.ReadAllText(Path.Combine(Root, "deploy", "Dockerfile"));
-        var urls = Regex.Matches(fleet, @"https://developer\.ui\.com/network/v([\d.]+)/openapi\.json").Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal([version], urls);
-        var check = Regex.Match(fleet, @"echo ""([0-9a-f]{64})  openapi/(\S+)"" \| sha256sum -c -");
-        Assert.True(check.Success, "deploy/Dockerfile does not check the downloaded document's sha256");
-        Assert.Equal(name, check.Groups[2].Value);
-        Assert.Contains($"-o openapi/{name} ", fleet);
-        Assert.Equal(Sha256(File.ReadAllBytes(file)), check.Groups[1].Value); // .gitattributes keeps it LF in every checkout
-
-        // The README says which document the server is built on, in each place it says so.
-        var readme = File.ReadAllText(Path.Combine(Root, "README.md"));
-        var stated = Regex.Matches(readme, @"(?:OpenAPI document\s+\(v|Integration API )(\d+\.\d+\.\d+)").Select(m => m.Groups[1].Value).ToList();
-        Assert.Equal(2, stated.Count); // the opening and the versions FAQ
-        Assert.All(stated, v => Assert.Equal(version, v));
-
-        // The server reads the version from the document itself; no source file repeats it.
-        Assert.Equal(version, OpenApiCatalog.Load().Version);
-        foreach (var source in Directory.EnumerateFiles(Path.Combine(Root, "src", "UnifiMcp"), "*.cs", SearchOption.AllDirectories)
-                     .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)))
-            Assert.DoesNotContain(version, File.ReadAllText(source));
+    [Fact]
+    public void The_manifest_credits_the_community_mirror_and_pins_every_copy_to_a_commit()
+    {
+        var community = BundledDocuments.Embedded.Documents.Where(d => !d.IsOfficial).ToList();
+        Assert.Equal(6, community.Count);
+        Assert.All(community, d => Assert.Matches("^https://raw\\.githubusercontent\\.com/beezly/unifi-apis/[0-9a-f]{40}/unifi-network/", d.Url));
+        Assert.Contains("beezly/unifi-apis", File.ReadAllText(Path.Combine(Root, "README.md")));
     }
 
     private static string Sha256(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
@@ -343,7 +354,7 @@ public sealed partial class ReleaseTests
     {
         var script = File.ReadAllText(Path.Combine(Root, "tools", "release.sh"));
         var contributing = File.ReadAllText(Path.Combine(Root, "CONTRIBUTING.md"));
-        var command = Regex.Match(contributing, @"`(sha256sum -b \$\(git ls-files src/UnifiMcp \| LC_ALL=C sort\) > deploy/SHA256SUMS)`").Groups[1].Value;
+        var command = Regex.Match(contributing, @"`(sha256sum -b \$\(git ls-files src/UnifiMcp openapi/network \| LC_ALL=C sort\) > deploy/SHA256SUMS)`").Groups[1].Value;
         Assert.NotEmpty(command);
         Assert.Contains(command, script);
         // It prepares a branch for the owner to push: it never pushes, tags or releases itself.

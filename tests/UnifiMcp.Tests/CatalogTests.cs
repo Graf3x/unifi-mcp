@@ -82,32 +82,45 @@ public class CatalogTests
     // describe_operation puts a state line in front of Describe, and the whole answer must stay under the cap uncut.
     private const int StateLineRoom = 500;
 
-    [Fact]
-    public void Every_describe_fits_under_the_tool_text_cap()
+    /// <summary>Every bundled document's version: the describe tests run on each, since any can be the console's.</summary>
+    public static TheoryData<string> Documents() => [.. BundledDocuments.Embedded.Documents.Select(d => d.Version)];
+
+    private static OpenApiCatalog CatalogOf(string version) => BundledDocuments.Embedded.Catalog(BundledDocuments.Embedded.Find(version)!);
+
+    [Theory]
+    [MemberData(nameof(Documents))]
+    public void Every_describe_fits_under_the_tool_text_cap(string version)
     {
-        var over = Catalog.Operations.Select(o => (o.ToolName, Catalog.Describe(o).Length))
+        var catalog = CatalogOf(version);
+        var over = catalog.Operations.Select(o => (o.ToolName, catalog.Describe(o).Length))
             .Where(x => x.Length >= ToolText.Limit - StateLineRoom).ToList();
         Assert.True(over.Count == 0, string.Join(", ", over.Select(x => $"{x.ToolName} {x.Length}")));
     }
 
-    [Fact]
-    public void A_write_describe_keeps_every_property_of_its_request_body_and_every_variant()
+    [Theory]
+    [MemberData(nameof(Documents))]
+    public void A_write_describe_keeps_every_property_of_its_request_body_and_every_variant(string version)
     {
-        foreach (var op in Catalog.Operations.Where(o => o.HasBody))
+        var catalog = CatalogOf(version);
+        var raw = RawOf(version);
+        foreach (var op in catalog.Operations.Where(o => o.HasBody))
         {
-            var text = Catalog.Describe(op);
-            foreach (var name in RawProperties(RawOperation(op)["requestBody"]!["content"]!["application/json"]!["schema"]))
+            var text = catalog.Describe(op);
+            foreach (var name in RawProperties(raw, RawOperation(raw, op)["requestBody"]!["content"]!["application/json"]!["schema"]))
                 Assert.True(text.Contains($"\"{name}\""), $"{op.ToolName} lost body property {name}");
         }
     }
 
-    [Fact]
-    public void A_read_describe_keeps_every_property_of_its_response()
+    [Theory]
+    [MemberData(nameof(Documents))]
+    public void A_read_describe_keeps_every_property_of_its_response(string version)
     {
-        foreach (var op in Catalog.Operations.Where(o => !o.IsWrite))
+        var catalog = CatalogOf(version);
+        var raw = RawOf(version);
+        foreach (var op in catalog.Operations.Where(o => !o.IsWrite))
         {
-            var text = Catalog.Describe(op);
-            foreach (var name in RawProperties(RawOperation(op)["responses"]?["200"]?["content"]?["application/json"]?["schema"]))
+            var text = catalog.Describe(op);
+            foreach (var name in RawProperties(raw, RawOperation(raw, op)["responses"]?["200"]?["content"]?["application/json"]?["schema"]))
                 Assert.True(text.Contains($"\"{name}\""), $"{op.ToolName} lost response property {name}");
         }
     }
@@ -135,13 +148,15 @@ public class CatalogTests
         Assert.DoesNotContain("securityConfiguration", required);
     }
 
-    [Fact]
-    public void Every_shown_above_note_points_at_one_named_schema_before_it()
+    [Theory]
+    [MemberData(nameof(Documents))]
+    public void Every_shown_above_note_points_at_one_named_schema_before_it(string version)
     {
         var notes = 0;
-        foreach (var op in Catalog.Operations)
+        var catalog = CatalogOf(version);
+        foreach (var op in catalog.Operations)
         {
-            var text = Catalog.Describe(op);
+            var text = catalog.Describe(op);
             Assert.DoesNotContain("nested too deep", text);
             notes += Regex.Matches(text, "shown above").Count;
             var labels = Regex.Matches(text, "\"schema\":\"([^\"]+)\"").Select(m => (Name: m.Groups[1].Value, m.Index)).ToList();
@@ -153,27 +168,25 @@ public class CatalogTests
         Assert.True(notes > 0);
     }
 
-    private static readonly JsonObject Raw = LoadRaw();
-
-    private static JsonObject LoadRaw()
+    private static JsonObject RawOf(string version)
     {
-        using var stream = typeof(OpenApiCatalog).Assembly.GetManifestResourceStream("openapi.json")!;
+        using var stream = typeof(OpenApiCatalog).Assembly.GetManifestResourceStream($"{BundledDocuments.Prefix}{version}.json")!;
         return JsonNode.Parse(stream)!.AsObject();
     }
 
-    private static JsonNode RawOperation(ApiOperation op) => Raw["paths"]![op.Path]![op.Method.Method.ToLowerInvariant()]!;
+    private static JsonNode RawOperation(JsonObject raw, ApiOperation op) => raw["paths"]![op.Path]![op.Method.Method.ToLowerInvariant()]!;
 
     /// <summary>
     /// Every property name reachable from a schema in the raw document, through refs, allOf and every variant. A
     /// variant's allOf names its bases; only their fields count there, not their own variants, which are other types.
     /// </summary>
-    private static HashSet<string> RawProperties(JsonNode? schema)
+    private static HashSet<string> RawProperties(JsonObject raw, JsonNode? schema)
     {
         var names = new HashSet<string>();
         var seen = new HashSet<string>();
         var bases = new HashSet<string>();
         static string RefName(JsonNode r) => r.GetValue<string>()[(r.GetValue<string>().LastIndexOf('/') + 1)..];
-        static JsonNode Named(string name) => Raw["components"]!["schemas"]![name]!;
+        JsonNode Named(string name) => raw["components"]!["schemas"]![name]!;
         static bool IsBaseOf(JsonNode schema, string variant) =>
             schema["discriminator"]?["mapping"]?.AsObject().Any(m => RefName(m.Value!) == variant) == true;
 

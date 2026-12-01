@@ -72,10 +72,10 @@ public sealed class ReadOperationTool(OpenApiCatalog catalog, ConsoleVersion con
     {
         var given = request.Params?.Arguments ?? new Dictionary<string, JsonElement>();
         var name = given.TryGetValue("operation", out var o) && o.ValueKind == JsonValueKind.String ? o.GetString() ?? "" : "";
-        var current = consoleVersion.Current;
-        if (consoleVersion.Catalog.Find(name) is not { } op)
-            return ToolText.Error(consoleVersion.Documents.Operation(name) is { } elsewhere
-                ? $"{name} is not in API document {current.Document.Version}, the one for this console: it came in with UniFi Network {elsewhere.Since}. Use search_operations to find what this console has."
+        var catalog = consoleVersion.Catalog;
+        if (catalog.Find(name) is not { } op)
+            return ToolText.Error(consoleVersion.Documents.Elsewhere(catalog, name) is { } why
+                ? $"{why} Use search_operations to find what this console has."
                 : $"No operation named '{name}'. Use search_operations to find one.");
         if (op.IsWrite)
             return ToolText.Error(writes.StateOf(op) switch

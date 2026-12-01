@@ -19,6 +19,7 @@ updates:
     directories:
       - "/src/UnifiMcp"
       - "/tests/UnifiMcp.Tests"
+      - "/tools/ApiDocuments"
     schedule:
       interval: weekly
     open-pull-requests-limit: 3

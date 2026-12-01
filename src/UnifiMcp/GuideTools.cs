@@ -130,9 +130,8 @@ public sealed class GuideTools(Settings settings, UnifiClient client, EnabledWri
     {
         var catalog = consoleVersion.Catalog;
         if (catalog.Find(operation ?? "") is not { } op)
-            return ToolText.Error(consoleVersion.Documents.Operation(operation ?? "") is { } elsewhere
-                ? $"{operation} came in with UniFi Network {elsewhere.Since}. API document {catalog.Version}, the one for this console, does not have it, so the console may not either."
-                : $"No operation named '{operation}'. Use search_operations to find one.");
+            return ToolText.Error(consoleVersion.Documents.Elsewhere(catalog, operation ?? "")
+                ?? $"No operation named '{operation}'. Use search_operations to find one.");
         var how = op.IsWrite ? RunWith(op) : $"{ReadOperationTool.ToolName} with operation \"{op.ToolName}\" and its parameters in arguments";
         return ToolText.Ok($"State: {StateOf(op)}. Run with: {how}.\n\n{catalog.Describe(op)}");
     }

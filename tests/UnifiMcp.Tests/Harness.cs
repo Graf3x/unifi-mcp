@@ -68,10 +68,11 @@ public sealed class Harness : IAsyncDisposable
     private static readonly OpenApiCatalog Catalog = OpenApiCatalog.Load();
 
     /// <summary>The startup line for these settings, as the host would log it with this many tools.</summary>
-    public static string Summary(Settings settings, int tools) => McpHost.StartupSummary(settings, EnabledWrites.From(settings, Catalog), tools);
+    public static string Summary(Settings settings, int tools) =>
+        McpHost.StartupSummary(settings, EnabledWrites.From(settings, Catalog, BundledDocuments.Embedded), tools);
 
     public static Settings NewSettings(string dir, bool writes = false, bool key = true, bool pin = true, bool confirmFallback = false,
-        IReadOnlyList<string>? writeTools = null)
+        IReadOnlyList<string>? writeTools = null, string apiDocument = BundledDocuments.Auto)
     {
         if (key) File.WriteAllText(Path.Combine(dir, "key"), ApiKey + "\n");
         if (pin) File.WriteAllText(Path.Combine(dir, "pin"), Pin);
@@ -84,6 +85,7 @@ public sealed class Harness : IAsyncDisposable
             AllowWrites = writes,
             AllowConfirmFallback = confirmFallback,
             WriteTools = writeTools,
+            ApiDocument = apiDocument,
             Listen = "http://127.0.0.1:0",
         };
     }
@@ -91,18 +93,21 @@ public sealed class Harness : IAsyncDisposable
     /// <param name="configure">Runs on the builder after the harness's own setup (e.g. a fake TimeProvider).</param>
     /// <param name="confirmFallback">UNIFI_ALLOW_CONFIRM_FALLBACK: a client that cannot show a form may approve with confirm.</param>
     /// <param name="writeTools">UNIFI_WRITE_TOOLS: the only write tools to register; null registers them all.</param>
+    /// <param name="console">The console's version as the startup read saw it; null builds as if that read failed.</param>
+    /// <param name="apiDocument">UNIFI_API_DOCUMENT.</param>
     public static async Task<Harness> StartAsync(bool writes = false, bool key = true, bool pin = true, string? login = Login,
         Func<HttpContext, Listener>? listenerOf = null, Action<WebApplicationBuilder>? configure = null, bool confirmFallback = false,
-        IReadOnlyList<string>? writeTools = null)
+        IReadOnlyList<string>? writeTools = null, string? console = null, string apiDocument = BundledDocuments.Auto)
     {
         var h = new Harness();
-        h.App = McpHost.Build(NewSettings(h.Dir, writes, key, pin, confirmFallback, writeTools), h.Unifi, b =>
+        var startup = console is null ? null : new ConsoleReading(200, console, null, null);
+        h.App = McpHost.Build(NewSettings(h.Dir, writes, key, pin, confirmFallback, writeTools, apiDocument), h.Unifi, b =>
         {
             b.WebHost.UseTestServer();
             b.Logging.AddProvider(h.Logs);
             b.Logging.AddFilter("UnifiMcp.Audit", LogLevel.Debug);
             configure?.Invoke(b);
-        }, listenerOf ?? (_ => Listener.Tailnet));
+        }, listenerOf ?? (_ => Listener.Tailnet), startup: startup);
         await h.App.StartAsync();
         h.Http = h.App.GetTestClient();
         if (login is not null) h.Http.DefaultRequestHeaders.Add(CallerPolicy.LoginHeader, login);

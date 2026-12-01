@@ -96,7 +96,7 @@ public sealed partial class SetupPageTests
                 b.Services.AddSingleton<ICertificateProbe>(probe);
                 b.Services.AddKeyedSingleton<HttpMessageHandler>(SetupChecks.OutboundKey, outbound);
             });
-        host.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"9.9.9"}""");
+        host.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"11.0.104"}""");
         var jar = new CookieJar { InnerHandler = host.App.GetTestServer().CreateHandler() };
         var http = new HttpClient(jar) { BaseAddress = new Uri(SetupOrigin) };
         http.DefaultRequestHeaders.Add(ListenerHeader, "setup");
@@ -351,7 +351,7 @@ public sealed partial class SetupPageTests
         }
         Assert.Equal([new Uri("https://unifi.example.com/healthz")], s.Outbound.Seen);
         var text = all.ToString();
-        Assert.Contains("9.9.9", text);
+        Assert.Contains("11.0.104", text);
         foreach (var secret in new[] { Harness.ApiKey, PublicHarness.DataKey, token, lanToken })
             Assert.DoesNotContain(secret, text);
     }
@@ -427,25 +427,18 @@ public sealed partial class SetupPageTests
     }
 
     [Theory]
-    [InlineData("same", "Ok")]
-    [InlineData("patch", "Ok")]
-    [InlineData("minor", "Warn")]
-    public async Task The_api_key_check_warns_when_the_console_is_a_minor_version_past_the_document(string console, string status)
+    [InlineData("11.0.97", "11.0.97", "Ok")]   // the default document, which the server started on
+    [InlineData("11.0.104", "11.0.97", "Ok")]  // no document of its own: the nearest lower serves it
+    [InlineData("11.1.58", "11.1.58", "Warn")] // another document: the write tools need a restart
+    [InlineData("12.0.3", "11.1.58", "Warn")]  // newer than every document
+    public async Task The_api_key_check_names_the_document_and_warns_when_it_needs_the_owner(string version, string document, string status)
     {
-        var doc = Version.Parse(OpenApiCatalog.Load().Version);
-        var version = console switch
-        {
-            "same" => doc.ToString(3),
-            "patch" => $"{doc.Major}.{doc.Minor}.{doc.Build + 1}",
-            _ => $"{doc.Major}.{doc.Minor + 1}.0",
-        };
         await using var s = await StartAsync();
         await s.UnlockAsync();
         s.Host.Unifi.Route("GET", "/v1/info", $$"""{"applicationVersion":"{{version}}"}""");
         var r = await s.CheckAsync("apikey");
         Assert.Equal(status, r.GetProperty("status").GetString());
-        Assert.Contains(version, r.GetProperty("summary").GetString());
-        if (status == "Warn") Assert.Contains(doc.ToString(3), r.GetProperty("summary").GetString());
+        Assert.Contains($"Accepted by UniFi Network {version}; API document {document} (", r.GetProperty("summary").GetString());
     }
 
     [Fact]
