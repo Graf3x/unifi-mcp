@@ -28,7 +28,7 @@ public static partial class Redaction
     public const string Mark = "[redacted]";
 
     /// <summary>The document's schema whose secret fields UNIFI_REVEAL_SECRETS=voucher-codes shows.</summary>
-    private const string VoucherSchema = "Hotspot voucher details";
+    public const string VoucherSchema = "Hotspot voucher details";
 
     private const string NotJson = "[an answer that is not JSON, so it is not shown]";
 

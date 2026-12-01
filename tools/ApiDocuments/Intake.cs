@@ -149,7 +149,9 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
     /// replaces or folds away, or this one when the kept document stays) can differ from the one that stays only there,
     /// and a description can mark a field secret. Verify cannot see it, as it compares only the documents left. So every
     /// field the manifest's list hid before must still be on it, and so must every field this copy marks; verify's own
-    /// check covers the rest. A field the name rule hides anyway is not lost.
+    /// check covers the rest. A field the name rule hides anyway is not lost, nor one the operation's list still has under
+    /// another schema, as its answers hide a listed field by name; but a list that has it only in the voucher schema shows
+    /// it when UNIFI_REVEAL_SECRETS=voucher-codes, so that does not stand in for a marking elsewhere.
     /// </summary>
     private static List<string> Unmarked(DocumentManifest? before, DocumentManifest after,
         List<(ManifestDocument Document, IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Marks)> displaced,
@@ -157,7 +159,9 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
     {
         const string Remedy = "extend Redaction's name rule to cover it, or review the document, before this comes in";
         bool Hidden(string operationId, SecretField field) =>
-            Redaction.IsSecretName(field.Field) || after.Generated.Secrets.GetValueOrDefault(operationId)?.Contains(field) == true;
+            Redaction.IsSecretName(field.Field)
+            || after.Generated.Secrets.GetValueOrDefault(operationId)?.Any(f => f.Field == field.Field
+                   && (f.Schema != Redaction.VoucherSchema || field.Schema == Redaction.VoucherSchema)) == true;
         static string Name(SecretField field) => field.Schema.Length == 0 ? field.Field : $"{field.Schema}.{field.Field}";
 
         var lines = new List<string>();

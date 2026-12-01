@@ -178,16 +178,33 @@ public sealed class IntakeTests : IDisposable
     [Fact]
     public async Task A_community_copy_folded_into_another_contracts_document_cannot_take_a_marking_with_it()
     {
-        // The community 10.0.5 marks the field in its Info schema, 10.0.9 in the answer written out in place. The
-        // official 10.0.5 has 10.0.9's contract, so the community copy goes, and with it the Info marking.
+        // The community 10.0.5 marks the field in the answer written out in place; 10.0.9 marks it only in the voucher
+        // schema, whose fields UNIFI_REVEAL_SECRETS=voucher-codes shows. The official 10.0.5 has 10.0.9's contract, so
+        // the community copy goes, and with it the marking that hid the field whatever the setting.
+        Bundle(("10.0.5", Document("10.0.5", "string", Secret), false),
+            ("10.0.9", Document("10.0.9", "integer", Secret, schema: Redaction.VoucherSchema), true));
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "integer", schema: Redaction.VoucherSchema));
+
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Assert.Contains("10.0.5 (community copy", output);
+        Assert.Equal(["10.0.9.json"], Folder.JsonFiles());
+    }
+
+    [Fact]
+    public async Task A_marking_a_kept_document_has_under_another_schema_is_not_lost()
+    {
+        // The community 10.0.5 marks the field in its Info schema, 10.0.9 in the answer written out in place. An
+        // operation's answers hide a listed field by its name, wherever it sits, so the fold loses nothing.
         Bundle(("10.0.5", Document("10.0.5", "string", Secret, schema: "Info"), false), ("10.0.9", Document("10.0.9", "integer", Secret), true));
 
         var (code, output) = await Add("10.0.5", Document("10.0.5", "integer"));
 
-        Assert.Equal(1, code);
-        Assert.Contains("redaction: getInfo's Info.applicationVersion", output);
-        Assert.Contains("10.0.5 (community copy", output);
+        Assert.True(code == 0, output);
+        Assert.DoesNotContain("redaction:", output);
         Assert.Equal(["10.0.9.json"], Folder.JsonFiles());
+        Assert.True(Hidden());
     }
 
     [Fact]
