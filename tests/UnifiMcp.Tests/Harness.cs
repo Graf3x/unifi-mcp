@@ -65,11 +65,10 @@ public sealed class Harness : IAsyncDisposable
     /// <summary>Every log line the host writes, formatted; the audit category is captured down to Debug.</summary>
     public LogCapture Logs { get; } = new();
 
-    private static readonly OpenApiCatalog Catalog = OpenApiCatalog.Load();
-
-    /// <summary>The startup line for these settings, as the host would log it with this many tools.</summary>
+    /// <summary>The startup line for these settings, as the host would log it with this many tools, on the default document.</summary>
     public static string Summary(Settings settings, int tools) =>
-        McpHost.StartupSummary(settings, EnabledWrites.From(settings, Catalog, BundledDocuments.Embedded), tools);
+        McpHost.StartupSummary(settings,
+            new ConsoleOperations(settings, BundledDocuments.Embedded, BundledDocuments.Embedded.Match(null, settings.ApiDocument)), tools);
 
     public static Settings NewSettings(string dir, bool writes = false, bool key = true, bool pin = true, bool confirmFallback = false,
         IReadOnlyList<string>? writeTools = null, string apiDocument = BundledDocuments.Auto)

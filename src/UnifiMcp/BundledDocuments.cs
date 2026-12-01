@@ -168,7 +168,7 @@ public sealed class BundledDocuments
 
     /// <summary>
     /// The version map moves forward: every version a later document serves is above every version an earlier one serves,
-    /// and the oldest known version maps to the oldest document. The tools tell "came in later" from
+    /// and the oldest known version maps to the oldest document. <see cref="ConsoleOperations"/> tells "came in later" from
     /// "not in this document" by comparing an operation's first console version with a document's version, which is
     /// right only then. tools/ApiDocuments verify checks it too; this makes a bad manifest fail at load, not answer wrongly.
     /// </summary>
@@ -216,23 +216,6 @@ public sealed class BundledDocuments
             using var stream = _open(v + ".json");
             return OpenApiCatalog.Parse(stream);
         })).Value;
-
-    /// <summary>The operation entry for a tool name in any bundled document, or null.</summary>
-    public OperationEntry? Operation(string tool) => Manifest.Generated.Operations.FirstOrDefault(o => o.Tool == tool);
-
-    /// <summary>
-    /// Why <paramref name="catalog"/>, the document for the console, lacks a name another bundled document has: renamed
-    /// since, or added in a later version. Null when no bundled document has it either.
-    /// </summary>
-    public string? Elsewhere(OpenApiCatalog catalog, string tool)
-    {
-        if (Manifest.Renames.FirstOrDefault(r => r.From == tool && catalog.Find(r.To) is not null) is { } rename)
-            return $"{tool} was renamed {rename.To} in UniFi Network {rename.At}: use {rename.To}.";
-        if (Operation(tool) is not { } entry) return null;
-        return NetworkVersion.Parse(entry.Since) > NetworkVersion.Parse(catalog.Version)
-            ? $"{tool} came in with UniFi Network {entry.Since}. API document {catalog.Version}, the one for this console, does not have it, so the console may not either."
-            : $"{tool} is not in API document {catalog.Version}, the one for this console.";
-    }
 
     /// <summary>
     /// Why <paramref name="setting"/> is not a value UNIFI_API_DOCUMENT takes, or null when it is: <c>auto</c>,

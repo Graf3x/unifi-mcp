@@ -44,8 +44,9 @@ public static class McpHost
         var documents = BundledDocuments.Embedded;
         if (documents.CheckSetting(settings.ApiDocument) is { } badDocument) throw new ArgumentException(badDocument);
         var boot = documents.Match(startup, settings.ApiDocument);
-        var catalog = documents.Catalog(boot.Document);
-        var writes = EnabledWrites.From(settings, catalog, documents);
+        // The host's ConsoleVersion is built with the host, after this; the operations ask it only once tools are called.
+        IServiceProvider? services = null;
+        var operations = new ConsoleOperations(settings, documents, boot, () => services!.GetRequiredService<ConsoleVersion>());
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
         var unixConnections = new UnixConnections();
         ConfigureListener(builder, settings, unixConnections);
@@ -57,16 +58,15 @@ public static class McpHost
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(new UnifiClient(settings, new ConsoleTransport(settings, unifi)));
         builder.Services.AddSingleton(sp => new ConsoleReads(sp.GetRequiredService<UnifiClient>(), sp.GetRequiredService<TimeProvider>()));
-        builder.Services.AddSingleton(catalog);
         builder.Services.AddSingleton(documents);
         builder.Services.AddSingleton(new StartupDocument(startup, boot));
         builder.Services.AddSingleton<ConsoleVersion>();
-        builder.Services.AddSingleton(writes);
+        builder.Services.AddSingleton(operations);
         // Reads share one tool; each write is its own destructive tool, listed only when writes are on (and, with
         // UNIFI_WRITE_TOOLS, only the ones named). Registered as services (which the MCP server collects) so they get the
         // host's client.
-        builder.Services.AddSingleton<McpServerTool>(sp => new ReadOperationTool(catalog, sp.GetRequiredService<ConsoleVersion>(), sp.GetRequiredService<UnifiClient>(), writes));
-        foreach (var op in writes.Operations)
+        builder.Services.AddSingleton<McpServerTool>(sp => new ReadOperationTool(operations, sp.GetRequiredService<UnifiClient>()));
+        foreach (var op in operations.EnabledWrites)
             builder.Services.AddSingleton<McpServerTool>(sp => new ApiTool(op, sp.GetRequiredService<UnifiClient>()));
         // The Google callback URL carries the authorization code and state in its query. Hosting logs every request URL at
         // Information and OIDC traces the message at Trace, so neither may reach the logs.
@@ -99,7 +99,7 @@ public static class McpHost
                 {
                     Name = "unifi-network",
                     Title = "UniFi Network",
-                    Description = $"The UniFi Network API (v{catalog.Version}) for this home network: read-only unless the owner enables writes.",
+                    Description = $"The UniFi Network API (v{boot.Document.Version}) for this home network: read-only unless the owner enables writes.",
                     Version = Versions.Server,
                     // What Claude shows in its connector list. The icons are served on the public listener (Task 8).
                     WebsiteUrl = publicBase,
@@ -110,7 +110,7 @@ public static class McpHost
                         new() { Source = $"{publicBase}/mcp/icon-32.png", MimeType = "image/png", Sizes = ["32x32"] },
                     ],
                 };
-                o.ServerInstructions = Instructions(catalog.Version);
+                o.ServerInstructions = Instructions(boot.Document.Version);
             })
             .WithHttpTransport(o => o.Stateless = true)
             // Who ran which tool, for every tool; arguments are never logged.
@@ -121,6 +121,7 @@ public static class McpHost
             .WithResources(ViewResources.All());
 
         var app = builder.Build();
+        services = app.Services;
         var publicOrigin = settings.PublicBaseUrl?.GetLeftPart(UriPartial.Authority);
         app.Use(async (ctx, next) =>
         {
@@ -152,22 +153,20 @@ public static class McpHost
         ConnectorHosting.MapConnector(app);
         SetupPage.Map(app);
 
-        var total = 1 + writes.Operations.Count + CountTools(typeof(GuideTools)) + CountTools(typeof(FaqTools)) + CountTools(typeof(DiagnosticTools));
+        var total = 1 + operations.EnabledWrites.Count + CountTools(typeof(GuideTools)) + CountTools(typeof(FaqTools)) + CountTools(typeof(DiagnosticTools));
         app.Lifetime.ApplicationStarted.Register(() =>
         {
             var claims = app.Services.GetService<SocketClaims>();
             RestrictSocket(claims);
-            app.Logger.LogInformation("{Summary}", StartupSummary(settings, writes, total, connector));
+            app.Logger.LogInformation("{Summary}", StartupSummary(settings, operations, total, connector));
             // Built now, so every answer to /v1/info from here on keeps the console's version.
             _ = app.Services.GetRequiredService<ConsoleVersion>();
             // A configured server that could not read the console at startup is worth a warning: it may be on the wrong document.
             app.Logger.Log(boot.Kind == MatchKind.NotRead && startup is { Read: false } && settings.Missing().Count == 0 ? LogLevel.Warning : LogLevel.Information,
                 "API document: UniFi Network API {Document} ({Source}), {How}.", boot.Document.Version, boot.Document.SourceText, boot.How);
             if (boot.Warning is { } bootWarning) app.Logger.LogWarning("{Warning}", bootWarning);
-            foreach (var warning in writes.Warnings(boot.Document.Version))
-                app.Logger.LogWarning("{Warning}", warning);
-            if (writes.Limited && !writes.On)
-                app.Logger.LogInformation("UNIFI_WRITE_TOOLS has no effect while UNIFI_ALLOW_WRITES is not true: no write tools are registered.");
+            foreach (var (level, text) in operations.StartupLog())
+                app.Logger.Log(level, "{Writes}", text);
             // A misspelt setting is otherwise ignored without a word; names only, never values.
             foreach (var warning in unknownNameWarnings ?? [])
                 app.Logger.LogWarning("{Warning}", warning);
@@ -197,7 +196,7 @@ public static class McpHost
 
     /// <summary>One line for the logs: what is missing and what mode this is. Paths and counts only, never a value.</summary>
     /// <param name="connectorState">The host's connector state, so a broken keyring is reported; null judges by the settings alone.</param>
-    public static string StartupSummary(Settings settings, EnabledWrites writes, int tools, ConnectorState? connectorState = null)
+    public static string StartupSummary(Settings settings, ConsoleOperations operations, int tools, ConnectorState? connectorState = null)
     {
         var missing = settings.Missing();
         var state = missing.Count == 0 ? "configured" : "not configured (" + string.Join("; ", missing) + ")";
@@ -206,7 +205,7 @@ public static class McpHost
         var connector = publicMissing.Count > 0 ? "not configured (" + string.Join("; ", publicMissing) + ")"
             : connectorState?.Reason is { } reason ? "unavailable (" + reason + ")"
             : "ready";
-        return $"unifi-mcp on {settings.Listen} for {settings.BaseUrl}: {state}, writes {Writes(writes)}, {tools} tools, {settings.AllowedLogins().Count} allowed login(s), connector {connector}, sign-in {settings.SignIn.ToString().ToLowerInvariant()}, access token {(settings.AccessToken is null ? "off" : "on")}, LAN {settings.LanListen ?? "off"}";
+        return $"unifi-mcp on {settings.Listen} for {settings.BaseUrl}: {state}, writes {operations.WritesSummary()}, {tools} tools, {settings.AllowedLogins().Count} allowed login(s), connector {connector}, sign-in {settings.SignIn.ToString().ToLowerInvariant()}, access token {(settings.AccessToken is null ? "off" : "on")}, LAN {settings.LanListen ?? "off"}";
     }
 
     /// <summary>
@@ -237,14 +236,6 @@ public static class McpHost
         }
         await using (app)
             await app.WaitForShutdownAsync();
-    }
-
-    private static string Writes(EnabledWrites writes)
-    {
-        if (!writes.On) return "off";
-        if (!writes.Limited) return "ON";
-        var count = writes.Operations.Count;
-        return $"ON ({count} tool{(count == 1 ? "" : "s")}, UNIFI_WRITE_TOOLS)";
     }
 
     private const string UnifiCallerScheme = "UnifiCaller";
