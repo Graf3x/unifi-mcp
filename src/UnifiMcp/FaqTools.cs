@@ -15,8 +15,18 @@ namespace UnifiMcp;
 [McpServerToolType]
 public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVersion consoleVersion)
 {
-    /// <summary>A network from the list; <see cref="Details"/> is null when its details could not be read, so its subnet is unknown.</summary>
-    private sealed record Net(string Name, int Vlan, IPAddress? Host, int Prefix, JsonElement? Details);
+    /// <summary>
+    /// A network from the list; <see cref="Details"/> is null when its details could not be read, so its subnet is unknown.
+    /// <see cref="Extra"/> holds its additional IPv4 subnets, the ranges it carries besides the primary one.
+    /// </summary>
+    private sealed record Net(string Name, int Vlan, IPAddress? Host, int Prefix, JsonElement? Details, IReadOnlyList<(IPAddress Host, int Prefix)>? Extra = null)
+    {
+        /// <summary>The primary subnet, then any additional ones: "192.0.2.1/24 + 198.51.100.1/24".</summary>
+        public string Subnets => string.Join(" + ", (Extra ?? []).Select(e => $"{e.Host}/{e.Prefix}").Prepend($"{Host}/{Prefix}"));
+    }
+
+    /// <summary>Which of a network's ranges an address is in; a primary match outranks an additional one.</summary>
+    private enum Match { None, Additional, Primary }
 
     /// <summary>
     /// What is known of the site's networks. <see cref="All"/> is null when the list could not be read, and
@@ -75,7 +85,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 continue;
             }
             var members = clients.Where(c => InSubnet(Ip(c), n)).ToList();
-            a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Host}/{n.Prefix}): {members.Count} client(s)");
+            a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
             a.Line(ClientTable(members, devices));
         }
 
@@ -149,9 +159,11 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         a.Line($"## Client\n{TextOrNull(matches[0], "name")}: current IP {ip ?? "unknown"}, MAC {TextOrNull(matches[0], "macAddress") ?? "?"}").Line();
 
         var nets = await NetworksAsync(a, id, ct);
-        var net = nets.Read.FirstOrDefault(n => InSubnet(ip, n));
+        // A network the address is in by its primary subnet comes before one it is in by an additional subnet.
+        var (net, match) = nets.Read.Select(n => (n, MatchSubnet(ip, n))).Where(m => m.Item2 != Match.None)
+            .OrderByDescending(m => m.Item2).FirstOrDefault();
         a.Line("## Network");
-        if (net is not null) a.Line(DescribePool(net, ip)).Line();
+        if (net is not null) a.Line(DescribePool(net, ip, match)).Line();
         else if (nets.Complete) a.Line("The client's address is in no known subnet.").Line();
         else a.Line($"Which network the client's address is in is unknown, so its DHCP pool was not checked: it is in no subnet that could be read, and {nets.Gap}.").Line();
 
@@ -253,12 +265,16 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 var d = await console.GetJsonAsync($"/v1/sites/{site}/networks/{TextOrNull(n, "id")}", ct);
                 IPAddress? host = null;
                 var prefix = 0;
+                List<(IPAddress, int)> extra = [];
                 if (d.TryGetProperty("ipv4Configuration", out var v4) && v4.ValueKind == JsonValueKind.Object)
                 {
                     if (IPAddress.TryParse(TextOrNull(v4, "hostIpAddress"), out var parsed)) host = parsed;
                     if (v4.TryGetProperty("prefixLength", out var p) && p.TryGetInt32(out var bits)) prefix = bits;
+                    if (v4.TryGetProperty("additionalHostIpSubnets", out var more) && more.ValueKind == JsonValueKind.Array)
+                        foreach (var e in more.EnumerateArray())
+                            if (e.ValueKind == JsonValueKind.String && ParseSubnet(e.GetString()) is { } subnet) extra.Add(subnet);
                 }
-                return new Net(name, vlan, host, prefix, d);
+                return new Net(name, vlan, host, prefix, d, extra.Count > 0 ? extra : null);
             });
             // Once the answer's console budget is spent every further read would fail alike, so the rest stay unread
             // (subnet unknown) with one failure line, not one each.
@@ -271,15 +287,19 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     private async Task<Dictionary<string, string>> DevicesAsync(string site, CancellationToken ct) =>
         (await console.GetAllAsync($"/v1/sites/{site}/devices", ct)).ToDictionary(d => TextOrNull(d, "id") ?? "", d => TextOrNull(d, "name") ?? "?");
 
-    private static string DescribePool(Net net, string? ip)
+    private static string DescribePool(Net net, string? ip, Match match)
     {
-        var header = $"{net.Name} (VLAN {net.Vlan}, {net.Host}/{net.Prefix}). ";
+        var header = $"{net.Name} (VLAN {net.Vlan}, {net.Subnets}). ";
         if (net.Details is not { } details || !details.TryGetProperty("ipv4Configuration", out var v4) || !v4.TryGetProperty("dhcpConfiguration", out var dhcp) || dhcp.ValueKind != JsonValueKind.Object)
             return header + "No DHCP on this network.";
         if (TextOrNull(dhcp, "mode") != "SERVER" || !dhcp.TryGetProperty("ipAddressRange", out var range))
             return header + $"DHCP mode {TextOrNull(dhcp, "mode")}: addresses come from elsewhere.";
         var start = TextOrNull(range, "start");
         var stop = TextOrNull(range, "stop");
+        // A network has one DHCP pool, on its primary subnet, so an address on an additional subnet is never in it and
+        // "outside the pool" would read as a misconfiguration.
+        if (match == Match.Additional)
+            return header + $"The client's address is on an additional subnet of {net.Name}; the network's DHCP server pool {start} to {stop} serves its primary subnet {net.Host}/{net.Prefix} instead.";
         var inside = ToUInt(ip) is { } a && ToUInt(start) is { } s && ToUInt(stop) is { } e && a >= s && a <= e;
         return header + $"DHCP server pool {start} to {stop}. The client's address is {(inside ? "inside" : "outside")} the pool.";
     }
@@ -291,12 +311,31 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             return new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "", TextOrNull(c, "type") ?? "?", via is null ? "" : devices.GetValueOrDefault(via, via) };
         }));
 
-    private static bool InSubnet(string? ip, Net net)
+    private static bool InSubnet(string? ip, Net net) => MatchSubnet(ip, net) != Match.None;
+
+    private static Match MatchSubnet(string? ip, Net net)
     {
-        if (ToUInt(ip) is not { } a || net.Host is null || net.Prefix is < 1 or > 32 || ToUInt(net.Host.ToString()) is not { } h) return false;
-        var mask = uint.MaxValue << (32 - net.Prefix);
+        if (ToUInt(ip) is not { } a) return Match.None;
+        if (InRange(a, net.Host, net.Prefix)) return Match.Primary;
+        return net.Extra?.Any(e => InRange(a, e.Host, e.Prefix)) == true ? Match.Additional : Match.None;
+    }
+
+    private static bool InRange(uint a, IPAddress? host, int prefix)
+    {
+        if (host is null || prefix is < 1 or > 32 || ToUInt(host.ToString()) is not { } h) return false;
+        var mask = uint.MaxValue << (32 - prefix);
         return (a & mask) == (h & mask);
     }
+
+    /// <summary>
+    /// An additional subnet, "a.b.c.d/nn": IPv4, prefix 1 to 32, host bits allowed (the field holds host subnets, like
+    /// hostIpAddress, and <see cref="IPNetwork.TryParse(string, out IPNetwork)"/> would reject "198.51.100.1/24"). The API
+    /// documents give no format, so anything else is skipped rather than failing the network.
+    /// </summary>
+    private static (IPAddress, int)? ParseSubnet(string? text) =>
+        text?.Split('/') is [var address, var bits] && ToUInt(address) is not null && int.TryParse(bits, out var prefix) && prefix is >= 1 and <= 32
+            ? (IPAddress.Parse(address), prefix)
+            : null;
 
     private static uint? ToUInt(string? ip)
     {
