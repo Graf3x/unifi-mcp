@@ -116,8 +116,6 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
 
     private readonly HttpClient _outbound = new(outbound, disposeHandler: false) { Timeout = TunnelTimeout };
 
-    private string DocumentVersion => consoleVersion.Document;
-
     private int Guide => SetupGuide.GuideOf(settings);
     private string ConsoleAnchor => Guide == 1 ? Guide1 : ConsoleValues;
 
@@ -209,9 +207,10 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
                 return new("apikey", CheckStatus.Fail, r.Failure!,
                     r.Status is >= 200 and < 300 ? null : "UNIFI_URL may point at something other than a UniFi console, or its Network application isn't running.", ConsoleAnchor);
             if (r.Version is null) return new("apikey", CheckStatus.Ok, "Accepted.");
-            return r.Warning is { } newer
-                ? new("apikey", CheckStatus.Warn, $"Accepted by UniFi Network {r.Version}, newer than the API document ({DocumentVersion}).", newer)
-                : new("apikey", CheckStatus.Ok, $"Accepted by UniFi Network {r.Version}.");
+            var document = consoleVersion.Current.Document;
+            return r.Warning is { } warning
+                ? new("apikey", CheckStatus.Warn, $"Accepted by UniFi Network {r.Version}; API document {document.Version} ({document.SourceText}).", warning)
+                : new("apikey", CheckStatus.Ok, $"Accepted by UniFi Network {r.Version}; API document {document.Version} ({document.SourceText}).");
         }
         catch (UnifiError e) when (IsCertificate(e))
         {

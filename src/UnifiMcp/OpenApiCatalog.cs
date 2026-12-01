@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -57,8 +56,8 @@ public sealed record ApiOperation(string ToolName, string OperationId, HttpMetho
 }
 
 /// <summary>
-/// The pinned OpenAPI document (embedded at build) turned into a table of operations. Tools are generated from this
-/// table so the server covers the API exactly and a new API version is a new document, not new code.
+/// One bundled OpenAPI document (<see cref="BundledDocuments"/>) turned into a table of operations. Tools are generated
+/// from this table so the server covers the API exactly and a new API version is a new document, not new code.
 /// </summary>
 public sealed partial class OpenApiCatalog
 {
@@ -84,12 +83,15 @@ public sealed partial class OpenApiCatalog
         Operations = ops.OrderBy(o => o.ToolName, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>The default bundled document's operations (<see cref="BundledDocuments.Default"/>).</summary>
     public static OpenApiCatalog Load()
     {
-        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("openapi.json")
-            ?? throw new InvalidOperationException("The embedded OpenAPI document is missing.");
-        return new OpenApiCatalog(JsonNode.Parse(stream)!.AsObject());
+        var bundle = BundledDocuments.Embedded;
+        return bundle.Catalog(bundle.Default);
     }
+
+    /// <summary>One OpenAPI document's operations.</summary>
+    public static OpenApiCatalog Parse(Stream stream) => new(JsonNode.Parse(stream)!.AsObject());
 
     public ApiOperation? Find(string name) => Operations.FirstOrDefault(o => o.ToolName == name);
 

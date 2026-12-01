@@ -42,6 +42,12 @@ public sealed partial record Settings
     /// blank) means every write tool. The names are checked against the catalog when the host is built (<see cref="UnifiMcp.EnabledWrites"/>).
     /// </summary>
     public IReadOnlyList<string>? WriteTools { get; init; }
+    /// <summary>
+    /// UNIFI_API_DOCUMENT: which bundled API document to use. <c>auto</c> (the default) matches the console's version,
+    /// <c>official</c> does the same among the official documents only, and an exact bundled version pins that document.
+    /// Checked against the bundle when the host is built (<see cref="BundledDocuments.CheckSetting"/>).
+    /// </summary>
+    public string ApiDocument { get; init; } = BundledDocuments.Auto;
     /// <summary>UNIFI_REVEAL_SECRETS=voucher-codes: hotspot voucher codes reach the client. Off by default; see <see cref="Redaction"/>.</summary>
     public bool RevealVoucherCodes { get; init; }
     /// <summary>
@@ -169,6 +175,7 @@ public sealed partial record Settings
             AllowedLoginsValue = Blank(env("MCP_ALLOWED_LOGINS")),
             AllowWrites = env("UNIFI_ALLOW_WRITES") == "true", // only the literal: a typo must leave writes off
             WriteTools = writeTools.Length == 0 ? null : writeTools,
+            ApiDocument = Blank(env("UNIFI_API_DOCUMENT"))?.ToLowerInvariant() ?? d.ApiDocument,
             RevealVoucherCodes = reveal.Contains("voucher-codes"),
             AllowConfirmFallback = env("UNIFI_ALLOW_CONFIRM_FALLBACK") == "true", // likewise: a typo leaves it off
             Listen = Blank(env("MCP_LISTEN")) ?? d.Listen,
@@ -239,7 +246,7 @@ public sealed partial record Settings
     private bool PrintMembers(System.Text.StringBuilder sb)
     {
         sb.Append($"BaseUrl = {BaseUrl}, Site = {Site}, ApiKeyFile = {ApiKeyFile}, CertPinFile = {CertPinFile}, ")
-          .Append($"AllowedLoginsFile = {AllowedLoginsFile}, AllowWrites = {AllowWrites}, WriteTools = {(WriteTools is null ? "(all)" : string.Join(",", WriteTools))}, AllowConfirmFallback = {AllowConfirmFallback}, RevealVoucherCodes = {RevealVoucherCodes}, Listen = {Listen}, ")
+          .Append($"AllowedLoginsFile = {AllowedLoginsFile}, AllowWrites = {AllowWrites}, WriteTools = {(WriteTools is null ? "(all)" : string.Join(",", WriteTools))}, ApiDocument = {ApiDocument}, AllowConfirmFallback = {AllowConfirmFallback}, RevealVoucherCodes = {RevealVoucherCodes}, Listen = {Listen}, ")
           .Append($"AllowLoopbackTcp = {AllowLoopbackTcp}, ApiKeyValue = {Mask(ApiKeyValue)}, PublicListen = {PublicListen}, ")
           .Append($"PublicBaseUrl = {PublicBaseUrl}, GoogleClientId = {GoogleClientId}, GoogleClientSecret = {Mask(GoogleClientSecret)}, ")
           .Append($"GoogleAuthority = {GoogleAuthority}, AllowedGoogleEmailsFile = {AllowedGoogleEmailsFile}, ")

@@ -37,11 +37,22 @@ public sealed class UnifiClient(Settings settings, ConsoleTransport transport)
 
     public Settings Settings => settings;
 
-    public Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
+    /// <summary>
+    /// Every answer to GET /v1/info, whoever asked (a tool, get_info through call_read_operation, the setup page), so
+    /// <see cref="ConsoleVersion"/> always holds the latest version.
+    /// </summary>
+    internal event Action<UnifiResponse>? InfoAnswered;
+
+    /// <summary>The Integration API's path for the console's version, from its root.</summary>
+    public const string InfoPath = "/v1/info";
+
+    public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
     {
         if (method != HttpMethod.Get && !settings.AllowWrites)
             throw new UnifiError("Writes are disabled (UNIFI_ALLOW_WRITES is not true), so nothing was sent.");
-        return transport.SendAsync(method, ApiRoot + path, body, ct);
+        var response = await transport.SendAsync(method, ApiRoot + path, body, ct);
+        if (method == HttpMethod.Get && path == InfoPath) InfoAnswered?.Invoke(response);
+        return response;
     }
 
     /// <summary>A request to the internal API, relative to /proxy/network. Only <see cref="ConsoleReads"/> sends these.</summary>

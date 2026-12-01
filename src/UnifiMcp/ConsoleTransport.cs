@@ -22,7 +22,7 @@ public enum CertificateVerdict { Refused, KeyPin, CertificatePin, Ca }
 /// key), and several may be listed. With no pin nothing matches, so verification cannot be off. With
 /// UNIFI_CERT_TRUST=ca the usual chain and host-name checks apply instead. Pins are read again at each handshake.
 /// </remarks>
-public sealed class ConsoleTransport
+public sealed class ConsoleTransport : IDisposable
 {
     /// <summary>A certificate the console presented and this server refused: its fingerprints and the TLS stack's view.</summary>
     private sealed record Refused(string Certificate, string Key, SslPolicyErrors Errors);
@@ -56,6 +56,13 @@ public sealed class ConsoleTransport
         _deadline = deadline ?? Deadline;
         // The deadline below covers the whole request, the body included, so the client's own timeout is not needed.
         _http = new HttpClient(handler ?? PinnedHandler(), disposeHandler: handler is null) { Timeout = Timeout.InfiniteTimeSpan };
+    }
+
+    /// <summary>The HTTP client, and its handler when this transport built it; for the startup read's transport of its own.</summary>
+    public void Dispose()
+    {
+        _http.Dispose();
+        _slots.Dispose();
     }
 
     /// <summary>

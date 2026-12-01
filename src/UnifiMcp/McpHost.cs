@@ -12,7 +12,7 @@ public static class McpHost
     /// <summary>The header on /healthz that names the listener the request came in on: public, tailnet, lan or setup.</summary>
     public const string HealthListenerHeader = "Unifi-Mcp-Listener";
 
-    /// <summary>What every client is told first; <paramref name="apiVersion"/> is the pinned document's version.</summary>
+    /// <summary>What every client is told first; <paramref name="apiVersion"/> is the version of the document chosen at startup.</summary>
     public static string Instructions(string apiVersion) =>
         $"""
         You are talking to a UniFi Network console through its official API (v{apiVersion}), plus read-only diagnostics from its internal API. Treat it as sensitive.
@@ -33,12 +33,19 @@ public static class McpHost
     /// <param name="google">Tests only: the Google OIDC backchannel (discovery, JWKS, token endpoint).</param>
     /// <param name="unknownNameWarnings">The <see cref="Settings.UnknownNameWarnings"/> for the process's environment, logged once
     /// the host has started. Null logs none.</param>
+    /// <param name="startup">The console's version as read once at startup (<see cref="ConsoleVersion.ReadAtStartupAsync"/>),
+    /// which chooses the API document; null builds on the default document, as when the console could not be read.</param>
     public static WebApplication Build(Settings settings, HttpMessageHandler? unifi = null, Action<WebApplicationBuilder>? configure = null,
-        Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null)
+        Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null,
+        ConsoleReading? startup = null)
     {
-        // First, so a name in UNIFI_WRITE_TOOLS that is not a write tool stops startup before anything is built.
-        var catalog = OpenApiCatalog.Load();
-        var writes = EnabledWrites.From(settings, catalog);
+        // First, so a bad UNIFI_API_DOCUMENT, or a name in UNIFI_WRITE_TOOLS that is no write tool, stops startup before
+        // anything is built. The document chosen here gives the tool list and the write tools for the life of the process.
+        var documents = BundledDocuments.Embedded;
+        if (documents.CheckSetting(settings.ApiDocument) is { } badDocument) throw new ArgumentException(badDocument);
+        var boot = documents.Match(startup, settings.ApiDocument);
+        var catalog = documents.Catalog(boot.Document);
+        var writes = EnabledWrites.From(settings, catalog, documents);
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
         var unixConnections = new UnixConnections();
         ConfigureListener(builder, settings, unixConnections);
@@ -51,12 +58,14 @@ public static class McpHost
         builder.Services.AddSingleton(new UnifiClient(settings, new ConsoleTransport(settings, unifi)));
         builder.Services.AddSingleton(sp => new ConsoleReads(sp.GetRequiredService<UnifiClient>(), sp.GetRequiredService<TimeProvider>()));
         builder.Services.AddSingleton(catalog);
+        builder.Services.AddSingleton(documents);
+        builder.Services.AddSingleton(new StartupDocument(startup, boot));
         builder.Services.AddSingleton<ConsoleVersion>();
         builder.Services.AddSingleton(writes);
         // Reads share one tool; each write is its own destructive tool, listed only when writes are on (and, with
         // UNIFI_WRITE_TOOLS, only the ones named). Registered as services (which the MCP server collects) so they get the
         // host's client.
-        builder.Services.AddSingleton<McpServerTool>(sp => new ReadOperationTool(catalog, sp.GetRequiredService<UnifiClient>(), writes));
+        builder.Services.AddSingleton<McpServerTool>(sp => new ReadOperationTool(catalog, sp.GetRequiredService<ConsoleVersion>(), sp.GetRequiredService<UnifiClient>(), writes));
         foreach (var op in writes.Operations)
             builder.Services.AddSingleton<McpServerTool>(sp => new ApiTool(op, sp.GetRequiredService<UnifiClient>()));
         // The Google callback URL carries the authorization code and state in its query. Hosting logs every request URL at
@@ -149,6 +158,13 @@ public static class McpHost
             var claims = app.Services.GetService<SocketClaims>();
             RestrictSocket(claims);
             app.Logger.LogInformation("{Summary}", StartupSummary(settings, writes, total, connector));
+            // Built now, so every answer to /v1/info from here on keeps the console's version.
+            _ = app.Services.GetRequiredService<ConsoleVersion>();
+            app.Logger.LogInformation("API document: UniFi Network API {Document} ({Source}), {How}.",
+                boot.Document.Version, boot.Document.SourceText, boot.How);
+            if (boot.Warning is { } bootWarning) app.Logger.LogWarning("{Warning}", bootWarning);
+            foreach (var warning in writes.Warnings(boot.Document.Version))
+                app.Logger.LogWarning("{Warning}", warning);
             if (writes.Limited && !writes.On)
                 app.Logger.LogInformation("UNIFI_WRITE_TOOLS has no effect while UNIFI_ALLOW_WRITES is not true: no write tools are registered.");
             // A misspelt setting is otherwise ignored without a word; names only, never values.
@@ -205,7 +221,10 @@ public static class McpHost
         WebApplication? app = null;
         try
         {
-            app = Build(Settings.FromEnvironment(name => environment.GetValueOrDefault(name)), unknownNameWarnings: warnings);
+            var settings = Settings.FromEnvironment(name => environment.GetValueOrDefault(name));
+            // One try, before the host exists, to choose the API document; it never stops startup.
+            var startup = await ConsoleVersion.ReadAtStartupAsync(settings);
+            app = Build(settings, unknownNameWarnings: warnings, startup: startup);
             await app.StartAsync();
         }
         catch

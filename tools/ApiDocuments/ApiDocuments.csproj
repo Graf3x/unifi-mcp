@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The intake and check tool for the bundled API documents (openapi/network/). It runs in CI and on the maintainer's
+       machine, never in the server: it shares the server's own parsing (OpenApiCatalog, Redaction.Scan), and nothing
+       under src/ refers to it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>api-documents</AssemblyName>
+    <RootNamespace>ApiDocumentsTool</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\UnifiMcp\UnifiMcp.csproj" />
+  </ItemGroup>
+
+</Project>

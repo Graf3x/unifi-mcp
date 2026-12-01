@@ -10,8 +10,14 @@ namespace UnifiMcp;
 /// 30 to 50 of them. Writes keep a tool each (destructive, with the owner's approval), because one tool must never mix safe and
 /// unsafe methods. The operation names are an enum, so a known lookup needs no search first.
 /// </summary>
+/// <remarks>
+/// The enum is the startup document's reads, fixed for the process like the rest of the tool list. A call is checked
+/// against the document for the console as last read (<see cref="ConsoleVersion.Current"/>), so after an upgrade a read
+/// the newer document adds runs too, once search_operations or describe_operation has named it.
+/// </remarks>
+/// <param name="catalog">The document chosen at startup.</param>
 /// <param name="writes">The enabled writes, so a refused write is pointed at its own tool only when that tool exists.</param>
-public sealed class ReadOperationTool(OpenApiCatalog catalog, UnifiClient client, EnabledWrites writes) : McpServerTool
+public sealed class ReadOperationTool(OpenApiCatalog catalog, ConsoleVersion consoleVersion, UnifiClient client, EnabledWrites writes) : McpServerTool
 {
 
     public const string ToolName = "call_read_operation";
@@ -66,12 +72,19 @@ public sealed class ReadOperationTool(OpenApiCatalog catalog, UnifiClient client
     {
         var given = request.Params?.Arguments ?? new Dictionary<string, JsonElement>();
         var name = given.TryGetValue("operation", out var o) && o.ValueKind == JsonValueKind.String ? o.GetString() ?? "" : "";
-        if (catalog.Find(name) is not { } op)
-            return ToolText.Error($"No operation named '{name}'. Use search_operations to find one.");
+        var current = consoleVersion.Current;
+        if (consoleVersion.Catalog.Find(name) is not { } op)
+            return ToolText.Error(consoleVersion.Documents.Operation(name) is { } elsewhere
+                ? $"{name} is not in API document {current.Document.Version}, the one for this console: it came in with UniFi Network {elsewhere.Since}. Use search_operations to find what this console has."
+                : $"No operation named '{name}'. Use search_operations to find one.");
         if (op.IsWrite)
-            return ToolText.Error(writes.StateOf(op) == WriteState.NotListed
-                ? $"{op.ToolName} changes the network, so it is not run here, and it is disabled: the owner limited write tools with UNIFI_WRITE_TOOLS and left it out. Do not retry it; tell the owner if they need it."
-                : $"{op.ToolName} changes the network, so it is not run here. Use its own tool, {op.ToolName}, which is listed only when writes are on and asks for the owner's approval.");
+            return ToolText.Error(writes.StateOf(op) switch
+            {
+                WriteState.NotListed => $"{op.ToolName} changes the network, so it is not run here, and it is disabled: the owner limited write tools with UNIFI_WRITE_TOOLS and left it out. Do not retry it; tell the owner if they need it.",
+                WriteState.CommunityOnly => $"{op.ToolName} changes the network, so it is not run here, and it is disabled: only community copies of the API document have it so far, so it stays off unless the owner names it in UNIFI_WRITE_TOOLS. Do not retry it; tell the owner if they need it.",
+                WriteState.NotAtStartup => $"{op.ToolName} changes the network, so it is not run here, and it has no tool: the console was upgraded after the server started, and write tools are chosen at startup. Tell the owner a restart of the server picks it up.",
+                _ => $"{op.ToolName} changes the network, so it is not run here. Use its own tool, {op.ToolName}, which is listed only when writes are on and asks for the owner's approval.",
+            });
 
         var args = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         if (given.TryGetValue("arguments", out var a) && a.ValueKind == JsonValueKind.Object)

@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -15,8 +14,11 @@ namespace UnifiMcp;
 /// </summary>
 /// <remarks>
 /// A field is secret by its name anywhere in an answer (<see cref="IsSecretName"/>), or, in one operation's answers, when
-/// the OpenAPI document marks it secret in that operation's response (<see cref="DocumentedSecrets"/>): that is how a
-/// voucher's <c>code</c> is hidden while an error's <c>code</c> is kept. Voucher codes are the point of the hotspot
+/// any bundled API document marks it secret in that operation's response (<see cref="DocumentedSecrets"/>): that is how a
+/// voucher's <c>code</c> is hidden while an error's <c>code</c> is kept. Every document counts, not only the one in use,
+/// so a console newer than its document still has its new secrets hidden. The manifest lists them per operation
+/// (tools/ApiDocuments generates the list with <see cref="Scan"/>), less the fields it records as reviewed exceptions.
+/// Voucher codes are the point of the hotspot
 /// voucher operations, so a deployment that hands them out can set UNIFI_REVEAL_SECRETS=voucher-codes. Nothing reveals a
 /// Wi-Fi passphrase or key; read those in the UniFi app.
 /// </remarks>
@@ -33,14 +35,12 @@ public static partial class Redaction
     private static readonly JsonReaderOptions Reading = new() { MaxDepth = 256 };
     private static readonly JsonWriterOptions Writing = new() { MaxDepth = 256, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    private static readonly Lazy<Document> Doc = new(Document.Load);
-
     /// <summary>
     /// One operation's successful answer for the client, or null when it is not JSON (the caller says so instead).
     /// </summary>
     public static string? Answer(ApiOperation op, string body, Settings settings)
     {
-        var extra = Doc.Value.SecretsOf(op.OperationId)
+        var extra = SecretsOf(op.OperationId)
             .Where(f => !(settings.RevealVoucherCodes && f.Schema == VoucherSchema))
             .Select(f => f.Field)
             .ToHashSet(StringComparer.Ordinal);
@@ -79,11 +79,15 @@ public static partial class Redaction
     private static partial Regex SecretName();
 
     /// <summary>
-    /// Every field the document itself marks secret, as "schema.field", that the name rule does not already cover: for
-    /// review when the document changes.
+    /// Every field a bundled document marks secret in an operation's answers, as "schema.field", that the name rule does not
+    /// already cover: for review when a document comes in.
     /// </summary>
     public static IReadOnlyList<string> DocumentedSecrets() =>
-        Doc.Value.All.Where(f => !IsSecretName(f.Field)).Select(f => $"{f.Schema}.{f.Field}").Distinct().ToList();
+        BundledDocuments.Embedded.Manifest.Generated.Secrets.Values.SelectMany(f => f)
+            .Where(f => !IsSecretName(f.Field)).Select(f => $"{f.Schema}.{f.Field}").Distinct().ToList();
+
+    private static IReadOnlyList<SecretField> SecretsOf(string operationId) =>
+        BundledDocuments.Embedded.Manifest.Generated.Secrets.GetValueOrDefault(operationId) ?? [];
 
     /// <summary>The JSON again with every secret value replaced; null when it is not one JSON value.</summary>
     private static string? Rewrite(string body, Func<string, bool> secret)
@@ -164,44 +168,36 @@ public static partial class Redaction
     /// <summary>The kind of the next token, without moving the reader (it is a struct, so this reads a copy).</summary>
     private static JsonTokenType Peek(Utf8JsonReader copy) => copy.Read() ? copy.TokenType : JsonTokenType.None;
 
-    /// <summary>A field the document marks secret, and the schema it is declared in.</summary>
-    private sealed record Documented(string Schema, string Field);
+    /// <summary>
+    /// The fields one OpenAPI document marks secret in each operation's successful answers, by operationId: a password
+    /// format, write-only, or a description that calls it a secret, password or passphrase, in any schema the answer can
+    /// contain. tools/ApiDocuments writes the union over every bundled document into the manifest, and checks it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Scan(JsonObject document) => new Scanner(document).ByOperation;
 
-    /// <summary>The embedded OpenAPI document's secret fields: all of them, and those in each operation's answers.</summary>
-    private sealed partial class Document
+    private sealed partial class Scanner
     {
         private readonly JsonObject _schemas;
-        private readonly Dictionary<string, IReadOnlyList<Documented>> _byOperation = new(StringComparer.Ordinal);
 
-        public List<Documented> All { get; } = [];
+        public Dictionary<string, IReadOnlyList<SecretField>> ByOperation { get; } = new(StringComparer.Ordinal);
 
-        private Document(JsonObject doc)
+        public Scanner(JsonObject doc)
         {
             _schemas = doc["components"]?["schemas"]?.AsObject() ?? [];
-            foreach (var (name, schema) in _schemas) All.AddRange(Own(name, schema));
             foreach (var (_, item) in doc["paths"]?.AsObject() ?? [])
                 foreach (var (_, node) in item?.AsObject() ?? [])
                 {
                     if (node is not JsonObject op || op["operationId"]?.GetValue<string>() is not { } id) continue;
-                    var found = new List<Documented>();
+                    var found = new List<SecretField>();
                     foreach (var (code, response) in op["responses"]?.AsObject() ?? [])
                         if (code.StartsWith('2') && response?["content"]?["application/json"]?["schema"] is { } schema)
                             Walk(schema, "", found, []);
-                    _byOperation[id] = found;
+                    ByOperation[id] = found.Distinct().ToList();
                 }
         }
 
-        public static Document Load()
-        {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("openapi.json")
-                ?? throw new InvalidOperationException("The embedded OpenAPI document is missing.");
-            return new Document(JsonNode.Parse(stream)!.AsObject());
-        }
-
-        public IReadOnlyList<Documented> SecretsOf(string operationId) => _byOperation.GetValueOrDefault(operationId) ?? [];
-
         /// <summary>The fields one schema declares itself (in its properties or an inline allOf part) that it marks secret.</summary>
-        private static IEnumerable<Documented> Own(string schemaName, JsonNode? schema)
+        private static IEnumerable<SecretField> Own(string schemaName, JsonNode? schema)
         {
             if (schema is not JsonObject o) yield break;
             foreach (var (field, property) in o["properties"]?.AsObject() ?? [])
@@ -221,7 +217,7 @@ public static partial class Redaction
         private static partial Regex SecretWords();
 
         /// <summary>Every schema an answer can contain, collecting the secret fields each declares.</summary>
-        private void Walk(JsonNode? node, string schemaName, List<Documented> found, HashSet<string> seen)
+        private void Walk(JsonNode? node, string schemaName, List<SecretField> found, HashSet<string> seen)
         {
             switch (node)
             {
