@@ -163,6 +163,47 @@ public class ListenerTests
     }
 
     [Fact]
+    public async Task A_funnel_request_is_answered_under_the_host_it_was_sent_to()
+    {
+        // tailscaled sends Host: localhost to a unix: target; the name the caller used is in X-Forwarded-Host.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var health = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "203.0.113.7");
+        Assert.Equal(HttpStatusCode.OK, (await h.Http.SendAsync(health)).StatusCode);
+
+        using var mcp = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Post, "/mcp")
+        {
+            Content = new StringContent(Initialize, Encoding.UTF8, "application/json"),
+        }, "203.0.113.7", forwardedHost: "BOX.tail1234.ts.net:443");
+        var response = await h.Http.SendAsync(mcp);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Contains("resource_metadata=\"https://box.tail1234.ts.net/.well-known/oauth-protected-resource", response.Headers.WwwAuthenticate.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, PublicHarness.FunnelHost)] // tailscale serve from the tailnet, or anything else that isn't Funnel
+    [InlineData(true, "evil.example")]
+    public async Task A_funnel_shaped_request_funnel_did_not_deliver_for_this_host_gets_421(bool funnelHeader, string forwardedHost)
+    {
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var request = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "203.0.113.7", forwardedHost, funnelHeader);
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await h.Http.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task On_the_cloudflare_route_forwarding_headers_do_not_move_the_host()
+    {
+        await using var h = await PublicHarness.StartAsync();
+        // Cloudflare passes a client's own headers through: they neither rescue a wrong Host nor spoil a right one.
+        using var wrong = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "203.0.113.7", forwardedHost: PublicHarness.Host);
+        wrong.Headers.Host = "evil.example";
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await h.Http.SendAsync(wrong)).StatusCode);
+
+        using var right = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "203.0.113.7", forwardedHost: "evil.example");
+        right.Headers.Host = PublicHarness.Host;
+        Assert.Equal(HttpStatusCode.OK, (await h.Http.SendAsync(right)).StatusCode);
+    }
+
+    [Fact]
     public async Task Public_urls_name_the_canonical_host_whatever_host_was_sent()
     {
         await using var h = await PublicHarness.StartAsync();

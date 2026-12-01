@@ -706,7 +706,9 @@ every backup made under that key, and set a new key: every client signs in again
   every 30 seconds with `dotnet unifi-mcp.dll --healthcheck`; it tells whether the server is up, not whether it is
   configured (the setup page says that).
 - 421: the request reached the server under another hostname. `MCP_PUBLIC_BASE_URL` must match the tunnel's public
-  hostname exactly.
+  hostname exactly. With Funnel, a request from your tailnet (`tailscale serve`, or this machine reaching its own
+  ts.net name) also gets 421: only a request Funnel marks as coming from the internet is let in, so test from off
+  Tailscale.
 - The tunnel never connects: the host may be blocked from Cloudflare on outbound port 7844.
 - Funnel: `sudo tailscale funnel status` shows what is published. The tunnel check fails with "reaches this server's
   tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at

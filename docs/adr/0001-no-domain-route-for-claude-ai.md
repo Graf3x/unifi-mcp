@@ -27,7 +27,12 @@ Google account. The tailnet socket and the setup page stay off the internet eith
 - **Better: fewer accounts.** No domain and no Cloudflare account. Many self-hosters already run Tailscale.
 - **Worse: no edge in front.** Cloudflare can absorb floods and apply rate limits before a request reaches the host
   (guide 2 already asks for no challenge or WAF rule on the hostname, since Claude's servers cannot pass one). With
-  Funnel, every request reaches the server, and its own limits are all there is.
+  Funnel, every request reaches the server, and its own limits are all there is. They stay per caller: tailscaled
+  sends a Funnel request with `Host: localhost`, the name in `X-Forwarded-Host`, the internet source in
+  `X-Forwarded-For` (overwriting a client's copy) and `Tailscale-Funnel-Request: ?1` (deleting a client's copy). With a
+  ts.net `MCP_PUBLIC_BASE_URL` the server believes those only when the Funnel header is there, and never
+  `CF-Connecting-IP`, which Funnel passes through from the client; a request without it gets 421. On the Cloudflare
+  route it is the other way round.
 - **Worse: the name says whose it is.** The address carries the machine and tailnet names, and like every public
   certificate it is listed in Certificate Transparency logs, so it can be found. A Cloudflare hostname is also logged,
   but it is a name you choose.

@@ -535,6 +535,20 @@ public sealed partial class SetupPageTests
     }
 
     [Fact]
+    public async Task Under_funnel_a_421_names_the_tailnet_as_well_as_the_address()
+    {
+        // The connector also answers 421 to a request Funnel didn't deliver, e.g. this machine's own over the tailnet.
+        await using var s = await StartAsync(tweak: x => x with { PublicBaseUrl = new Uri("https://box.tail1234.ts.net") });
+        await s.UnlockAsync();
+        s.Outbound.Respond = _ => new HttpResponseMessage(HttpStatusCode.MisdirectedRequest) { Content = new StringContent("") };
+        var check = await s.CheckAsync("tunnel");
+        Assert.Equal("Fail", check.GetProperty("status").GetString());
+        var detail = check.GetProperty("detail").GetString();
+        Assert.Contains("MCP_PUBLIC_BASE_URL", detail);
+        Assert.Contains("off Tailscale", detail);
+    }
+
+    [Fact]
     public async Task Google_values_are_checked_and_the_redirect_uri_offered()
     {
         await using var s = await StartAsync(SignInMode.Google, tweak: x => x with { GoogleClientId = "not-a-client-id" });

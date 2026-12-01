@@ -715,6 +715,64 @@ public sealed partial class OAuthFlowTests
         await RegisterAsync(h, ip: "203.0.113.8");
     }
 
+    private static HttpRequestMessage Registration() => new(HttpMethod.Post, "/oauth/register")
+    {
+        Content = JsonContent.Create(new { redirect_uris = new[] { Callback } }),
+    };
+
+    [Fact]
+    public async Task Under_funnel_register_is_rate_limited_per_forwarded_address()
+    {
+        // tailscaled overwrites X-Forwarded-For with the internet source; CF-Connecting-IP is the client's own, so it
+        // must not pick the bucket.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), "203.0.113.7");
+            request.Headers.Add("CF-Connecting-IP", $"198.51.100.{i}");
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "203.0.113.7");
+        eleventh.Headers.Add("CF-Connecting-IP", "198.51.100.99");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/register", StringComparison.Ordinal));
+
+        using var other = PublicHarness.ThroughFunnel(Registration(), "203.0.113.8");
+        Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(other)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Under_funnel_an_unreadable_forwarded_address_shares_the_unverified_bucket()
+    {
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), $"not-an-address-{i}");
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "still-not-one");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for unverified on /oauth/register", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task On_the_cloudflare_route_forwarding_headers_do_not_pick_the_bucket()
+    {
+        await using var h = await PublicHarness.StartAsync();
+        using var client = h.NewClient();
+        for (var i = 0; i < 11; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), $"198.51.100.{i}", forwardedHost: PublicHarness.Host);
+            request.Headers.Host = PublicHarness.Host;
+            request.Headers.Add("CF-Connecting-IP", "203.0.113.7");
+            Assert.Equal(i < 10 ? HttpStatusCode.Created : HttpStatusCode.TooManyRequests, (await client.SendAsync(request)).StatusCode);
+        }
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/register", StringComparison.Ordinal));
+    }
+
     /// <summary>The rules are the Client module's (OAuthClientsTests); this is how each kind of refusal is answered.</summary>
     [Fact]
     public async Task Register_answers_a_refusal_with_its_oauth_error()

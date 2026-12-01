@@ -321,9 +321,13 @@ public static class OAuthEndpoints
         return parts.All(p => AllowedScopes.Contains(p, StringComparer.Ordinal)) ? string.Join(' ', parts.Distinct()) : null;
     }
 
-    /// <summary>The caller's address as Cloudflare saw it; only the public listener serves these routes. Logged, so cleaned.</summary>
+    /// <summary>
+    /// The caller's address as the ingress saw it (CF-Connecting-IP from Cloudflare, X-Forwarded-For from Tailscale Funnel),
+    /// or "unverified" when the ingress vouched for none. <see cref="PublicGate"/> settles it, already cleaned, on the public
+    /// listener, the only one that serves these routes.
+    /// </summary>
     internal static string ClientIp(HttpContext http) =>
-        http.Request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 and <= 64 } ip ? LogText.Clean(ip) : "unknown";
+        http.Items[PublicGate.CallerKey] as string ?? PublicGate.Unverified;
 
     /// <summary>The caller's user agent, for the registration's record: trimmed and capped.</summary>
     private static string? Trim(string? value, int max) =>

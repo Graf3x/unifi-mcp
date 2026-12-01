@@ -173,7 +173,8 @@ public static class ConnectorHosting
         }
     }
 
-    // ---- rate limits (Data Manager's numbers), public listener only, per Cloudflare client address ----
+    // ---- rate limits (Data Manager's numbers), public listener only, per caller address as the ingress saw it ----
+    // (OAuthEndpoints.ClientIp: Cloudflare's or Funnel's; callers it can't vouch for share one "unverified" bucket)
 
     private static void AddRateLimits(IServiceCollection services) => services.AddRateLimiter(o =>
     {
