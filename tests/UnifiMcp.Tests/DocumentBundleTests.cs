@@ -58,6 +58,11 @@ public class DocumentBundleTests
         var forward = new Dictionary<string, string>(manifest.Versions) { [oldest] = "10.1.68" };
         e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = forward }, Never));
         Assert.Contains($"the oldest known version, {oldest}", e.Message);
+        // A document whose own version is not in the map: "came in later" would be judged against a version it does not serve.
+        var stray = new Dictionary<string, string>(manifest.Versions);
+        stray.Remove("11.0.97");
+        e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = stray }, Never));
+        Assert.Contains("11.0.97 must map to its own document", e.Message);
     }
 
     [Fact]

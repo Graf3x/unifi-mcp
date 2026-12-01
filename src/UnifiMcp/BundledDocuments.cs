@@ -168,11 +168,13 @@ public sealed class BundledDocuments
 
     /// <summary>
     /// The version map moves forward: every version a later document serves is above every version an earlier one serves,
-    /// and the oldest known version maps to the oldest document. <see cref="ConsoleOperations"/> tells "came in later" from
-    /// "not in this document" by comparing an operation's first console version with a document's version, which is
-    /// right only then. tools/ApiDocuments verify checks it too; this makes a bad manifest fail at load, not answer wrongly.
+    /// the oldest known version maps to the oldest document, and each document serves its own version.
+    /// <see cref="ConsoleOperations"/> tells "came in later" from "not in this document" by comparing an operation's first
+    /// console version with a document's version, which is right only then. tools/ApiDocuments verify checks it too; this
+    /// makes a bad manifest fail at load, not answer wrongly.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The map goes back, or does not start at the oldest document.</exception>
+    /// <exception cref="InvalidOperationException">The map goes back, does not start at the oldest document, or leaves a
+    /// document's own version to another.</exception>
     private void CheckForward()
     {
         if (_known.Length == 0) throw new InvalidOperationException("manifest: the versions map is empty.");
@@ -183,6 +185,8 @@ public sealed class BundledDocuments
             if (_known[i].Document.Parsed < _known[i - 1].Document.Parsed)
                 throw new InvalidOperationException(
                     $"manifest: {_known[i].Raw} maps to {_known[i].Document.Version}, older than {_known[i - 1].Raw}'s {_known[i - 1].Document.Version}.");
+        if (Documents.FirstOrDefault(d => Manifest.Versions.GetValueOrDefault(d.Version) != d.Version) is { } stray)
+            throw new InvalidOperationException($"manifest: {stray.Version} must map to its own document.");
     }
 
     /// <summary>The documents in a folder laid out as openapi/network/ is: for tools/ApiDocuments and the tests.</summary>
