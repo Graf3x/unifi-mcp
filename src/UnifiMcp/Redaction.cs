@@ -228,6 +228,8 @@ public static partial class Redaction
                     Walk(_schemas[name], name, found, seen);
                     return;
                 case JsonObject o:
+                    // An inline schema (a response written out in place, or a property's own object) declares fields too.
+                    found.AddRange(Own(schemaName, o));
                     foreach (var (key, value) in o)
                     {
                         if (key == "discriminator")

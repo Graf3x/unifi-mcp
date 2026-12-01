@@ -431,14 +431,16 @@ public sealed partial class SetupPageTests
     [InlineData("11.0.104", "11.0.97", "Ok")]  // no document of its own: the nearest lower serves it
     [InlineData("11.1.58", "11.1.58", "Warn")] // another document: the write tools need a restart
     [InlineData("12.0.3", "11.1.58", "Warn")]  // newer than every document
-    public async Task The_api_key_check_names_the_document_and_warns_when_it_needs_the_owner(string version, string document, string status)
+    [InlineData(null, "11.0.97", "Warn")]      // no version: the default document, and why
+    public async Task The_api_key_check_names_the_document_and_warns_when_it_needs_the_owner(string? version, string document, string status)
     {
         await using var s = await StartAsync();
         await s.UnlockAsync();
-        s.Host.Unifi.Route("GET", "/v1/info", $$"""{"applicationVersion":"{{version}}"}""");
+        s.Host.Unifi.Route("GET", "/v1/info", version is null ? "{}" : $$"""{"applicationVersion":"{{version}}"}""");
         var r = await s.CheckAsync("apikey");
         Assert.Equal(status, r.GetProperty("status").GetString());
-        Assert.Contains($"Accepted by UniFi Network {version}; API document {document} (", r.GetProperty("summary").GetString());
+        var accepted = version is null ? "Accepted" : $"Accepted by UniFi Network {version}";
+        Assert.Contains($"{accepted}; API document {document} (", r.GetProperty("summary").GetString());
     }
 
     [Fact]

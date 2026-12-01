@@ -191,13 +191,17 @@ public static partial class Verifier
             if (!scans.Values.Any(s => s.Values.Any(f => f.Contains(new SecretField(exception.Schema, exception.Field)))))
                 problems.Add($"redactionExceptions: no document marks {exception.Schema}.{exception.Field}; remove the exception");
         }
+        // By method and path, so an operation that is renamed is still compared with itself.
+        Dictionary<string, (string Id, IReadOnlyList<SecretField> Fields)> ByRoute(ManifestDocument d) =>
+            files[d.Version].Catalog().Operations.ToDictionary(o => $"{o.Method.Method} {o.Path}",
+                o => (o.OperationId, scans[d.Version].GetValueOrDefault(o.OperationId) ?? []), StringComparer.Ordinal);
         for (var i = 1; i < documents.Count; i++)
         {
-            var (older, newer) = (scans[documents[i - 1].Version], scans[documents[i].Version]);
-            foreach (var (operationId, fields) in older)
-                if (newer.TryGetValue(operationId, out var now))
-                    foreach (var dropped in fields.Select(f => f.Field).Except(now.Select(f => f.Field)))
-                        problems.Add($"{documents[i].Version} no longer marks {operationId}'s {dropped} secret, as {documents[i - 1].Version} does: review it before it comes in");
+            var (older, newer) = (ByRoute(documents[i - 1]), ByRoute(documents[i]));
+            foreach (var (route, (id, fields)) in older)
+                if (newer.TryGetValue(route, out var now))
+                    foreach (var dropped in fields.Select(f => f.Field).Except(now.Fields.Select(f => f.Field)))
+                        problems.Add($"{documents[i].Version} no longer marks {now.Id}'s {dropped} secret, as {documents[i - 1].Version} does for {id}: review it before it comes in");
         }
     }
 

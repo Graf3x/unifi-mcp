@@ -70,6 +70,15 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
 
         var entry = new ManifestDocument(version, fetched.Source, fetched.Url, fetched.Commit, file.Blob, file.Sha256, file.Contract,
             DateTime.UtcNow.ToString("yyyy-MM-dd"));
+        // An official copy of a version a community copy already is: replace that entry first, keeping what maps to it.
+        // Copies of one version should share a contract; when they do not, say so loudly for the review.
+        if (documents.FirstOrDefault(d => d.Version == version) is { } previous)
+        {
+            documents.Remove(previous);
+            if (previous.Contract != file.Contract)
+                output.WriteLine($"WARNING: {version}: this copy ({entry.SourceText}) has a different contract from the one it replaces "
+                                 + $"({previous.SourceText}). Review the difference before this comes in.");
+        }
         var same = documents.FirstOrDefault(d => d.Contract == file.Contract);
         string kept;
         if (same is null)

@@ -45,7 +45,7 @@ operations and their shapes) changes inside patch series as well as between mino
   guest personal WiFi password") are exceptions, each recorded with its reason. The check fails if a newer document
   drops a marking.
 - **Never fetched at run time.** The server talks to the console and nothing else. Documents come in only through
-  `tools/ApiDocuments add <version>` in a pull request the owner reviews, and `verify` runs offline in CI. It checks the
+  `dotnet run --project tools/ApiDocuments -- add <version>` in a pull request the owner reviews, and `verify` runs offline in CI. It checks the
   pins, the sources, safe paths and methods, that tool names and paths hold still across documents (apart from the two
   listed renames), that no name clashes with one of the server's own tools, and that the generated lists are current.
   A test keeps the sources' names out of `src/`, and `UnifiClient` ignores every document's `servers`.
@@ -58,9 +58,12 @@ operations and their shapes) changes inside patch series as well as between mino
 - A new UniFi Network version is covered only after the mirror picks it up (usually 0.6 to 2.4 days, once 24), the
   owner takes it in, and a release ships it. Until then the nearest lower document serves it.
 - The community copies have no license. They are Ubiquiti's own documents, byte for byte, as this repository already
-  redistributed 11.0.97. The mirror is credited in the README, and `official` opts out.
-- A nearest lower document can lack a field that a newer console requires, such as `zoneId` at 10.1.78. The server
-  does not check request bodies, so the console refuses such a request with its own error.
+  redistributed 11.0.97. The mirror is credited in the README. `UNIFI_API_DOCUMENT=official` keeps the server from
+  choosing a community copy; the copies are still in the build.
+- A nearest lower document can lack a field that a newer console requires. For example, the firewall policy's source
+  and destination require `zoneId` from 10.1.78, where 10.1.68 had `firewallZoneId`; a 10.1.78 console with
+  `UNIFI_API_DOCUMENT=official` gets 10.1.68. The server does not check request bodies, so the console refuses such a
+  request with its own error.
 
 ## Later
 

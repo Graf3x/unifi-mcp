@@ -42,10 +42,10 @@ public sealed class GuideTools(Settings settings, UnifiClient client, EnabledWri
         sb.AppendLine("## Changes");
         var writes = enabled.AllWrites;
         var listed = !enabled.Limited
-            ? $"{writes} write tools are listed"
+            ? $"{enabled.Operations.Count} write tools are listed"
             : $"{enabled.Operations.Count} of {writes} write tools are listed, because the owner limited them with UNIFI_WRITE_TOOLS; the others cannot be called, and `describe_operation` still shows them";
         if (enabled.On && !enabled.Limited && enabled.CommunityOnlyCount > 0)
-            listed += $" ({enabled.CommunityOnlyCount} more, which only community copies of the API document have so far, stay off unless the owner names them in UNIFI_WRITE_TOOLS)";
+            listed += $" (the other {enabled.CommunityOnlyCount}, which only community copies of the API document have so far, stay off unless the owner names them in UNIFI_WRITE_TOOLS)";
         foreach (var missing in enabled.Missing)
             listed += $"; UNIFI_WRITE_TOOLS names `{missing.Tool}`, but API document {consoleVersion.Boot.Document.Version} does not have it (from UniFi Network {missing.Since})";
         sb.AppendLine(!enabled.On

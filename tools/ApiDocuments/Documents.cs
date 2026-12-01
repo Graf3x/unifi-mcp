@@ -46,6 +46,16 @@ public static class Hashes
     private static readonly HashSet<string> Prose = new(StringComparer.Ordinal) { "description", "summary", "title", "example", "examples" };
 
     /// <summary>
+    /// Objects whose keys are names the API defines (a property, a schema, a path, a status code), not OpenAPI keywords:
+    /// a property called "title" is part of the contract, and only keywords are prose.
+    /// </summary>
+    private static readonly HashSet<string> NameMaps = new(StringComparer.Ordinal)
+    {
+        "properties", "patternProperties", "schemas", "paths", "responses", "content", "mapping", "headers",
+        "parameters", "requestBodies", "securitySchemes", "links", "callbacks", "variables",
+    };
+
+    /// <summary>
     /// A document's contract: its paths and components, prose left out, keys in order. Two documents with the same
     /// contract offer the same operations with the same request and response shapes, so the bundle keeps one of them.
     /// </summary>
@@ -56,15 +66,16 @@ public static class Hashes
         {
             writer.WriteStartObject();
             writer.WritePropertyName("paths");
-            Write(writer, document["paths"]);
+            Write(writer, document["paths"], names: true);
             writer.WritePropertyName("components");
-            Write(writer, document["components"]);
+            Write(writer, document["components"], names: false);
             writer.WriteEndObject();
         }
         return Convert.ToHexStringLower(SHA256.HashData(buffer.ToArray()));
     }
 
-    private static void Write(Utf8JsonWriter writer, JsonNode? node)
+    /// <param name="names">Whether this object's keys are names (see <see cref="NameMaps"/>), which are never prose.</param>
+    private static void Write(Utf8JsonWriter writer, JsonNode? node, bool names = false)
     {
         switch (node)
         {
@@ -73,10 +84,11 @@ public static class Hashes
                 break;
             case JsonObject o:
                 writer.WriteStartObject();
-                foreach (var (key, value) in o.Where(p => !Prose.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal))
+                foreach (var (key, value) in o.Where(p => names || !Prose.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal))
                 {
                     writer.WritePropertyName(key);
-                    Write(writer, value);
+                    // A name map's values are schemas, items and the like, whose keys are keywords again.
+                    Write(writer, value, names: !names && NameMaps.Contains(key) && value is JsonObject);
                 }
                 writer.WriteEndObject();
                 break;

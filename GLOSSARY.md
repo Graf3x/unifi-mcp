@@ -20,11 +20,11 @@ What an API document promises, without its prose: its operations and the shapes 
 _Avoid_: API version (a contract has no version of its own)
 
 **Official copy**, **community copy**:
-Where a bundled document came from: Ubiquiti's own site, or a community mirror of the documents consoles carry, pinned to a commit. An official copy replaces a community one as soon as Ubiquiti publishes it, and a write only community copies have stays off until the owner names it.
+Where a bundled document came from: Ubiquiti's own site, or a community mirror of the documents consoles carry, pinned to a commit. Once Ubiquiti publishes an official copy and a maintainer takes it in with the intake tool, it replaces the community one in the next release; a running server only ever uses the documents built into it. A write only community copies have stays off until the owner names it.
 _Avoid_: unofficial, third-party document
 
 **Console version**:
-The UniFi Network application version the console reports, as major.minor.patch; one without a patch cannot be read. It chooses the API document: the document of that exact version, else of the nearest lower one. The document chosen at startup gives the tool list and the write tools; a later reading moves describe, search and reads onto the document that fits it.
+The UniFi Network application version the console reports, as major.minor.patch; one without a patch cannot be read. It chooses the API document through the manifest's map of known console versions: an exact match picks the document that version maps to (console 10.1.80 gets document 10.1.84, the same contract), and otherwise the nearest lower known version decides. UNIFI_API_DOCUMENT can pin a document instead. The document chosen at startup gives the tool list and the write tools; a later reading moves describe, search and reads onto the document that fits it.
 _Avoid_: firmware (UniFi OS and each device have their own), controller version
 
 **Internal API**:
@@ -67,7 +67,7 @@ The owner's yes to one change to the network, given for that change alone on a c
 _Avoid_: consent, permission, confirmation (except the form itself)
 
 **Enabled write**:
-A write operation that has its own tool under the current settings: writes are on (UNIFI_ALLOW_WRITES), and the owner named it in UNIFI_WRITE_TOOLS, or set no such list. A write that is not enabled has no tool at all, so nothing can call it; describing it still works. Each call to an enabled write still needs a write approval, unless the owner turned on the confirm fallback and the client cannot show the form.
+A write operation of the API document chosen at startup that has its own tool under the current settings: writes are on (UNIFI_ALLOW_WRITES), and the owner named it in UNIFI_WRITE_TOOLS, or set no such list and an official document has it (a write only community copies have stays off until named). A write that is not enabled has no tool at all, so nothing can call it; describing it still works. Each call to an enabled write still needs a write approval, unless the owner turned on the confirm fallback and the client cannot show the form.
 _Avoid_: allowed write, active write
 
 **Confirm fallback**:

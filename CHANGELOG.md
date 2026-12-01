@@ -32,6 +32,9 @@ follow [Semantic Versioning](https://semver.org/).
 - Redaction hides the fields any bundled document marks secret, not only the current one's. Two fields 11.1.56 marks
   only because their descriptions mention the password (a guest password's `ssid` and `chosenByGuest`) are recorded
   as reviewed exceptions in the manifest.
+- `call_read_operation`'s list of operations also names the reads a newer bundled document adds, so a client that
+  enforces the schema can run them once the console is upgraded; each call is still checked against the console's
+  own document.
 - The newer-console warning is gone: matching replaces it, and a newer patch now picks its own document.
 - The README's write tools table lists every bundled write, with the version it came in with.
 - The Fleet build carries `openapi/network/` in its context, covered by `deploy/SHA256SUMS`, instead of downloading the

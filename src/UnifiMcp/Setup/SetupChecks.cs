@@ -206,11 +206,13 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             if (!r.Read)
                 return new("apikey", CheckStatus.Fail, r.Failure!,
                     r.Status is >= 200 and < 300 ? null : "UNIFI_URL may point at something other than a UniFi console, or its Network application isn't running.", ConsoleAnchor);
-            if (r.Version is null) return new("apikey", CheckStatus.Ok, "Accepted.");
-            var document = consoleVersion.Current.Document;
+            // The document for this reading, not for whichever reading came last.
+            var document = consoleVersion.Documents.Match(r, settings.ApiDocument).Document;
+            var accepted = r.Version is null ? "Accepted" : $"Accepted by UniFi Network {r.Version}";
+            var summary = $"{accepted}; API document {document.Version} ({document.SourceText}).";
             return r.Warning is { } warning
-                ? new("apikey", CheckStatus.Warn, $"Accepted by UniFi Network {r.Version}; API document {document.Version} ({document.SourceText}).", warning)
-                : new("apikey", CheckStatus.Ok, $"Accepted by UniFi Network {r.Version}; API document {document.Version} ({document.SourceText}).");
+                ? new("apikey", CheckStatus.Warn, summary, warning)
+                : new("apikey", CheckStatus.Ok, summary);
         }
         catch (UnifiError e) when (IsCertificate(e))
         {

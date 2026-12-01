@@ -117,6 +117,16 @@ public class EnabledWritesTests
     }
 
     [Fact]
-    public void A_write_the_startup_document_lacks_says_a_restart_picks_it_up() =>
-        Assert.Equal(WriteState.NotAtStartup, Of(writes: true, null).StateOf(Newest.Find(CommunityWrite)!));
+    public void A_write_the_startup_document_lacks_says_a_restart_picks_it_up_only_when_the_settings_allow_it()
+    {
+        // remove_device came in with 10.1.78, after the 10.1.68 document, and an official document has it.
+        var old = Bundle.Catalog(Bundle.Find("10.1.68")!);
+        var removeDevice = Catalog.Find("remove_device")!;
+        Assert.Null(old.Find("remove_device"));
+        Assert.Equal(WriteState.NotAtStartup, Of(old, writes: true, null).StateOf(removeDevice));
+        Assert.Equal(WriteState.NotAtStartup, Of(old, writes: true, "remove_device").StateOf(removeDevice));
+        // A restart would leave these out too, so they say why instead.
+        Assert.Equal(WriteState.NotListed, Of(old, writes: true, "create_dns_policy").StateOf(removeDevice));
+        Assert.Equal(WriteState.CommunityOnly, Of(writes: true, null).StateOf(Newest.Find(CommunityWrite)!));
+    }
 }

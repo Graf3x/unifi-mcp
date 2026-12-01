@@ -32,10 +32,12 @@ public sealed class EnabledWrites
     private readonly IReadOnlySet<string> _names;
     private readonly IReadOnlySet<string> _atStartup;
     private readonly IReadOnlySet<string> _communityOnly;
+    private readonly IReadOnlySet<string> _named;
 
     private EnabledWrites(bool on, bool limited, IReadOnlyList<ApiOperation> operations, IReadOnlyList<ApiOperation> all,
-        IReadOnlySet<string> communityOnly, IReadOnlyList<OperationEntry> missing)
+        IReadOnlySet<string> communityOnly, IReadOnlyList<OperationEntry> missing, IReadOnlySet<string> named)
     {
+        _named = named;
         On = on;
         Limited = limited;
         Operations = operations;
@@ -68,8 +70,10 @@ public sealed class EnabledWrites
         !op.IsWrite ? WriteState.Read
         : !On ? WriteState.WritesOff
         : _names.Contains(op.ToolName) ? WriteState.Enabled
-        : !_atStartup.Contains(op.ToolName) ? WriteState.NotAtStartup
+        // What the settings leave out first: a restart would leave those out too.
+        : Limited && !_named.Contains(op.ToolName) ? WriteState.NotListed
         : !Limited && _communityOnly.Contains(op.ToolName) ? WriteState.CommunityOnly
+        : !_atStartup.Contains(op.ToolName) ? WriteState.NotAtStartup
         : WriteState.NotListed;
 
     /// <summary>One warning per named write the startup document lacks, for the startup log.</summary>
@@ -107,6 +111,7 @@ public sealed class EnabledWrites
         var enabled = !settings.AllowWrites ? []
             : settings.WriteTools is { } only ? all.Where(o => only.Contains(o.ToolName, StringComparer.Ordinal)).ToList()
             : all.Where(o => !communityOnly.Contains(o.ToolName)).ToList();
-        return new EnabledWrites(settings.AllowWrites, settings.WriteTools is not null, enabled, all, communityOnly, missing);
+        return new EnabledWrites(settings.AllowWrites, settings.WriteTools is not null, enabled, all, communityOnly, missing,
+            (settings.WriteTools ?? []).ToHashSet(StringComparer.Ordinal));
     }
 }

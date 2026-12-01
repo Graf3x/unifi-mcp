@@ -4,7 +4,7 @@ using UnifiMcp;
 // The bundled API documents' intake and check. Run from the repository root:
 //   dotnet run --project tools/ApiDocuments -- verify          offline; CI runs it on every change
 //   dotnet run --project tools/ApiDocuments -- add 11.1.61     fetches, pins and dedupes one version (set GITHUB_TOKEN)
-//   dotnet run --project tools/ApiDocuments -- regenerate      rewrites the manifest's generated lists from the files
+//   dotnet run --project tools/ApiDocuments -- regenerate      rewrites the contract hashes and generated lists from the files
 //   dotnet run --project tools/ApiDocuments -- readme          prints the README's write tools table
 // Options: --root <repository root> (default: the current directory).
 var root = Directory.GetCurrentDirectory();
@@ -30,8 +30,10 @@ switch (rest)
 
     case ["regenerate"]:
         var manifest = folder.ReadManifest() ?? throw new InvalidOperationException("openapi/network/manifest.json is missing.");
+        // Contract hashes too, for when the hash itself changes; pins (sha256, blob) are never rewritten here.
+        manifest = manifest with { Documents = manifest.Documents.Select(d => d with { Contract = folder.Read(d.Version).Contract }).ToList() };
         folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, folder) });
-        Console.WriteLine("Rewrote the manifest's generated lists; review the diff.");
+        Console.WriteLine("Rewrote the manifest's contract hashes and generated lists; review the diff.");
         return 0;
 
     case ["readme"]:

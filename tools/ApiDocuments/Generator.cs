@@ -23,7 +23,9 @@ public static class Generator
             {
                 if (!operations.TryGetValue(op.ToolName, out var entry))
                     entry = operations[op.ToolName] = new(op.ToolName, op.OperationId, op.Method.Method, op.Path, since, null);
-                if (document.IsOfficial && entry.OfficialSince is null)
+                // The earliest version that has it, whatever order the documents come in.
+                if (Earlier(since, entry.Since)) entry = operations[op.ToolName] = entry with { Since = since };
+                if (document.IsOfficial && (entry.OfficialSince is null || Earlier(since, entry.OfficialSince)))
                     operations[op.ToolName] = entry with { OfficialSince = since };
             }
             foreach (var (operationId, fields) in Redaction.Scan(file.Json))
@@ -38,6 +40,8 @@ public static class Generator
             secrets.OrderBy(s => s.Key, StringComparer.Ordinal)
                 .ToDictionary(s => s.Key, s => (IReadOnlyList<SecretField>)s.Value.ToList(), StringComparer.Ordinal));
     }
+
+    private static bool Earlier(string a, string b) => NetworkVersion.Parse(a) < NetworkVersion.Parse(b);
 
     /// <summary>For each document, the oldest console version it serves.</summary>
     public static Dictionary<string, string> FirstServed(DocumentManifest manifest) =>

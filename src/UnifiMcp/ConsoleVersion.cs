@@ -121,8 +121,9 @@ public sealed class ConsoleVersion
         return reading with { Warning = warnings.Count == 0 ? null : string.Join(" ", warnings) };
     }
 
+    // Only a version that was read moves the document: an unreadable one falls back to the default, which is no upgrade.
     private string? Restart(DocumentMatch match) =>
-        match.Document == Boot.Document ? null
+        match.Document == Boot.Document || match.Kind is MatchKind.Unreadable or MatchKind.NotRead ? null
         : $"The console now runs UniFi Network {match.Console}, which API document {match.Document.Version} fits. describe_operation, "
           + $"search_operations and call_read_operation follow it already, but the write tools were chosen at startup from "
           + $"{Boot.Document.Version}: restart the server to pick up new write tools.";

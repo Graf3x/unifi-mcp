@@ -220,8 +220,59 @@ public class DocumentBundleTests
         Assert.Equal(GuideAndFaqTools + writes, tools.Count);
         var read = tools.Single(t => t.Name == ReadOperationTool.ToolName).ProtocolTool.InputSchema;
         var names = read.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToList();
-        Assert.Equal(catalog.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName), names);
+        // The startup document's reads first, then those a newer document adds, so an upgrade's reads pass a strict client.
+        var own = catalog.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName).ToList();
+        var later = Bundle.Manifest.Generated.Operations
+            .Where(o => !o.IsWrite && catalog.Find(o.Tool) is null && NetworkVersion.Parse(o.Since) > NetworkVersion.Parse(document))
+            .Select(o => o.Tool).ToList();
+        Assert.Equal([.. own, .. later], names);
+        Assert.DoesNotContain("get_categories", names); // renamed before any of these documents' versions
+        if (document == "11.0.97") Assert.Contains("get_guests", later);
+        if (document == "11.1.58") Assert.Empty(later);
         Assert.Contains(h.Logs.Entries, e => e.Line.StartsWith($"API document: UniFi Network API {document} (", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Getting_started_counts_the_listed_writes_and_the_community_only_ones_apart()
+    {
+        await using var h = await Harness.StartAsync(writes: true, console: "11.1.58");
+        var (text, _) = await h.CallAsync("getting_started");
+        Assert.Contains("32 write tools are listed (the other 4, which only community copies", text);
+    }
+
+    [Fact]
+    public void A_field_an_inline_response_marks_secret_is_found()
+    {
+        var document = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"paths":{"/v1/x":{"get":{"operationId":"getX","responses":{"200":{"content":{"application/json":{"schema":
+              {"type":"object","properties":{"pin":{"type":"string","format":"password"},"name":{"type":"string"},
+               "nested":{"type":"object","properties":{"code":{"type":"string","description":"The secret code."}}}}}}}}}}}},
+             "components":{"schemas":{}}}
+            """)!.AsObject();
+        Assert.Equal(["pin", "code"], Redaction.Scan(document)["getX"].Select(f => f.Field));
+    }
+
+    [Fact]
+    public void A_property_named_like_prose_is_part_of_the_contract()
+    {
+        static string Contract(string type) => Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse("""
+            {"paths":{},"components":{"schemas":{"Thing":{"type":"object","description":"prose",
+              "properties":{"title":{"type":"TYPE"},"summary":{"type":"string"}}}}}}
+            """.Replace("TYPE", type))!.AsObject());
+        Assert.NotEqual(Contract("string"), Contract("integer"));
+        // Real prose still does not count.
+        Assert.Equal(Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse("""{"paths":{},"components":{"schemas":{"T":{"type":"string","description":"a"}}}}""")!.AsObject()),
+            Hashes.Contract(System.Text.Json.Nodes.JsonNode.Parse("""{"paths":{},"components":{"schemas":{"T":{"type":"string","description":"b"}}}}""")!.AsObject()));
+    }
+
+    [Fact]
+    public async Task An_unreadable_version_after_startup_is_not_called_an_upgrade()
+    {
+        await using var h = await Harness.StartAsync(console: "11.1.58");
+        h.Unifi.WithSite().Route("GET", "/v1/info", "{}");
+        var (text, _) = await h.CallAsync("unifi_status");
+        Assert.Contains("- Warn: The console did not report its UniFi Network version", text);
+        Assert.DoesNotContain("restart the server", text);
     }
 
     [Fact]
@@ -266,9 +317,9 @@ public class DocumentBundleTests
         (text, isError) = await h.CallAsync(ReadOperationTool.ToolName, new() { ["operation"] = "get_guests" });
         Assert.False(isError, text);
 
-        // A write the newer document has still needs a restart.
+        // A write the newer document has: this one only community copies have, so even a restart leaves it off.
         (text, _) = await h.CallAsync("describe_operation", new() { ["operation"] = "issue_personal_wifi_password" });
-        Assert.Contains("a restart picks it up", text);
+        Assert.Contains("only community copies of the API document have it", text);
     }
 
     [Fact]

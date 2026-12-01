@@ -24,6 +24,19 @@ public sealed class ReadOperationTool(OpenApiCatalog catalog, ConsoleVersion con
 
     private readonly List<ApiOperation> _reads = catalog.Operations.Where(o => !o.IsWrite).ToList();
 
+    /// <summary>
+    /// The names the schema accepts: the startup document's reads, then those a newer bundled document adds, so a client
+    /// that enforces the schema can still run a read the console gains by an upgrade. Names a newer document dropped
+    /// (the renamed ones) are left out, and every call is still checked against the console's own document.
+    /// </summary>
+    private List<string> Names() =>
+    [
+        .. _reads.Select(o => o.ToolName),
+        .. consoleVersion.Documents.Manifest.Generated.Operations
+            .Where(o => !o.IsWrite && catalog.Find(o.Tool) is null && NetworkVersion.Parse(o.Since) > NetworkVersion.Parse(catalog.Version))
+            .Select(o => o.Tool),
+    ];
+
     public override Tool ProtocolTool => _tool ??= new()
     {
         Name = ToolName,
@@ -42,7 +55,7 @@ public sealed class ReadOperationTool(OpenApiCatalog catalog, ConsoleVersion con
                 {
                     ["type"] = "string",
                     ["description"] = "The operation's name, e.g. get_info or get_dns_policy_page.",
-                    ["enum"] = new JsonArray(_reads.Select(o => (JsonNode)o.ToolName).ToArray()),
+                    ["enum"] = new JsonArray(Names().Select(n => (JsonNode)n).ToArray()),
                 },
                 ["arguments"] = new JsonObject
                 {
