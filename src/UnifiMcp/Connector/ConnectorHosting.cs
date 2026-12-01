@@ -174,7 +174,9 @@ public static class ConnectorHosting
     }
 
     // ---- rate limits (Data Manager's numbers), public listener only, per caller address as the ingress saw it ----
-    // (OAuthEndpoints.ClientIp: Cloudflare's or Funnel's; callers it can't vouch for share one "unverified" bucket)
+    // (OAuthEndpoints.ClientIp: Cloudflare's or Funnel's; callers it can't vouch for share one "unverified" bucket).
+    // OAuthEndpoints.ClientBucket picks the partition: an IPv4 address on its own, an IPv6 caller by its /64 (one
+    // subscriber usually holds a whole /64), an IPv4-mapped address as its IPv4 form. The log names the full address.
 
     private static void AddRateLimits(IServiceCollection services) => services.AddRateLimiter(o =>
     {
@@ -198,7 +200,7 @@ public static class ConnectorHosting
     private static RateLimitPartition<string> Partition(HttpContext ctx, int permits, TimeSpan window, int segments) =>
         ctx.ListenerOf() != Listener.Public
             ? RateLimitPartition.GetNoLimiter("not-public")
-            : RateLimitPartition.GetSlidingWindowLimiter(OAuthEndpoints.ClientIp(ctx), _ => new SlidingWindowRateLimiterOptions
+            : RateLimitPartition.GetSlidingWindowLimiter(OAuthEndpoints.ClientBucket(ctx), _ => new SlidingWindowRateLimiterOptions
             {
                 PermitLimit = permits,
                 Window = window,

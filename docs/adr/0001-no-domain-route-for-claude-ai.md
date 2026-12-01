@@ -32,7 +32,9 @@ Google account. The tailnet socket and the setup page stay off the internet eith
   `X-Forwarded-For` (overwriting a client's copy) and `Tailscale-Funnel-Request: ?1` (deleting a client's copy). With a
   ts.net `MCP_PUBLIC_BASE_URL` the server believes those only when the Funnel header is there, and never
   `CF-Connecting-IP`, which Funnel passes through from the client; a request without it gets 421. On the Cloudflare
-  route it is the other way round.
+  route it is the other way round. On either route a caller means an IPv4 address or an IPv6 /64, since one
+  subscriber usually holds a whole /64 and could otherwise take a fresh limit per request; the log keeps the full
+  address.
 - **Worse: the name says whose it is.** The address carries the machine and tailnet names, and like every public
   certificate it is listed in Certificate Transparency logs, so it can be found. A Cloudflare hostname is also logged,
   but it is a name you choose.

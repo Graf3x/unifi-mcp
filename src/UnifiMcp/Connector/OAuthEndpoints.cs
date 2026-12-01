@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -328,6 +330,22 @@ public static class OAuthEndpoints
     /// </summary>
     internal static string ClientIp(HttpContext http) =>
         http.Items[PublicGate.CallerKey] as string ?? PublicGate.Unverified;
+
+    /// <summary>
+    /// The rate-limit bucket for <see cref="ClientIp"/>: an IPv6 caller's /64, as one subscriber usually holds a whole one
+    /// and could otherwise take a fresh address per request; an IPv4-mapped address as its IPv4 form; any other value
+    /// (an IPv4 address, "unverified") as it is. The log keeps the full address.
+    /// </summary>
+    internal static string ClientBucket(HttpContext http)
+    {
+        var caller = ClientIp(http);
+        if (!IPAddress.TryParse(caller, out var address)) return caller;
+        if (address.IsIPv4MappedToIPv6) return address.MapToIPv4().ToString();
+        if (address.AddressFamily != AddressFamily.InterNetworkV6) return caller;
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
+    }
 
     /// <summary>The caller's user agent, for the registration's record: trimmed and capped.</summary>
     private static string? Trim(string? value, int max) =>

@@ -773,6 +773,48 @@ public sealed partial class OAuthFlowTests
         Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/register", StringComparison.Ordinal));
     }
 
+    /// <summary>A registration from <paramref name="ip"/>, as Cloudflare or (with <paramref name="funnel"/>) Funnel delivers it.</summary>
+    private static async Task<HttpStatusCode> RegisterFromAsync(HttpClient client, string ip, bool funnel)
+    {
+        using var request = funnel ? PublicHarness.ThroughFunnel(Registration(), ip) : Registration();
+        if (!funnel) request.Headers.Add("CF-Connecting-IP", ip);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ipv6_caller_is_limited_by_its_slash_64(bool funnel)
+    {
+        // A caller usually holds a whole /64, so a fresh address per request must not buy a fresh bucket; the log still
+        // names the address it came from.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: funnel ? PublicHarness.FunnelAddress : null);
+        using var client = h.NewClient();
+        for (var i = 1; i <= 10; i++)
+            Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, $"2001:db8:1:2::{i:x}", funnel));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await RegisterFromAsync(client, "2001:db8:1:2:ffff:ffff:ffff:ffff", funnel));
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 2001:db8:1:2:ffff:ffff:ffff:ffff on /oauth/register", StringComparison.Ordinal));
+
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "2001:db8:1:3::1", funnel));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ipv4_mapped_caller_shares_its_ipv4_address_s_limit(bool funnel)
+    {
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: funnel ? PublicHarness.FunnelAddress : null);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+            Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "203.0.113.7", funnel));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await RegisterFromAsync(client, "::ffff:203.0.113.7", funnel));
+        // IPv4 stays per address, not per prefix: the next address over has its own bucket.
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "203.0.113.8", funnel));
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "::ffff:203.0.113.9", funnel));
+    }
+
     /// <summary>The rules are the Client module's (OAuthClientsTests); this is how each kind of refusal is answered.</summary>
     [Fact]
     public async Task Register_answers_a_refusal_with_its_oauth_error()
