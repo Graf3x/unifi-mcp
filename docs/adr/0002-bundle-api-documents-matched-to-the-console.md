@@ -43,7 +43,10 @@ operations and their shapes) changes inside patch series as well as between mino
 - **Redaction** hides the fields any bundled document marks secret, per operation, from a list the manifest keeps. Two
   fields 11.1.56 marks only because their descriptions mention a password (`ssid` and `chosenByGuest` in "Hotspot
   guest personal WiFi password") are exceptions, each recorded with its reason. The check fails if a newer document
-  drops a marking.
+  drops a marking. The contract leaves descriptions out, so `add` can keep one copy of a contract and drop another
+  that differs only in a description that marks a field; it then fails, naming the field and the copy that marked it,
+  when a field the list hid before, or one the incoming copy marks, is no longer on it (and the name rule does not
+  cover it).
 - **Never fetched at run time.** The server talks to the console and nothing else. Documents come in only through
   `dotnet run --project tools/ApiDocuments -- add <version>` in a pull request the owner reviews, and `verify` runs offline in CI. It checks the
   pins, the sources, safe paths and methods, that tool names and paths hold still across documents (apart from the two

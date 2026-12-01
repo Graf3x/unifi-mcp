@@ -10,8 +10,9 @@ namespace ApiDocumentsTool;
 /// copy (developer.ui.com, then apidoc-cdn.ui.com) and falls back to the community mirror, pinned to the commit that
 /// last changed the file. The bundle keeps one document per contract: a new contract adds a file; the same contract
 /// only maps the version, and swaps the kept file when this copy is official and the kept one is not, or is a newer
-/// copy from the same kind of source. It then regenerates the manifest's lists and runs <see cref="Verifier"/>. The
-/// result is a change for the maintainer to review in a pull request; nothing here commits or merges.
+/// copy from the same kind of source. It then regenerates the manifest's lists, fails if the copy that went marked a
+/// field secret that nothing now hides, and runs <see cref="Verifier"/>. The result is a change for the maintainer to
+/// review in a pull request; nothing here commits or merges.
 /// </summary>
 public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter output)
 {
@@ -75,8 +76,11 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         // An official copy of a version a community copy already is: replace that entry first, keeping what maps to it.
         // Copies of one version should share a contract; when they do not, say so loudly for the review.
         var previous = documents.FirstOrDefault(d => d.Version == version);
+        // The documents this change takes out, with what each marks secret, read before their files go.
+        var displaced = new List<(ManifestDocument Document, IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Marks)>();
         if (previous is not null)
         {
+            displaced.Add((previous, Redaction.Scan(folder.Read(previous.Version).Json)));
             documents.Remove(previous);
             if (previous.Contract != file.Contract)
                 output.WriteLine($"WARNING: {version}: this copy ({entry.SourceText}) has a different contract from the one it replaces "
@@ -92,6 +96,7 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         }
         else if (Better(entry, same))
         {
+            displaced.Add((same, Redaction.Scan(folder.Read(same.Version).Json)));
             documents.Remove(same);
             documents.Add(entry);
             File.Delete(Path.Combine(folder.Directory, same.Version + ".json"));
@@ -128,14 +133,50 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         folder.WriteManifest(next);
 
         Report(manifest, next, version, kept);
+        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
+        foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
         var problems = Verifier.Run(folder);
         foreach (var problem in problems) output.WriteLine($"verify: {problem}");
-        return problems.Count == 0 ? 0 : 1;
+        return unmarked.Count == 0 && problems.Count == 0 ? 0 : 1;
     }
 
     /// <summary>Official over community; between two of the same kind, the newer version.</summary>
     private static bool Better(ManifestDocument candidate, ManifestDocument kept) =>
         candidate.IsOfficial != kept.IsOfficial ? candidate.IsOfficial : candidate.Parsed > kept.Parsed;
+
+    /// <summary>
+    /// The fields this change would stop hiding. The contract leaves descriptions out, so the copy that goes (one this
+    /// replaces or folds away, or this one when the kept document stays) can differ from the one that stays only there,
+    /// and a description can mark a field secret. Verify cannot see it, as it compares only the documents left. So every
+    /// field the manifest's list hid before must still be on it, and so must every field this copy marks; verify's own
+    /// check covers the rest. A field the name rule hides anyway is not lost.
+    /// </summary>
+    private static List<string> Unmarked(DocumentManifest? before, DocumentManifest after,
+        List<(ManifestDocument Document, IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Marks)> displaced,
+        ManifestDocument incoming, DocumentFile file, string kept)
+    {
+        const string Remedy = "extend Redaction's name rule to cover it, or review the document, before this comes in";
+        bool Hidden(string operationId, SecretField field) =>
+            Redaction.IsSecretName(field.Field) || after.Generated.Secrets.GetValueOrDefault(operationId)?.Contains(field) == true;
+        static string Name(SecretField field) => field.Schema.Length == 0 ? field.Field : $"{field.Schema}.{field.Field}";
+
+        var lines = new List<string>();
+        foreach (var (operationId, fields) in before?.Generated.Secrets ?? new Dictionary<string, IReadOnlyList<SecretField>>())
+            foreach (var field in fields.Where(f => !Hidden(operationId, f)))
+            {
+                var by = displaced.Where(d => d.Marks.GetValueOrDefault(operationId)?.Contains(field) == true)
+                    .Select(d => $"{d.Document.Version} ({d.Document.SourceText})").ToList();
+                lines.Add($"{operationId}'s {Name(field)} would no longer be hidden: "
+                          + $"{(by.Count == 0 ? "a document this change takes out" : string.Join(" and ", by))} marked it secret, "
+                          + $"and no document that stays does; {Remedy}");
+            }
+        foreach (var (operationId, fields) in Redaction.Scan(file.Json))
+            foreach (var field in fields.Where(f => !after.RedactionExceptions.Any(e => e.Schema == f.Schema && e.Field == f.Field)
+                                                    && !Hidden(operationId, f)))
+                lines.Add($"{incoming.Version} ({incoming.SourceText}) marks {operationId}'s {Name(field)} secret, but {kept}, "
+                          + $"which serves it, does not, and no other document does; {Remedy}");
+        return lines;
+    }
 
     /// <summary>What changed, for the pull request: the operations the new contract adds, and the README's write table.</summary>
     private void Report(DocumentManifest? before, DocumentManifest after, string version, string kept)
