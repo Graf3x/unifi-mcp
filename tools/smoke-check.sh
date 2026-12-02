@@ -68,7 +68,7 @@ fi
 # ---- 3. tools/list ----
 code=$(rpc tools-list '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}')
 tools=$(answer "$work/tools-list" 2>/dev/null || true)
-count=$(grep -o '"inputSchema"' <<< "$tools" | wc -l | tr -d ' ')
+count=$( (grep -o '"inputSchema"' <<< "$tools" || true) | wc -l | tr -d ' ')
 if [ "$code" = 200 ] && grep -q '"name":"unifi_status"' <<< "$tools"; then
   pass "tools/list -> $count tools, unifi_status among them"
 else
