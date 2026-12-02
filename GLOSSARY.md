@@ -15,6 +15,9 @@ The console's official, documented API. Everything the server changes goes throu
 The OpenAPI description of the Integration API for one UniFi Network version. The server bundles one for each contract, from 10.0.162 up, and uses the one that fits the console: the operations it offers are the ones that document lists. Each bundled document is an official copy or a community copy.
 _Avoid_: spec, schema
 
+**Operation**:
+One call of the Integration API as an API document lists it, a read or a write. Its name is its tool name.
+
 **Contract**:
 What an API document promises, without its prose: its operations and the shapes of their requests and answers. Several UniFi Network versions often share one, and then the bundle keeps one document for all of them; it also changes inside a patch series, so all three parts of a version count.
 _Avoid_: API version (a contract has no version of its own)

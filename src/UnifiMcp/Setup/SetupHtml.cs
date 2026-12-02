@@ -27,7 +27,7 @@ public static class SetupHtml
 
     private static string Version => Versions.Server;
 
-    public static string Page(Settings s, SetupGuide guide, ConnectorState connector, bool codes, string apiVersion)
+    public static string Page(Settings s, SetupGuide guide, ConnectorState connector, bool codes, string documents)
     {
         var g = SetupGuide.GuideOf(s);
         var body = new StringBuilder();
@@ -39,7 +39,7 @@ public static class SetupHtml
         body.Append("</div>");
         body.Append(Guide(guide, g));
         body.Append("</main>");
-        body.Append(Footer(s, apiVersion));
+        body.Append(Footer(s, documents));
         return Shell("Setup", body.ToString(), g, codes);
     }
 
@@ -267,10 +267,11 @@ public static class SetupHtml
         return sb.ToString();
     }
 
-    /// <param name="apiVersion">The API document's version, shown only once the page is unlocked.</param>
-    private static string Footer(Settings s, string? apiVersion = null) => $"""
+    /// <param name="documents">The API document the tool list was built on, and the one the console fits now when that
+    /// differs (<see cref="ConsoleOperations.DocumentsInUse"/>); shown only once the page is unlocked.</param>
+    private static string Footer(Settings s, string? documents = null) => $"""
         <footer class="foot">
-          <p>unifi-mcp {E(Version)}{(apiVersion is null ? "" : $", built on the UniFi Network API {E(apiVersion)}")}. This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
+          <p>unifi-mcp {E(Version)}{(documents is null ? "" : $", built on the {E(documents)}")}. This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
           browser that opened the setup link. Turn it off with <code>MCP_SETUP_PAGE=off</code>.</p>
           <p><a href="{SetupGuide.RepoUrl}" rel="noopener" target="_blank">Source and README on GitHub</a>.</p>
         </footer>

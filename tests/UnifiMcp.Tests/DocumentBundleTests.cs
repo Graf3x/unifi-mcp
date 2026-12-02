@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using ApiDocumentsTool;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace UnifiMcp.Tests;
@@ -41,6 +42,27 @@ public class DocumentBundleTests
         Assert.Equal(Bundle.Manifest.Documents.Select(d => d.Sha256), folder.ReadManifest()!.Documents.Select(d => d.Sha256));
         foreach (var document in Bundle.Documents)
             Assert.Equal(document.Version, Bundle.Catalog(document).Version);
+    }
+
+    [Fact]
+    public void A_versions_map_that_goes_back_fails_at_load()
+    {
+        var manifest = Bundle.Manifest;
+        Stream Never(string name) => throw new InvalidOperationException("not opened");
+        // The real map loads; one version sent back to an older document, or the oldest version sent forward, does not.
+        _ = new BundledDocuments(manifest, Never);
+        var back = new Dictionary<string, string>(manifest.Versions) { ["11.1.58"] = "10.1.68" };
+        var e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = back }, Never));
+        Assert.Contains("11.1.58 maps to 10.1.68", e.Message);
+        var oldest = manifest.Versions.MinBy(v => NetworkVersion.Parse(v.Key)).Key;
+        var forward = new Dictionary<string, string>(manifest.Versions) { [oldest] = "10.1.68" };
+        e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = forward }, Never));
+        Assert.Contains($"the oldest known version, {oldest}", e.Message);
+        // A document whose own version is not in the map: "came in later" would be judged against a version it does not serve.
+        var stray = new Dictionary<string, string>(manifest.Versions);
+        stray.Remove("11.0.97");
+        e = Assert.Throws<InvalidOperationException>(() => new BundledDocuments(manifest with { Versions = stray }, Never));
+        Assert.Contains("11.0.97 must map to its own document", e.Message);
     }
 
     [Fact]
@@ -208,6 +230,9 @@ public class DocumentBundleTests
 
     private const int GuideAndFaqTools = 15;
 
+    // The cases themselves (write states, renames, later operations, the enum) are ConsoleOperationsTests'; these only
+    // show the host is wired to the module and the module to the console's version.
+
     [Theory]
     [InlineData(null, "11.0.97", 32)]      // not read: the default
     [InlineData("10.1.68", "10.1.68", 31)]
@@ -215,29 +240,12 @@ public class DocumentBundleTests
     public async Task The_tool_list_is_built_from_the_document_chosen_at_startup(string? console, string document, int writes)
     {
         await using var h = await Harness.StartAsync(writes: true, console: console);
-        var catalog = Bundle.Catalog(Bundle.Find(document)!);
         var tools = await h.Client.ListToolsAsync();
         Assert.Equal(GuideAndFaqTools + writes, tools.Count);
         var read = tools.Single(t => t.Name == ReadOperationTool.ToolName).ProtocolTool.InputSchema;
-        var names = read.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToList();
-        // The startup document's reads first, then those a newer document adds, so an upgrade's reads pass a strict client.
-        var own = catalog.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName).ToList();
-        var later = Bundle.Manifest.Generated.Operations
-            .Where(o => !o.IsWrite && catalog.Find(o.Tool) is null && NetworkVersion.Parse(o.Since) > NetworkVersion.Parse(document))
-            .Select(o => o.Tool).ToList();
-        Assert.Equal([.. own, .. later], names);
-        Assert.DoesNotContain("get_categories", names); // renamed before any of these documents' versions
-        if (document == "11.0.97") Assert.Contains("get_guests", later);
-        if (document == "11.1.58") Assert.Empty(later);
+        var names = read.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString());
+        Assert.Equal(h.App.Services.GetRequiredService<ConsoleOperations>().AcceptedReads, names);
         Assert.Contains(h.Logs.Entries, e => e.Line.StartsWith($"API document: UniFi Network API {document} (", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Getting_started_counts_the_listed_writes_and_the_community_only_ones_apart()
-    {
-        await using var h = await Harness.StartAsync(writes: true, console: "11.1.58");
-        var (text, _) = await h.CallAsync("getting_started");
-        Assert.Contains("32 write tools are listed (the other 4, which only community copies", text);
     }
 
     [Fact]
@@ -280,59 +288,36 @@ public class DocumentBundleTests
     }
 
     [Fact]
-    public async Task A_named_community_write_gets_its_tool()
+    public async Task A_named_write_the_startup_document_lacks_is_logged_and_shown_and_a_named_community_write_gets_its_tool()
     {
-        await using var h = await Harness.StartAsync(writes: true, console: "11.1.58", writeTools: ["issue_personal_wifi_password"]);
-        var tools = await h.Client.ListToolsAsync();
+        await using var h = await Harness.StartAsync(writes: true, writeTools: ["create_dns_policy", "issue_personal_wifi_password"]);
+        Assert.Contains(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains("issue_personal_wifi_password", StringComparison.Ordinal));
+        var (text, _) = await h.CallAsync("getting_started");
+        Assert.Contains("UNIFI_WRITE_TOOLS names `issue_personal_wifi_password`", text);
+
+        await using var newer = await Harness.StartAsync(writes: true, console: "11.1.58", writeTools: ["issue_personal_wifi_password"]);
+        var tools = await newer.Client.ListToolsAsync();
         Assert.Contains(tools, t => t.Name == "issue_personal_wifi_password");
         Assert.Equal(GuideAndFaqTools + 1, tools.Count);
     }
 
     [Fact]
-    public async Task A_named_write_the_startup_document_lacks_is_logged_and_shown_not_fatal()
-    {
-        await using var h = await Harness.StartAsync(writes: true, writeTools: ["create_dns_policy", "issue_personal_wifi_password"]);
-        Assert.Contains(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains("issue_personal_wifi_password", StringComparison.Ordinal));
-        var (text, _) = await h.CallAsync("getting_started");
-        Assert.Contains("UNIFI_WRITE_TOOLS names `issue_personal_wifi_password`, but API document 11.0.97 does not have it (from UniFi Network 11.1.56)", text);
-    }
-
-    [Fact]
-    public async Task After_an_upgrade_reads_describe_and_search_follow_the_console()
+    public async Task After_an_upgrade_the_tools_follow_the_console()
     {
         await using var h = await Harness.StartAsync(writes: true, console: "11.0.97");
-        // Before: the startup document has no hotspot guests, and says which version brought them.
         var (text, isError) = await h.CallAsync("describe_operation", new() { ["operation"] = "get_guests" });
         Assert.True(isError);
         Assert.Contains("came in with UniFi Network 11.1.56", text);
-        (text, _) = await h.CallAsync("search_operations", new() { ["query"] = "guest" });
-        Assert.Contains("get_guests (from 11.1.56)", text);
 
         // Any read of /v1/info, here get_info, moves the server onto the console's document.
         h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"11.1.58"}""")
             .Route("GET", $"/v1/sites/{Harness.SiteId}/hotspot/guests", FakeUnifi.Page());
         (text, isError) = await h.CallAsync(ReadOperationTool.ToolName, new() { ["operation"] = "get_info" });
         Assert.False(isError, text);
-        (text, isError) = await h.CallAsync("describe_operation", new() { ["operation"] = "get_guests" });
-        Assert.False(isError, text);
-        Assert.Contains("\"tool\":\"get_guests\"", text);
         (text, _) = await h.CallAsync("search_operations", new() { ["query"] = "guest" });
         Assert.Contains("| get_guests |", text);
         (text, isError) = await h.CallAsync(ReadOperationTool.ToolName, new() { ["operation"] = "get_guests" });
         Assert.False(isError, text);
-
-        // A write the newer document has: this one only community copies have, so even a restart leaves it off.
-        (text, _) = await h.CallAsync("describe_operation", new() { ["operation"] = "issue_personal_wifi_password" });
-        Assert.Contains("only community copies of the API document have it", text);
-    }
-
-    [Fact]
-    public async Task A_renamed_operation_points_at_its_new_name()
-    {
-        await using var h = await Harness.StartAsync();
-        var (text, isError) = await h.CallAsync(ReadOperationTool.ToolName, new() { ["operation"] = "get_categories" });
-        Assert.True(isError);
-        Assert.Contains("get_categories was renamed get_dpi_application_categories in UniFi Network 10.1.68", text);
     }
 
     [Fact]

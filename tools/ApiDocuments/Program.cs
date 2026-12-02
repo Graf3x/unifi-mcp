@@ -37,7 +37,13 @@ switch (rest)
         return 0;
 
     case ["readme"]:
-        Console.WriteLine(WriteToolsTable.Markdown(BundledDocuments.FromDirectory(folder.Directory)));
+        try { Console.WriteLine(WriteToolsTable.Markdown(BundledDocuments.FromDirectory(folder.Directory))); }
+        catch (InvalidOperationException e)
+        {
+            // The server's load check refuses a manifest verify would fault; verify lists why.
+            Console.Error.WriteLine($"The bundle does not load: {e.Message} Run verify for every problem.");
+            return 1;
+        }
         return 0;
 
     default:

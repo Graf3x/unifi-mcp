@@ -289,7 +289,6 @@ public sealed class ConsoleVersionTests : IDisposable
         Assert.Equal("11.1.58", _version.Last?.Version);
         Assert.Equal("11.1.58", _version.Current.Document.Version);
         Assert.Equal(Document, _version.Boot.Document.Version);
-        Assert.NotNull(_version.Catalog.Find("get_guests"));
     }
 
     [Fact]

@@ -98,6 +98,7 @@ public sealed class TlsCertificateProbe : ICertificateProbe
 /// secret; the API key, tokens and keys are reported as set or not set.
 /// </summary>
 public sealed class SetupChecks(Settings settings, UnifiClient client, ConnectorState connector, ICertificateProbe probe, ConsoleVersion consoleVersion,
+    ConsoleOperations operations,
     [FromKeyedServices(SetupChecks.OutboundKey)] HttpMessageHandler outbound)
 {
     public const string OutboundKey = "setup-outbound";
@@ -207,7 +208,7 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
                 return new("apikey", CheckStatus.Fail, r.Failure!,
                     r.Status is >= 200 and < 300 ? null : "UNIFI_URL may point at something other than a UniFi console, or its Network application isn't running.", ConsoleAnchor);
             // The document for this reading, not for whichever reading came last.
-            var document = consoleVersion.Documents.Match(r, settings.ApiDocument).Document;
+            var document = operations.DocumentFor(r);
             var accepted = r.Version is null ? "Accepted" : $"Accepted by UniFi Network {r.Version}";
             var summary = $"{accepted}; API document {document.Version} ({document.SourceText}).";
             return r.Warning is { } warning

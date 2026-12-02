@@ -8,11 +8,11 @@ namespace UnifiMcp;
 public sealed record StartupDocument(ConsoleReading? Reading, DocumentMatch Match);
 
 /// <summary>
-/// The console's version, and the API document that fits it. The tool list and the write tools are built once, from the
+/// The console's version, and which API document fits it. The tool list and the write tools are built once, from the
 /// document chosen at startup (<see cref="Boot"/>). After that every answer to /v1/info, whichever tool asked for it
 /// (get_info through call_read_operation too), updates <see cref="Last"/>, and describe_operation, search_operations and
-/// call_read_operation follow the document that fits it (<see cref="Current"/>). When that is no longer the startup
-/// document, the write tools need a restart, and the version lines say so.
+/// call_read_operation follow the document that fits it (<see cref="Current"/>, which <see cref="ConsoleOperations"/>
+/// reads). When that is no longer the startup document, the write tools need a restart, and the version lines say so.
 /// </summary>
 public sealed class ConsoleVersion
 {
@@ -42,13 +42,11 @@ public sealed class ConsoleVersion
     /// <summary>The last good reading, startup's included, or null before any. A failed read leaves it in place.</summary>
     public ConsoleReading? Last { get; private set; }
 
-    /// <summary>The document for the console as last read; <see cref="Boot"/> before any reading.</summary>
+    /// <summary>
+    /// The document for the console as last read; <see cref="Boot"/> before any reading. What describe, search and
+    /// call_read_operation go by, through <see cref="ConsoleOperations"/>.
+    /// </summary>
     public DocumentMatch Current => Last is null ? Boot : _documents.Match(Last, _setting);
-
-    /// <summary>The operations of <see cref="Current"/>: what describe, search and call_read_operation go by.</summary>
-    public OpenApiCatalog Catalog => _documents.Catalog(Current.Document);
-
-    public BundledDocuments Documents => _documents;
 
     /// <summary>
     /// The one read at startup, before the host is built: GET /v1/info over a transport of its own (the same pin and

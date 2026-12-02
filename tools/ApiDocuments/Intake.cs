@@ -149,7 +149,9 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             : $"- UniFi Network {version} (API document {kept}) adds: {string.Join(", ", added.Select(o => $"`{o.Tool}`{(o.IsWrite ? " (write)" : "")}"))}.");
         output.WriteLine();
         output.WriteLine("README write tools table (between the write-tools markers):");
-        output.WriteLine(WriteToolsTable.Markdown(BundledDocuments.FromDirectory(folder.Directory)));
+        // The server's load check refuses a manifest verify would fault; verify, run next, lists why.
+        try { output.WriteLine(WriteToolsTable.Markdown(BundledDocuments.FromDirectory(folder.Directory))); }
+        catch (InvalidOperationException e) { output.WriteLine($"(none: the bundle does not load: {e.Message})"); }
     }
 
     private async Task<Fetched?> FetchOfficialAsync(string version, CancellationToken ct)

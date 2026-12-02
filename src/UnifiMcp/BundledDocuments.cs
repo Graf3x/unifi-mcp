@@ -163,6 +163,30 @@ public sealed class BundledDocuments
             .Select(v => (NetworkVersion.Parse(v.Key) ?? throw new InvalidOperationException($"manifest: '{v.Key}' is not a version."), v.Key, byVersion[v.Value]))
             .OrderBy(v => v.Item1)
             .ToArray();
+        CheckForward();
+    }
+
+    /// <summary>
+    /// The version map moves forward: every version a later document serves is above every version an earlier one serves,
+    /// the oldest known version maps to the oldest document, and each document serves its own version.
+    /// <see cref="ConsoleOperations"/> tells "came in later" from "not in this document" by comparing an operation's first
+    /// console version with a document's version, which is right only then. tools/ApiDocuments verify checks it too; this
+    /// makes a bad manifest fail at load, not answer wrongly.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The map goes back, does not start at the oldest document, or leaves a
+    /// document's own version to another.</exception>
+    private void CheckForward()
+    {
+        if (_known.Length == 0) throw new InvalidOperationException("manifest: the versions map is empty.");
+        if (_known[0].Document != Documents[0])
+            throw new InvalidOperationException(
+                $"manifest: the oldest known version, {_known[0].Raw}, maps to {_known[0].Document.Version}, not the oldest document, {Documents[0].Version}.");
+        for (var i = 1; i < _known.Length; i++)
+            if (_known[i].Document.Parsed < _known[i - 1].Document.Parsed)
+                throw new InvalidOperationException(
+                    $"manifest: {_known[i].Raw} maps to {_known[i].Document.Version}, older than {_known[i - 1].Raw}'s {_known[i - 1].Document.Version}.");
+        if (Documents.FirstOrDefault(d => Manifest.Versions.GetValueOrDefault(d.Version) != d.Version) is { } stray)
+            throw new InvalidOperationException($"manifest: {stray.Version} must map to its own document.");
     }
 
     /// <summary>The documents in a folder laid out as openapi/network/ is: for tools/ApiDocuments and the tests.</summary>
@@ -196,23 +220,6 @@ public sealed class BundledDocuments
             using var stream = _open(v + ".json");
             return OpenApiCatalog.Parse(stream);
         })).Value;
-
-    /// <summary>The operation entry for a tool name in any bundled document, or null.</summary>
-    public OperationEntry? Operation(string tool) => Manifest.Generated.Operations.FirstOrDefault(o => o.Tool == tool);
-
-    /// <summary>
-    /// Why <paramref name="catalog"/>, the document for the console, lacks a name another bundled document has: renamed
-    /// since, or added in a later version. Null when no bundled document has it either.
-    /// </summary>
-    public string? Elsewhere(OpenApiCatalog catalog, string tool)
-    {
-        if (Manifest.Renames.FirstOrDefault(r => r.From == tool && catalog.Find(r.To) is not null) is { } rename)
-            return $"{tool} was renamed {rename.To} in UniFi Network {rename.At}: use {rename.To}.";
-        if (Operation(tool) is not { } entry) return null;
-        return NetworkVersion.Parse(entry.Since) > NetworkVersion.Parse(catalog.Version)
-            ? $"{tool} came in with UniFi Network {entry.Since}. API document {catalog.Version}, the one for this console, does not have it, so the console may not either."
-            : $"{tool} is not in API document {catalog.Version}, the one for this console.";
-    }
 
     /// <summary>
     /// Why <paramref name="setting"/> is not a value UNIFI_API_DOCUMENT takes, or null when it is: <c>auto</c>,

@@ -155,7 +155,7 @@ public class WriteToolsTests
         var (listed, _) = await h.CallAsync("describe_operation", new() { ["operation"] = "create_dns_policy" });
         Assert.Contains("its own tool create_dns_policy", listed);
         var (left, _) = await h.CallAsync("describe_operation", new() { ["operation"] = "delete_dns_policy" });
-        Assert.Contains("disabled (not in UNIFI_WRITE_TOOLS)", left);
+        Assert.Contains("disabled (the owner left it out of UNIFI_WRITE_TOOLS)", left);
     }
 
     [Fact]

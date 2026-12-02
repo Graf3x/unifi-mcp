@@ -39,6 +39,13 @@ follow [Semantic Versioning](https://semver.org/).
 - The README's write tools table lists every bundled write, with the version it came in with.
 - The Fleet build carries `openapi/network/` in its context, covered by `deploy/SHA256SUMS`, instead of downloading the
   document from developer.ui.com, which has no copy of the community-only versions.
+- A write that has no tool is given one reason, in the same words wherever it shows: in `search_operations`'s table,
+  `describe_operation`'s state and `call_read_operation`'s refusal (UNIFI_ALLOW_WRITES is off; the owner left it out of
+  UNIFI_WRITE_TOOLS; only community copies of the API document have it so far; the console was upgraded after the
+  server started). `call_read_operation` now says a write is disabled while writes are off too, instead of pointing at
+  its own tool.
+- The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
+  it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
 
 ## 0.13.0
 
