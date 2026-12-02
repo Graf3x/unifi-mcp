@@ -4,7 +4,7 @@
 #
 # Multi-arch without emulation: the SDK stage runs on the build machine and cross-publishes for TARGETARCH
 # (amd64 or arm64); the runtime stage only copies files.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.404 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0.404@sha256:8c6edfb26c85153f236d26efebd9ad349aec403583f343f201ee67838b23658d AS build
 ARG TARGETARCH
 WORKDIR /src
 COPY src/UnifiMcp/UnifiMcp.csproj src/UnifiMcp/
@@ -19,7 +19,7 @@ RUN dotnet publish src/UnifiMcp/UnifiMcp.csproj -c Release -a "$TARGETARCH" --se
 
 # The servicing patch the tests run on: never older than the ASP.NET packages in UnifiMcp.csproj (ReleaseTests checks),
 # and the same in deploy/Dockerfile. CI starts every build of this image with tools/image-gate.sh before it is published.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0.15
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.15@sha256:aac50ceef10391e78a899e3d2ccd00bbafa2dcb56ccf4586cbccf00edb84fc21
 # The MCP Registry checks this label against server.json's name before it lists the image (ReleaseTests: byte for byte).
 LABEL io.modelcontextprotocol.server.name="io.github.Graf3x/unifi-mcp"
 # The release, for a local build too; tools/release.sh moves it with the csproj Version (ReleaseTests check they agree).
