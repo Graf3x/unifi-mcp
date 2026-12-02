@@ -23,6 +23,19 @@ follow [Semantic Versioning](https://semver.org/).
   the bundle offline (pins, sources, safe paths, names and paths that hold still, no clash with the server's own tools,
   the manifest's lists) and runs in CI, `regenerate` and `readme` print or rewrite the generated parts.
 - `docs/adr/0002` records the decision.
+- A daily check of the API documents (`.github/workflows/api-documents.yml`, 08:20 UTC or by hand). It compares the
+  manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
+  and keeps one issue labelled `api-documents` current, with a comment when the findings change. `security` is added
+  only when a pinned file's blob changed or the history it is pinned in was rewritten. It never reads a document, opens a
+  pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails.
+- `tools/ApiDocuments add` classifies what it takes in: against the nearest lower document (operations added or
+  removed, newly required request fields, enum values, fields newly marked secret, how much prose changed), against the
+  copy it replaces, and an official copy against the mirror's copy of the same version. Re-running it for a community
+  copy the mirror has changed takes the new bytes in for review.
+- `verify` refuses a removed enum value or a changed path parameter type between neighbouring documents, as it already
+  refused a removed operation, unless the manifest's new `removals` list gives the reason.
+- `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
+  `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN`.
 
 ### Changed
 
@@ -46,6 +59,11 @@ follow [Semantic Versioning](https://semver.org/).
   its own tool.
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
+- Both Dockerfiles pin the .NET base images by digest as well as tag (`sdk:10.0.404`, `aspnet:10.0.15`, still the
+  newest 10.0 patches), so a tag pushed again cannot change a build. Dependabot moves tag and digest together.
+- cloudflared 2026.11.2 (from 2026.11.0), pinned by digest in `docker-compose.yml` and `deploy/compose.yaml`: dependency
+  and base image updates and a fix to how a tunnel stream's protocol version is read; nothing breaking. Dependabot now
+  watches the compose files too (the docker-compose ecosystem), so cloudflared moves in both in one pull request.
 
 ### Fixed
 

@@ -27,7 +27,8 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/ApiTool.cs`, `ReadOperationTool.cs`, `OpenApiCatalog.cs` | Tools generated from an API document (OpenAPI) |
 | `openapi/network/` | The bundled API documents, upstream's exact bytes, and `manifest.json`: where each came from, which console versions it serves, and lists generated from them |
 | `src/UnifiMcp/BundledDocuments.cs`, `ConsoleVersion.cs` | The bundle as the server reads it, which document fits a console version, and the console's version as last read |
-| `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`. Never part of the server |
+| `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`, and `drift`, the daily check. Never part of the server |
+| `.github/workflows/api-documents.yml`, `tools/api-documents-issue.sh` | The daily drift check (08:20 UTC, or by hand): runs `drift` with a read-only token, then keeps the one `api-documents` issue current. It only reports |
 | `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, or the `confirm` fallback where the owner opted in |
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
@@ -46,6 +47,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
+| `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` |
 | `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README |
 | `unraid/` | The Unraid template and its icon; `tools/unraid-gate.sh` starts it in CI as Unraid would |
 | `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route |
@@ -82,9 +84,23 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `GITHUB_TOKEN=$(gh auth token) dotnet run --project tools/ApiDocuments -- add <version>`. It prefers an official copy
   (developer.ui.com, then apidoc-cdn.ui.com) and falls back to the community mirror, pinned to a commit. It keeps one
   document per contract (official over community, then the newest), maps the version, regenerates the manifest's
-  lists, runs `verify` and prints a draft CHANGELOG line and the README's write tools table. Review the document's
-  prose before it reaches the model: descriptions go to Claude through `describe_operation` and `search_operations`.
-  The server never fetches a document itself; nothing under `src/` may name a source (`DocumentBundleTests`).
+  lists, runs `verify` and prints a draft CHANGELOG line and the README's write tools table. It also classifies the
+  document against the nearest lower one (operations added or removed, newly required request fields, enum changes,
+  fields newly marked secret, how much prose changed), against the copy of the same version it replaces, and, for an
+  official copy, against the mirror's copy of that version. Re-running it for a community copy the mirror changed takes
+  the new bytes and shows what changed. Review the document's prose before it reaches the model: descriptions go to
+  Claude through `describe_operation` and `search_operations`. The server never fetches a document itself; nothing
+  under `src/` may name a source (`DocumentBundleTests`). `verify` fails when a newer document drops an operation or an
+  enum value, or changes a path parameter's type, unless the manifest's `removals` list names it (`item` as verify
+  words it, `at` the document, and the reason).
+- **The daily drift check:** `.github/workflows/api-documents.yml` compares the manifest with the mirror's file names,
+  blob shas and history and with Ubiquiti's version list, and keeps one issue labelled `api-documents` current (a
+  comment when the findings change; `security` only for a pinned file whose blob changed, or rewritten history). It
+  never reads a document, opens a pull request or merges: intake stays your own pull request, started with `add`. A
+  finding never fails the run; a source it cannot read does. `DriftTests` runs it against the saved answers in
+  `tests/UnifiMcp.Tests/Fixtures/drift`, and `ApiDocumentsWorkflowTests` runs the issue script against a fake `gh`.
+- **Smoke check:** `SMOKE_TOKEN=... tools/smoke-check.sh <address> [listener]` checks a running server (see the
+  README's Updating section). `SmokeCheckTests` runs it against the real server on a loopback LAN listener.
 - **Docs:** if you change setup steps or settings, update the README and `.env.example` together. The setup page renders
   the README's Setup section, and a test checks that every heading it links to still exists. A new API document can
   change the README's table of write tools; `WriteToolsReadmeTests` then fails and prints the new block to paste
@@ -96,7 +112,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `sha256sum -b $(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort) > deploy/SHA256SUMS`. The hashes themselves are checked
   only on release commits, and `tools/release.sh` regenerates them with the same command.
 - **Dependabot:** a NuGet update needs nothing done to `deploy/SHA256SUMS` (see the header of `.github/dependabot.yml`).
-  Merge a .NET image update before the `dotnet-runtime` package update that needs it.
+  Merge a .NET image update before the `dotnet-runtime` package update that needs it. Base images and cloudflared are
+  pinned as tag@sha256 digest (`ReleaseTests`); the docker ecosystem moves both Dockerfiles and the docker-compose
+  ecosystem moves cloudflared in both compose files, each in one pull request.
 - **Releases:** from a clean, current `main`, run `tools/release.sh X.Y.Z` in Git Bash. It turns the Unreleased
   section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
   source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's `plugin.json`, regenerates `deploy/SHA256SUMS`, and commits

@@ -611,6 +611,21 @@ docker compose pull && docker compose up -d
 To build from your checkout instead of pulling the published image, uncomment `build: .` and `pull_policy: build` in
 `docker-compose.yml`, then `docker compose up -d --build`. For guide 1, `git pull` and run `dotnet run` again.
 
+To check a running server from outside, after an update or any time, run `tools/smoke-check.sh` from a checkout on any
+machine with bash and curl. In order, it calls `/healthz` and names the listener that answered, then runs MCP
+`initialize`, `tools/list` and `unifi_status` (which reads the console). It prints one pass or fail line per check, exits
+non-zero if any failed, and changes nothing. Give it the address and, in `SMOKE_TOKEN`, the token that address takes:
+`MCP_ACCESS_TOKEN` for the public address, `MCP_LAN_ACCESS_TOKEN` for the LAN listener (guide 4). The token is never an
+argument, so it stays out of your shell history; read it without echoing it:
+
+```sh
+read -rs SMOKE_TOKEN && export SMOKE_TOKEN
+tools/smoke-check.sh http://192.168.1.20:7420 lan
+```
+
+The second argument is optional: the listener `/healthz` must name (`public`, `lan` or `tailnet`). A server that takes
+neither token (sign-in only) can be checked this way only as far as `/healthz`.
+
 To check a release image before you run it, with the GitHub CLI: the first command checks it was built and signed by
 this repository's release workflow for the tag `v<version>`, the second checks its SBOM (what it contains) was signed
 the same way. A tag can move (`latest` does with every release), so the commands resolve the tag to a digest once and check that
