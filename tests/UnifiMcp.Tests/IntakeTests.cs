@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using ApiDocumentsTool;
 
 namespace UnifiMcp.Tests;
@@ -45,13 +46,33 @@ public sealed class IntakeTests : IDisposable
             : new(version, ManifestDocument.Community, $"{Verifier.MirrorRaw}{commit}/unifi-network/{version}.json", commit, file.Blob, file.Sha256, file.Contract, "2026-11-30");
     }
 
-    /// <summary>Answers the official URL for each version it has, and 404 to everything else.</summary>
-    private sealed class Source(Dictionary<string, byte[]> official) : HttpMessageHandler
+    private const string MirrorCommit = "89abcdef0123456789abcdef0123456789abcdef";
+
+    /// <summary>
+    /// Answers the official URL for each version it has, the mirror's commits, contents and raw file for each version the
+    /// mirror has (all at <see cref="MirrorCommit"/>), and 404 to everything else.
+    /// </summary>
+    private sealed class Source(Dictionary<string, byte[]> official, Dictionary<string, byte[]>? mirror = null) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(official.FirstOrDefault(o => request.RequestUri!.ToString() == $"https://developer.ui.com/network/v{o.Key}/openapi.json").Value is { } bytes
-                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) }
-                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var url = request.RequestUri!.ToString();
+            foreach (var (version, bytes) in official)
+                if (url == $"https://developer.ui.com/network/v{version}/openapi.json") return Ok(bytes);
+            foreach (var (version, bytes) in mirror ?? [])
+            {
+                var path = $"unifi-network/{version}.json";
+                if (url == $"{Intake.GitHubApi}/commits?path={Uri.EscapeDataString(path)}&per_page=1")
+                    return Ok(Encoding.UTF8.GetBytes($$"""[{"sha":"{{MirrorCommit}}"}]"""));
+                if (url == $"{Verifier.MirrorRaw}{MirrorCommit}/{path}") return Ok(bytes);
+                if (url == $"{Intake.GitHubApi}/contents/{path}?ref={MirrorCommit}")
+                    return Ok(Encoding.UTF8.GetBytes($$"""{"sha":"{{DocumentFile.GitBlob(bytes)}}"}"""));
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+
+        private static Task<HttpResponseMessage> Ok(byte[] bytes) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
     }
 
     /// <summary>10.0.5 is a community copy of its own contract, also serving 10.0.4; 10.0.9 is official.</summary>
@@ -291,5 +312,103 @@ public sealed class IntakeTests : IDisposable
         Assert.True(code == 0, output);
         Assert.Equal(["10.0.2.json"], Folder.JsonFiles());
         Assert.True(Hidden());
+    }
+
+    // ---- Classification ---------------------------------------------------------------------------------------------
+
+    /// <summary>The comparison tests' base document as <paramref name="version"/>, changed by <paramref name="change"/>.</summary>
+    private static byte[] Rich(string version, Action<JsonObject>? change = null)
+    {
+        var json = DocumentComparisonTests.Base();
+        change?.Invoke(json);
+        return DocumentComparisonTests.File(json, version).Bytes;
+    }
+
+    private static void AddInfo(JsonObject d) =>
+        d["paths"]!["/v1/info"] = JsonNode.Parse("""{ "get": { "operationId": "getInfo", "responses": { "200": { "description": "ok" } } } }""");
+
+    /// <summary>
+    /// One community copy, 10.0.5, pinned at the mirror's commit, above an official 10.0.3 (the default) that lacks the
+    /// network create.
+    /// </summary>
+    private void OneCommunityDocument(byte[] bytes)
+    {
+        Directory.CreateDirectory(Folder.Directory);
+        var oldest = Put("10.0.3", Rich("10.0.3", d => d["paths"]!.AsObject().Remove("/v1/sites/{siteId}/networks")), official: true);
+        File.WriteAllBytes(Path.Combine(Folder.Directory, "10.0.5.json"), bytes);
+        var file = new DocumentFile(bytes);
+        var entry = new ManifestDocument("10.0.5", ManifestDocument.Community, $"{Verifier.MirrorRaw}{MirrorCommit}/unifi-network/10.0.5.json",
+            MirrorCommit, file.Blob, file.Sha256, file.Contract, "2026-11-30");
+        var manifest = new DocumentManifest
+        {
+            Default = "10.0.3",
+            Documents = [oldest, entry],
+            Versions = new Dictionary<string, string> { ["10.0.3"] = "10.0.3", ["10.0.5"] = "10.0.5" },
+            Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
+        };
+        Folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, Folder) });
+        Assert.Empty(Verifier.Run(Folder));
+    }
+
+    [Fact]
+    public async Task A_new_contract_is_compared_with_the_nearest_lower_document()
+    {
+        OneCommunityDocument(Rich("10.0.5"));
+        var output = new StringWriter();
+        using var http = new HttpClient(new Source(new() { ["10.0.7"] = Rich("10.0.7", AddInfo) }));
+
+        Assert.True(await new Intake(Folder, http, output).AddAsync("10.0.7") == 0, output.ToString());
+
+        var text = output.ToString();
+        Assert.Contains("Compared with 10.0.5, the nearest lower document:", text);
+        Assert.Contains("Operations added: GET /v1/info (get_info)", text);
+        Assert.Contains("Contract: different.", text);
+    }
+
+    [Fact]
+    public async Task An_official_copy_is_compared_with_the_mirror_s_copy_of_the_same_version()
+    {
+        OneCommunityDocument(Rich("10.0.5"));
+        var output = new StringWriter();
+        var official = Rich("10.0.7", d => { AddInfo(d); d["paths"]!["/v1/info"]!["get"]!["summary"] = "Application info"; });
+        using var http = new HttpClient(new Source(new() { ["10.0.7"] = official }, mirror: new() { ["10.0.7"] = Rich("10.0.7", AddInfo) }));
+
+        Assert.True(await new Intake(Folder, http, output).AddAsync("10.0.7") == 0, output.ToString());
+
+        var text = output.ToString();
+        Assert.Contains("The official copy compared with the mirror's copy of 10.0.7:", text);
+        Assert.Contains("Contract: the same; only prose differs.", text);
+        Assert.Contains("0 of 4 prose texts changed, 1 added", text);
+    }
+
+    [Fact]
+    public async Task A_community_copy_the_mirror_still_has_unchanged_needs_nothing()
+    {
+        var bytes = Rich("10.0.5");
+        OneCommunityDocument(bytes);
+        var output = new StringWriter();
+        using var http = new HttpClient(new Source([], mirror: new() { ["10.0.5"] = bytes }));
+
+        Assert.Equal(0, await new Intake(Folder, http, output).AddAsync("10.0.5"));
+        Assert.Contains("the mirror's copy is unchanged", output.ToString());
+    }
+
+    [Fact]
+    public async Task A_community_copy_the_mirror_changed_is_taken_again_and_compared_with_the_pinned_one()
+    {
+        OneCommunityDocument(Rich("10.0.5"));
+        var output = new StringWriter();
+        var changed = Rich("10.0.5", d => d["paths"]!["/v1/sites/{siteId}"]!["get"]!["summary"] = "Get one site");
+        using var http = new HttpClient(new Source([], mirror: new() { ["10.0.5"] = changed }));
+
+        Assert.True(await new Intake(Folder, http, output).AddAsync("10.0.5") == 0, output.ToString());
+
+        var text = output.ToString();
+        Assert.Contains("10.0.5: this copy (community copy, beezly/unifi-apis @ 89abcde) replaces the one pinned before, with the same contract.", text);
+        Assert.DoesNotContain("a new contract", text);
+        Assert.Contains("Compared with the copy it replaces:", text);
+        Assert.Contains("Contract: the same; only prose differs.", text);
+        Assert.Contains("1 of 3 prose texts changed", text);
+        Assert.Equal(new DocumentFile(changed).Blob, Folder.ReadManifest()!.Documents.Single(d => d.Version == "10.0.5").Blob);
     }
 }
