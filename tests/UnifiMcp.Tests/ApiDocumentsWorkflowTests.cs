@@ -97,6 +97,12 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        // Executable, or bash passes over it to a real gh later on the PATH. Should one ever run, it reaches no GitHub.
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(Path.Combine(bin, "gh"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        start.Environment["GH_HOST"] = "gh.invalid";
+        start.Environment["GH_TOKEN"] = "not-a-token";
+        start.Environment["GITHUB_TOKEN"] = "";
         start.Environment["PATH"] = $"{ToBash(bin)}:/usr/bin:/bin:/mingw64/bin";
         start.Environment["FAKE_LOG"] = ToBash(log);
         start.Environment["FAKE_NUMBER"] = number;
