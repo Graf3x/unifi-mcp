@@ -116,7 +116,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         return File.ReadAllLines(log).Where(l => l.Length > 0).Select(l => l.Replace(output.Replace('\\', '/'), "OUT")).ToList();
     }
 
-    private static string ToBash(string path) =>
+    internal static string ToBash(string path) =>
         OperatingSystem.IsWindows() ? "/" + char.ToLowerInvariant(path[0]) + path[2..].Replace('\\', '/') : path;
 
     private static string Bash()

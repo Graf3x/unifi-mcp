@@ -10,6 +10,7 @@
 # The token is read from SMOKE_TOKEN, never an argument, so it stays out of shell history; curl reads it from a file only
 # you can read, so it stays out of the process list too. Read it into the variable without echoing, e.g.
 #   read -rs SMOKE_TOKEN && export SMOKE_TOKEN
+# Or name a file that holds it in SMOKE_TOKEN_FILE, as the systemd unit in deploy/systemd does with a credential.
 #
 # Prints one "smoke: ok:" or "smoke: FAIL:" line per check and exits 1 when any failed (2 for bad usage). It changes
 # nothing: unifi_status only reads. Needs bash and curl; nothing it prints is secret.
@@ -18,8 +19,13 @@ set -euo pipefail
 base=${1:?usage: SMOKE_TOKEN=<token> tools/smoke-check.sh <address> [listener]}
 base=${base%/}
 want=${2:-}
+if [ -z "${SMOKE_TOKEN:-}" ] && [ -n "${SMOKE_TOKEN_FILE:-}" ]; then
+  if [ ! -r "$SMOKE_TOKEN_FILE" ]; then echo "smoke: SMOKE_TOKEN_FILE names no file this user can read" >&2; exit 2; fi
+  SMOKE_TOKEN=$(head -n 1 "$SMOKE_TOKEN_FILE" | tr -d '\r\n')
+fi
 if [ -z "${SMOKE_TOKEN:-}" ]; then
-  echo "smoke: set SMOKE_TOKEN to the server's access token first (read -rs SMOKE_TOKEN && export SMOKE_TOKEN)" >&2
+  echo "smoke: set SMOKE_TOKEN to the server's access token first (read -rs SMOKE_TOKEN && export SMOKE_TOKEN)," \
+    "or SMOKE_TOKEN_FILE to a file that holds it" >&2
   exit 2
 fi
 

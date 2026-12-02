@@ -1026,6 +1026,36 @@ deploy until step 3 is done; the tailnet side keeps working throughout.
 4. Check: the logs have no `Public socket not bound` line, and `https://<host>/healthz` answers `ok`. The tailnet route
    (`tailscale serve` on `run/mcp.sock`) needs no change. The old `run/public.sock` can be deleted.
 
+#### The scheduled smoke check
+
+A systemd timer on fleet-mini runs `tools/smoke-check.sh` every half hour against the LAN listener, which
+`deploy/compose.yaml` publishes on the host's loopback only (`127.0.0.1:20742`), and mails you when a run fails: at most
+once in six hours for one failure, and again at once if it fails after passing. The units are in `deploy/systemd/`.
+
+1. Owner, before the deploy that brings the listener (Fleet refuses to deploy while a declared key is unset): make a
+   token and keep it for step 3, then `fleet-key set MCP_LAN_ACCESS_TOKEN` with it and
+   `fleet-key allow MCP_LAN_ACCESS_TOKEN unifi-mcp`. `openssl rand -hex 32` makes one; it must be at least 32 characters.
+2. Deploy (the owner merges the release). Check `curl -s -D - -o /dev/null http://127.0.0.1:20742/healthz` on
+   fleet-mini answers 200 with `Unifi-Mcp-Listener: lan`.
+3. Owner, on fleet-mini, from a checkout of the release:
+
+   ```sh
+   sudo install -D -m 755 tools/smoke-check.sh /usr/local/lib/unifi-mcp/smoke-check.sh
+   sudo install -D -m 755 tools/smoke-alert.sh /usr/local/lib/unifi-mcp/smoke-alert.sh
+   sudo install -m 644 deploy/systemd/unifi-mcp-smoke-* /etc/systemd/system/
+   sudo install -d -m 700 /etc/unifi-mcp
+   sudo bash -c 'umask 077; read -rs t; printf "%s\n" "$t" > /etc/unifi-mcp/smoke-token'   # paste the token from step 1
+   echo 'SMOKE_ALERT_TO=you@example.com' | sudo tee /etc/unifi-mcp/smoke-alert.env >/dev/null
+   sudo systemctl daemon-reload && sudo systemctl enable --now unifi-mcp-smoke-check.timer
+   ```
+
+4. The alert needs a working `mail` command on fleet-mini, for example `bsd-mailx` with `msmtp-mta` relaying through
+   your mail provider. Test it with `echo test | mail -s test you@example.com`, then run the check once by hand:
+   `sudo systemctl start unifi-mcp-smoke-check.service && journalctl -u unifi-mcp-smoke-check.service -n 10`.
+   To test the alert itself, `sudo systemctl start unifi-mcp-smoke-alert.service`.
+
+After a release that changes either script, install it again (step 3's first two lines).
+
 #### Allow-list behaviour
 
 - `config/allowed-google-emails` (one address per line) is re-read on every use. Removing an address ends access: the next

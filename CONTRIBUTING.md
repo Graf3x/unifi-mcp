@@ -47,7 +47,8 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
-| `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` |
+| `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
+| `deploy/systemd/`, `tools/smoke-alert.sh` | The owner's scheduled smoke check: a timer every half hour on the Fleet host, against the bundle's loopback LAN listener, and a mail when it fails |
 | `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README |
 | `unraid/` | The Unraid template and its icon; `tools/unraid-gate.sh` starts it in CI as Unraid would |
 | `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route |
@@ -100,7 +101,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   finding never fails the run; a source it cannot read does. `DriftTests` runs it against the saved answers in
   `tests/UnifiMcp.Tests/Fixtures/drift`, and `ApiDocumentsWorkflowTests` runs the issue script against a fake `gh`.
 - **Smoke check:** `SMOKE_TOKEN=... tools/smoke-check.sh <address> [listener]` checks a running server (see the
-  README's Updating section). `SmokeCheckTests` runs it against the real server on a loopback LAN listener.
+  README's Updating section). `SmokeCheckTests` runs it against the real server on a loopback LAN listener. The
+  owner's timer, service and mail alert are in `deploy/systemd/` and `tools/smoke-alert.sh`; `ScheduledSmokeCheckTests`
+  checks the units and the bundle's loopback-only port, and runs the alert against a fake `mail` and `journalctl`.
 - **Docs:** if you change setup steps or settings, update the README and `.env.example` together. The setup page renders
   the README's Setup section, and a test checks that every heading it links to still exists. A new API document can
   change the README's table of write tools; `WriteToolsReadmeTests` then fails and prints the new block to paste

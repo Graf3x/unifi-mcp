@@ -47,12 +47,17 @@ public sealed class SmokeCheckTests
         return ((IPEndPoint)l.LocalEndpoint).Port;
     }
 
-    private static (int Code, string[] Lines) Run(string? token, params string[] args)
+    private static (int Code, string[] Lines) Run(string? token, params string[] args) => RunWith(token, null, args);
+
+    /// <param name="tokenFile">SMOKE_TOKEN_FILE, as the systemd unit sets it.</param>
+    private static (int Code, string[] Lines) RunWith(string? token, string? tokenFile, params string[] args)
     {
         var bash = Bash();
         var start = new ProcessStartInfo(bash, [Script.Replace('\\', '/'), .. args]) { RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment.Remove("SMOKE_TOKEN");
+        start.Environment.Remove("SMOKE_TOKEN_FILE");
         if (token is not null) start.Environment["SMOKE_TOKEN"] = token;
+        if (tokenFile is not null) start.Environment["SMOKE_TOKEN_FILE"] = ApiDocumentsWorkflowTests.ToBash(tokenFile);
         using var p = Process.Start(start)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEnd();
@@ -60,7 +65,7 @@ public sealed class SmokeCheckTests
         return (p.ExitCode, (stdout.Result + stderr).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
-    private static string Bash()
+    internal static string Bash()
     {
         string[] candidates = OperatingSystem.IsWindows()
             ? [@"C:\Program Files\Git\bin\bash.exe", @"C:\Program Files\Git\usr\bin\bash.exe"]
@@ -84,6 +89,21 @@ public sealed class SmokeCheckTests
         Assert.Contains("unifi_status", checks[3]);
         Assert.Contains("UniFi Network 11.0.97", checks[3]);
         Assert.Equal("smoke: passed", lines[^1]);
+    }
+
+    [Fact]
+    public async Task The_token_can_come_from_a_file_as_a_systemd_credential_gives_it()
+    {
+        await using var server = await StartAsync();
+        var file = Path.Combine(server.Dir, "smoke-token");
+        File.WriteAllText(file, Token + "\n");
+        var (code, lines) = RunWith(null, file, server.Address, "lan");
+        Assert.True(code == 0, string.Join('\n', lines));
+        Assert.Equal("smoke: passed", lines[^1]);
+
+        var (missing, said) = RunWith(null, Path.Combine(server.Dir, "no-such-file"), server.Address);
+        Assert.Equal(2, missing);
+        Assert.Contains(said, l => l.Contains("SMOKE_TOKEN_FILE"));
     }
 
     [Fact]
