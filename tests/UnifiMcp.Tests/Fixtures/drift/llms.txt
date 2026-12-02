@@ -1,0 +1,10 @@
+# UniFi Developer
+
+> Official API documentation for Ubiquiti's developer platform.
+
+## Network
+- [Network API v11.0.104](https://developer.ui.com/network/v11.0.104/gettingstarted): Network API documentation
+- [Network OpenAPI Spec](https://developer.ui.com/network/v11.0.104/openapi.json): Machine-readable OpenAPI specification
+
+## Protect
+- [Protect API v7.0.1](https://developer.ui.com/protect/v7.0.1/gettingstarted): Protect API documentation
