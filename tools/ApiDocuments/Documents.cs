@@ -49,7 +49,7 @@ public static class Hashes
     /// Objects whose keys are names the API defines (a property, a schema, a path, a status code), not OpenAPI keywords:
     /// a property called "title" is part of the contract, and only keywords are prose.
     /// </summary>
-    private static readonly HashSet<string> NameMaps = new(StringComparer.Ordinal)
+    internal static readonly HashSet<string> NameMaps = new(StringComparer.Ordinal)
     {
         "properties", "patternProperties", "schemas", "paths", "responses", "content", "mapping", "headers",
         "parameters", "requestBodies", "securitySchemes", "links", "callbacks", "variables",

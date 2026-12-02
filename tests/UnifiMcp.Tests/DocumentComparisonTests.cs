@@ -1,0 +1,161 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using ApiDocumentsTool;
+
+namespace UnifiMcp.Tests;
+
+/// <summary>
+/// tools/ApiDocuments' comparison of two API documents: what <c>add</c> reports against the nearest lower document, and
+/// what <c>verify</c> forbids between neighbours (removed operations, removed enum values, changed path parameters).
+/// </summary>
+public sealed class DocumentComparisonTests
+{
+    /// <summary>A small document: a site read, a network create, and the schemas they use.</summary>
+    internal static JsonObject Base() => JsonNode.Parse("""
+        {
+          "openapi": "3.1.0",
+          "info": { "title": "t", "version": "10.0.1" },
+          "paths": {
+            "/v1/sites/{siteId}": {
+              "get": {
+                "operationId": "getSite",
+                "summary": "Get a site",
+                "parameters": [ { "name": "siteId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Site" } } } } }
+              }
+            },
+            "/v1/sites/{siteId}/networks": {
+              "post": {
+                "operationId": "createNetwork",
+                "description": "Creates a network.",
+                "parameters": [ { "name": "siteId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ],
+                "requestBody": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NetworkCreate" } } } },
+                "responses": { "201": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Network" } } } } }
+              }
+            }
+          },
+          "components": {
+            "schemas": {
+              "Site": { "type": "object", "description": "A site.", "properties": { "id": { "type": "string" }, "name": { "type": "string" } } },
+              "NetworkCreate": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "purpose": { "type": "string", "enum": ["CORPORATE", "GUEST", "VLAN_ONLY"] },
+                  "dhcp": { "type": "object", "properties": { "leaseSeconds": { "type": "integer" } } }
+                }
+              },
+              "Network": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } } }
+            }
+          }
+        }
+        """)!.AsObject();
+
+    internal static DocumentFile File(JsonObject json, string version = "10.0.1")
+    {
+        json["info"]!["version"] = version;
+        return new DocumentFile(Encoding.UTF8.GetBytes(json.ToJsonString()));
+    }
+
+    private static DocumentComparison Compare(Action<JsonObject> change)
+    {
+        var newer = Base();
+        change(newer);
+        return DocumentComparison.Compare(File(Base()), File(newer, "10.0.2"));
+    }
+
+    private static JsonObject Schema(JsonObject doc, string name) => doc["components"]!["schemas"]![name]!.AsObject();
+
+    [Fact]
+    public void Two_copies_of_one_contract_differ_only_in_prose()
+    {
+        var c = Compare(d => d["paths"]!["/v1/sites/{siteId}/networks"]!["post"]!["description"] = "Makes a network.");
+        Assert.True(c.SameContract);
+        Assert.False(c.HasStructuralChanges);
+        Assert.Equal(1, c.Prose.Changed);
+        Assert.Contains("1 of 3 prose texts changed", c.Lines().Last());
+    }
+
+    [Fact]
+    public void Two_copies_that_differ_in_nothing_say_so()
+    {
+        var c = Compare(_ => { });
+        Assert.Equal("Contract: the same, and so is the prose.", c.Lines().First());
+    }
+
+    [Fact]
+    public void Operations_added_and_removed_are_named_by_route_and_tool()
+    {
+        var c = Compare(d =>
+        {
+            var paths = d["paths"]!.AsObject();
+            paths.Remove("/v1/sites/{siteId}");
+            paths["/v1/info"] = JsonNode.Parse("""{ "get": { "operationId": "getInfo", "responses": { "200": { "description": "ok" } } } }""");
+        });
+        Assert.False(c.SameContract);
+        Assert.Equal(["GET /v1/info (get_info)"], c.OperationsAdded);
+        Assert.Equal(["GET /v1/sites/{siteId} (get_site)"], c.OperationsRemoved);
+        Assert.Contains(c.Lines(), l => l.StartsWith("Operations removed: GET /v1/sites/{siteId}", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_request_field_that_becomes_required_is_reported_with_its_path()
+    {
+        var c = Compare(d =>
+        {
+            var create = Schema(d, "NetworkCreate");
+            create["required"] = new JsonArray("name", "purpose", "dhcp");
+            create["properties"]!["dhcp"]!["required"] = new JsonArray("leaseSeconds");
+        });
+        Assert.Equal(["POST /v1/sites/{siteId}/networks: dhcp", "POST /v1/sites/{siteId}/networks: dhcp.leaseSeconds",
+            "POST /v1/sites/{siteId}/networks: purpose"], c.NewlyRequired);
+    }
+
+    [Fact]
+    public void Enum_values_added_and_removed_are_reported_per_place()
+    {
+        var c = Compare(d => Schema(d, "NetworkCreate")["properties"]!["purpose"]!["enum"] = new JsonArray("CORPORATE", "GUEST", "IOT"));
+        Assert.Equal(["NetworkCreate.purpose: IOT"], c.EnumValuesAdded);
+        Assert.Equal(["NetworkCreate.purpose: VLAN_ONLY"], c.EnumValuesRemoved);
+    }
+
+    [Fact]
+    public void An_enum_value_that_changes_from_string_to_number_is_not_removed()
+    {
+        // 10.1.68 turned the radio frequencies "2.4", "5", "6" into numbers: the same values, a new type.
+        var older = Base();
+        Schema(older, "NetworkCreate")["properties"]!["purpose"] = JsonNode.Parse("""{ "type": "string", "enum": ["2.4", "5"] }""");
+        var newer = Base();
+        Schema(newer, "NetworkCreate")["properties"]!["purpose"] = JsonNode.Parse("""{ "type": "number", "enum": [2.4, 5] }""");
+        var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
+        Assert.Empty(c.EnumValuesRemoved);
+        Assert.Empty(c.EnumValuesAdded);
+    }
+
+    [Fact]
+    public void A_field_the_newer_document_marks_secret_is_new()
+    {
+        var c = Compare(d => Schema(d, "Network")["properties"]!["passphrase"] = JsonNode.Parse("""{ "type": "string", "format": "password" }"""));
+        Assert.Equal(["createNetwork: Network.passphrase"], c.NewSecretFields);
+    }
+
+    [Fact]
+    public void A_path_parameter_whose_type_changes_is_reported()
+    {
+        var c = Compare(d => d["paths"]!["/v1/sites/{siteId}"]!["get"]!["parameters"]![0]!["schema"] = JsonNode.Parse("""{ "type": "integer" }"""));
+        Assert.Equal(["GET /v1/sites/{siteId}: {siteId} was string/uuid, is integer"], c.PathParameterChanges);
+    }
+
+    [Fact]
+    public void A_path_parameter_declared_on_the_path_item_counts_too()
+    {
+        var c = Compare(d =>
+        {
+            var item = d["paths"]!["/v1/sites/{siteId}"]!.AsObject();
+            item["get"]!.AsObject().Remove("parameters");
+            item["parameters"] = JsonNode.Parse("""[ { "name": "siteId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } } ]""");
+        });
+        Assert.Empty(c.PathParameterChanges);
+    }
+}
