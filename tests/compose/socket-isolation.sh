@@ -34,6 +34,7 @@ PUID=$(id -u)
 PGID=$(id -g)
 TUNNEL_TOKEN=synthetic-not-a-token
 UNIFI_MCP_TUNNEL_TOKEN=synthetic-not-a-token
+MCP_LAN_ACCESS_TOKEN=synthetic-lan-token-0123456789abcdef0123
 UNIFI_URL=https://192.168.1.1
 MCP_PUBLIC_BASE_URL=https://$host
 MCP_SETUP_PAGE=off
