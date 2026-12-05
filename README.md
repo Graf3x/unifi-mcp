@@ -1033,6 +1033,12 @@ A systemd timer on fleet-mini runs `tools/smoke-check.sh` every half hour agains
 `deploy/compose.yaml` publishes on the host's loopback only (`127.0.0.1:20742`), and mails you when a run fails: at most
 once in six hours for one failure, and again at once if it fails after passing. The units are in `deploy/systemd/`.
 
+> **Install the timer only on a host where no untrusted local user or process runs.** The check sends the LAN token to
+> whatever answers on `127.0.0.1:20742`. While the container is stopped (a deploy, a restart, a crash), any local process
+> can listen on that port, and the next run hands it the token, which works on the LAN listener. On fleet-mini, where
+> only you and Fleet run things, that is acceptable; on a shared host, leave the timer off. The units are opt-in: nothing
+> installs them but you.
+
 1. Owner, before the deploy that brings the listener (Fleet refuses to deploy while a declared key is unset): make a
    token and keep it for step 3, then `fleet-key set MCP_LAN_ACCESS_TOKEN` with it and
    `fleet-key allow MCP_LAN_ACCESS_TOKEN unifi-mcp`. `openssl rand -hex 32` makes one; it must be at least 32 characters.

@@ -49,7 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
 - The owner's Fleet bundle runs it every half hour: `deploy/compose.yaml` turns on the LAN listener, published on the
   host's loopback only (`127.0.0.1:20742`) with a new `MCP_LAN_ACCESS_TOKEN` owner key, and `deploy/systemd/` has the
   timer, the service (the token as a systemd credential) and an alert that mails the owner when a run fails, at most
-  once in six hours per failure (`tools/smoke-alert.sh`). Set the key before deploying this release.
+  once in six hours per failure (`tools/smoke-alert.sh`). Set the key before deploying this release. Install the timer
+  only on a host where no untrusted local user or process runs: while the container is stopped, anything local can
+  listen on that port and receive the token from the next run.
 
 ### Changed
 
