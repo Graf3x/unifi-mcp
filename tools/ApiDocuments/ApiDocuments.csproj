@@ -19,6 +19,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" Version="2.4.1" />
     <ProjectReference Include="..\..\src\UnifiMcp\UnifiMcp.csproj" />
   </ItemGroup>
 
