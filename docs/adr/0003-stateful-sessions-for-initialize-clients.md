@@ -66,7 +66,7 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   session with 400 ("This server does not support multiple GET requests"). With this SDK, a lost GET stream means the
   client must start a new session. The interval is a constant, not a setting: nothing gains from tuning it, and a new
   setting would be one more name to document.
-- **A form approved after its stream was cut sends nothing.** On a session the tool waits on the session, not on the
+- **A form approved after its stream was cut sends nothing, once the server has seen the request end.** On a session the tool waits on the session, not on the
   request, so a cut stream does not stop it. If the client still shows the form and the owner accepts, the answer
   arrives on a POST of its own. Without a guard the write would run and its result would have nowhere to go; the model
   would see a failed call and might retry, so the owner could approve the same change twice. `WriteApproval` checks
@@ -93,6 +93,17 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   people apart, not one client of the same caller from another.
 - **Sessions with an open GET stream are never idle**, so neither limit bounds them. Only a caller who is allowed in
   can open one.
+- **The idle-session cap is for the whole process, not per caller.** The 200 idle sessions are counted across every
+  listener and caller, and sessions holding a GET stream are not counted. At the cap, a new `initialize` drops the
+  least recently used idle session, whoever owns it. So a caller who is allowed in can, by opening sessions and leaving
+  them, push out another client's idle session (that client then gets 404 and starts a new one). Only authenticated
+  callers can do this; it is a known limit, accepted because every caller here is the owner's. An `initialize` that
+  fails (for example with -32022, a revision the SDK refuses on a session) still leaves a session behind, which counts
+  until it idles out.
+- **"Sends nothing" holds once the server has seen the request end.** The cut-stream guard and the console-queue check
+  act when the `tools/call` request is over or aborted on the server. A client or proxy that keeps reading a response
+  nobody will show (the form's stream dropped from view, but the connection still drained) keeps the request alive,
+  and an approved answer then runs the write.
 - **A cut GET stream cannot be reopened.** The keep-alive stops an idle cut, but a GET stream lost any other way (a
   network change, a proxy restart) leaves the session unable to open another: every later GET gets 400. The client
   must start a new session. How Codex takes that 400 is still to be checked live.
@@ -108,5 +119,12 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
 - Codex initializing again after a 404 on a stale `Mcp-Session-Id`.
 - Codex showing the form again after its stream was cut.
 - What Codex does after a 400 on GET (a session whose GET stream was lost): whether it starts a new session.
-- The real idle cut through cloudflared and Tailscale Funnel, and that an SSE comment resets both.
+- In every Codex approval mode (Full access, auto, on-request), the required `approve` form waits for a person, and an
+  automatic answer arrives as `{}` or `approve: false`, never `approve: true`.
+- Codex's own tool-call timeout (reportedly 60 s by default) does not cancel the call while the owner reads the form.
+- Codex takes the form's request id as a string (a GUID), not only a number.
+- The real idle cut through cloudflared and Tailscale Funnel, and that an SSE comment resets both. In both, cut the
+  stream while the form is open, approve it, and check the audit line says `not sent`.
+- Claude Code over the tailnet logs `via mrtr`. If it is on an older revision it moves to sessions (`via elicit`)
+  without anyone noticing.
 - How the `approve` checkbox looks in claude.ai, and in the Codex TUI, IDE extension and app.
