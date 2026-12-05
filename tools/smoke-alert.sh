@@ -25,8 +25,10 @@ now=$(date +%s)
 if [ -s "$stamp" ]; then
   last=$(tr -dc '0-9' < "$stamp")
   if [ -n "$last" ] && [ $((now - last)) -lt "$every" ]; then
-    # Still the same failure, unless the check passed in between.
-    if ! journalctl -u "$unit" --since "@$last" -o cat --no-pager 2>/dev/null | grep -q '^smoke: passed$'; then
+    # Still the same failure, unless the check passed in between. The log is read to its end first: grep -q in a pipe
+    # stops at the first match, journalctl then dies of SIGPIPE, and under pipefail that reads as "has not passed".
+    since=$(journalctl -u "$unit" --since "@$last" -o cat --no-pager 2>/dev/null || true)
+    if ! grep -q '^smoke: passed$' <<<"$since"; then
       echo "smoke-alert: mailed $(( (now - last) / 60 )) minutes ago and the check has not passed since; not mailing again"
       exit 0
     fi

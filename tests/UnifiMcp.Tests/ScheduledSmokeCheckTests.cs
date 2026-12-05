@@ -68,7 +68,7 @@ public sealed class ScheduledSmokeCheckTests : IDisposable
 
     /// <summary>Runs the alert script; returns its exit code and every mail the fake mail command was given.</summary>
     private (int Code, string Output, List<string> Mails) Alert(string? to = "owner@example.com", string journal = "smoke: FAIL: unifi_status -> 000",
-        string since = "", long? lastAlertAgo = null)
+        string since = "", long? lastAlertAgo = null, bool slowSince = false)
     {
         var bin = Path.Combine(_dir, "bin");
         var state = Path.Combine(_dir, "state");
@@ -76,7 +76,17 @@ public sealed class ScheduledSmokeCheckTests : IDisposable
         Directory.CreateDirectory(state);
         var mails = Path.Combine(_dir, "mails");
         File.WriteAllText(Path.Combine(bin, "mail"), "#!/usr/bin/env bash\n{ printf 'ARGS %s\\n' \"$*\"; cat; printf '%s\\n' '----'; } >> \"$FAKE_MAILS\"\n");
-        File.WriteAllText(Path.Combine(bin, "journalctl"), "#!/usr/bin/env bash\ncase \"$*\" in *--since*) printf '%s' \"$FAKE_SINCE\" ;; *) printf '%s\\n' \"$FAKE_JOURNAL\" ;; esac\n");
+        // With FAKE_SINCE_SLOW, the log goes on after its lines, one at a time, as a long journal does: a reader that stops
+        // at the first match leaves it writing into a closed pipe.
+        File.WriteAllText(Path.Combine(bin, "journalctl"), """
+            #!/usr/bin/env bash
+            case "$*" in
+              *--since*)
+                printf '%s' "$FAKE_SINCE"
+                if [ -n "$FAKE_SINCE_SLOW" ]; then sleep 1; for i in $(seq 1 2000); do printf 'smoke: ok: line %s\n' "$i"; done; fi ;;
+              *) printf '%s\n' "$FAKE_JOURNAL" ;;
+            esac
+            """.Replace("\r\n", "\n") + "\n");
         if (!OperatingSystem.IsWindows())
             foreach (var f in new[] { "mail", "journalctl" })
                 File.SetUnixFileMode(Path.Combine(bin, f), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -93,6 +103,7 @@ public sealed class ScheduledSmokeCheckTests : IDisposable
         start.Environment["FAKE_MAILS"] = ApiDocumentsWorkflowTests.ToBash(mails);
         start.Environment["FAKE_JOURNAL"] = journal;
         start.Environment["FAKE_SINCE"] = since;
+        start.Environment["FAKE_SINCE_SLOW"] = slowSince ? "1" : "";
         start.Environment.Remove("SMOKE_ALERT_TO");
         if (to is not null) start.Environment["SMOKE_ALERT_TO"] = to;
         using var p = Process.Start(start)!;
@@ -135,5 +146,15 @@ public sealed class ScheduledSmokeCheckTests : IDisposable
         Assert.NotEqual(0, code);
         Assert.Contains("SMOKE_ALERT_TO", output);
         Assert.Empty(mails);
+    }
+
+    [Fact]
+    public void A_passing_run_found_early_in_a_long_log_still_counts()
+    {
+        // Under pipefail, grep -q stopping at the match made journalctl die of SIGPIPE, the pipeline fail, and the script
+        // decide the check had not passed: the new failure went unmailed.
+        var (code, output, mails) = Alert(lastAlertAgo: 3600, since: "smoke: passed\n", slowSince: true);
+        Assert.True(code == 0, output);
+        Assert.Single(mails);
     }
 }
