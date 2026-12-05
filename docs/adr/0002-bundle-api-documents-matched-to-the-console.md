@@ -30,8 +30,9 @@ operations and their shapes) changes inside patch series as well as between mino
   ever been removed, so everything that document lists is on the console). A console newer than every known version
   gets the newest document, and one older gets the oldest, each with a warning. A version that cannot be read gets the
   default, with the reason.
-- **The tool list is fixed for the process.** Clients cache it, and in stateless mode the SDK cannot tell them it
-  changed, so there is no `list_changed` and no swap. After startup, every answer to `/v1/info` (from `unifi_status`,
+- **The tool list is fixed for the process.** Clients cache it, and a 2026-07-28 request is served statelessly, with
+  no session the server could tell of a change (only clients that use the initialize handshake get one, ADR 0003), so
+  there is no `list_changed` and no swap. After startup, every answer to `/v1/info` (from `unifi_status`,
   the setup page, or `get_info` through `call_read_operation`) updates the server's reading. `describe_operation`,
   `search_operations` and the checks on `call_read_operation` then use the document that fits it, parsed when first
   needed and kept. They name a read as `call_read_operation`'s fixed enum has it: on a document from before a rename,

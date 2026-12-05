@@ -12,6 +12,9 @@
 #   read -rs SMOKE_TOKEN && export SMOKE_TOKEN
 # Or name a file that holds it in SMOKE_TOKEN_FILE, as the systemd unit in deploy/systemd does with a credential.
 #
+# The initialize is at 2025-06-18, so the server opens a session (docs/adr/0003): the check carries its Mcp-Session-Id on
+# the later requests and ends it with DELETE on the way out, so a timer that runs it leaves no idle sessions behind.
+#
 # Prints one "smoke: ok:" or "smoke: FAIL:" line per check and exits 1 when any failed (2 for bad usage). It changes
 # nothing: unifi_status only reads. Needs bash and curl; nothing it prints is secret.
 set -euo pipefail
@@ -31,7 +34,15 @@ fi
 
 umask 077
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+session=
+# Ends the session the initialize opened, if any, then removes the work folder.
+finish() {
+  if [ -n "$session" ]; then
+    curl -s -o /dev/null --max-time 10 -X DELETE -H @"$work/auth" -H "Mcp-Session-Id: $session" "$base/mcp" || true
+  fi
+  rm -rf "$work"
+}
+trap finish EXIT
 printf 'Authorization: Bearer %s\n' "$SMOKE_TOKEN" > "$work/auth"
 failed=0
 pass() { echo "smoke: ok: $*"; }
@@ -40,13 +51,16 @@ fail() { echo "smoke: FAIL: $*"; failed=1; }
 # The JSON-RPC answer in a response body: the data line of an event stream, or the body itself.
 answer() { if grep -q '^data: ' "$1"; then sed -n 's/^data: //p' "$1"; else cat "$1"; fi; }
 
-# rpc <name> <JSON-RPC request>: POSTs it to /mcp with the token; the body lands in $work/<name> and the status is printed.
+# rpc <name> <JSON-RPC request>: POSTs it to /mcp with the token and the session, if there is one; the body lands in
+# $work/<name>, the headers in $work/<name>.headers, and the status is printed.
 protocol=
 rpc() {
   printf '%s' "$2" > "$work/$1.request"
-  curl -s -o "$work/$1" -w '%{http_code}' --max-time 30 -H @"$work/auth" \
+  : > "$work/$1.headers"
+  curl -s -o "$work/$1" -D "$work/$1.headers" -w '%{http_code}' --max-time 30 -H @"$work/auth" \
     -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-    ${protocol:+-H "MCP-Protocol-Version: $protocol"} --data-binary @"$work/$1.request" "$base/mcp" || true
+    ${protocol:+-H "MCP-Protocol-Version: $protocol"} ${session:+-H "Mcp-Session-Id: $session"} \
+    --data-binary @"$work/$1.request" "$base/mcp" || true
 }
 
 # ---- 1. /healthz, and the listener that answered ----
@@ -65,6 +79,11 @@ fi
 code=$(rpc initialize '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"unifi-mcp-smoke-check","version":"1"}}}')
 init=$(answer "$work/initialize" 2>/dev/null || true)
 protocol=$(sed -n 's/.*"protocolVersion":"\([0-9A-Za-z.-]*\)".*/\1/p' <<< "$init" | head -n 1)
+# The session the answer opened, if it opened one; the initialized notification completes the handshake.
+session=$(tr -d '\r' < "$work/initialize.headers" | grep -i '^mcp-session-id:' | tail -n 1 | cut -d: -f2- | tr -d ' ' || true)
+if [ -n "$session" ]; then
+  rpc initialized '{"jsonrpc":"2.0","method":"notifications/initialized"}' > /dev/null
+fi
 if [ "$code" = 200 ] && grep -q '"result"' <<< "$init" && [ -n "$protocol" ]; then
   pass "initialize -> protocol $protocol"
 else

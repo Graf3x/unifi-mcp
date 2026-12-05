@@ -30,6 +30,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`, and `drift`, the daily check. Never part of the server |
 | `.github/workflows/api-documents.yml`, `tools/api-documents-issue.sh` | The daily drift check (08:20 UTC, or by hand): runs `drift` with a read-only token, then keeps the one `api-documents` issue current. It only reports |
 | `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, or the `confirm` fallback where the owner opted in |
+| `src/UnifiMcp/McpHost.cs`, `SseKeepAlive.cs`, `CallerAuth.cs` (`SessionBinding`) | The MCP transport: stateless for 2026-07-28, sessions for initialize clients with their idle limits, the keep-alive on held streams, and whom a session belongs to |
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
 | `src/UnifiMcp/Answer.cs`, `ConsoleJson.cs` | A composite tool's answer (steps, failure lines, tables, the cap, the view) and reading the console's JSON by field name |
@@ -52,15 +53,18 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared, client-neutral `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README. There is no Codex plugin yet |
 | `.mcp.json.example`, `codex.config.toml.example` | A project `.mcp.json` for Claude Code, and the `config.toml` blocks for Codex. `DistributionTests` parses the Codex one (with `MiniToml`, a strict reader for the TOML it uses) and allows only keys checked in Codex's source |
 | `unraid/` | The Unraid template and its icon; `tools/unraid-gate.sh` starts it in CI as Unraid would |
-| `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route |
+| `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route and sessions for initialize clients |
 | `deploy/` | The maintainer's own deployment bundle; you can ignore it |
 
 ## Conventions
 
 - **Tools:** snake_case names, a title, read-only or destructive hints, a description that starts with its `[Category]`,
   and a description on every parameter. `ToolContractTests` fails if one is missing. Writes must stay behind
-  `UNIFI_ALLOW_WRITES` and `WriteApproval`: the owner's form, showing the whole change. A client that cannot show it is
-  refused, unless the owner set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
+  `UNIFI_ALLOW_WRITES` and `WriteApproval`: the owner's form, showing the whole change, sends it only when its required
+  `approve` field comes back as the JSON `true`. A write tool asks through `WriteApproval.DecideAsync`, which returns
+  the form in the result for a 2026-07-28 request and sends it as `elicitation/create` on a session, under a request id
+  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A client that cannot show it is refused, unless the owner set
+  `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.
 - **Devices:** a rule about a console device record (online, its state, a port's flags or look, what is plugged in

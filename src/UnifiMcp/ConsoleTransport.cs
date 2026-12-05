@@ -48,6 +48,9 @@ public sealed class ConsoleTransport : IDisposable
     /// </summary>
     private volatile Refused? _refused;
 
+    /// <summary>Tests only: runs once a request has its turn, before the last check that it may still be sent.</summary>
+    internal Action? TurnTaken { get; set; }
+
     /// <param name="handler">Tests only: stands in for the console, skipping TLS. Otherwise the pinned handler is built here.</param>
     /// <param name="deadline">Tests only: in place of <see cref="Deadline"/>.</param>
     public ConsoleTransport(Settings settings, HttpMessageHandler? handler = null, TimeSpan? deadline = null)
@@ -72,7 +75,12 @@ public sealed class ConsoleTransport : IDisposable
     /// <see cref="UpstreamBudget"/> has left, whether or not the console declared a length; its bytes are charged to that
     /// budget as they arrive.
     /// </summary>
-    public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
+    /// <param name="untilSent">Cancelled, it stops the request while it waits for its turn and once more just before it
+    /// is handed to the HTTP client, with <see cref="UnifiNotSent"/>. From then on it is ignored, while a connection to
+    /// the console is opened too: the client has no point between connecting and writing where a request could still be
+    /// held back, and cancelling after the write could not take it back, only lose its answer. A write that goes out
+    /// this way is one the owner approved, the same as one cut off after it was sent.</param>
+    public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, CancellationToken untilSent = default)
     {
         var missing = _settings.Missing();
         if (missing.Count > 0)
@@ -90,9 +98,14 @@ public sealed class ConsoleTransport : IDisposable
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(_deadline);
+        using var turn = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token, untilSent);
         try
         {
-            await _slots.WaitAsync(deadline.Token);
+            await _slots.WaitAsync(turn.Token);
+        }
+        catch (OperationCanceledException) when (untilSent.IsCancellationRequested)
+        {
+            throw new UnifiNotSent();
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -101,6 +114,9 @@ public sealed class ConsoleTransport : IDisposable
 
         try
         {
+            TurnTaken?.Invoke();
+            // The last moment the request can still be held back.
+            if (untilSent.IsCancellationRequested) throw new UnifiNotSent();
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             var text = await ReadAsync(resp.Content, what, budget, deadline.Token);
             return new UnifiResponse((int)resp.StatusCode, Scrub(text, key));

@@ -43,8 +43,10 @@ public sealed class AccessTokenHandler(IOptionsMonitor<AuthenticationSchemeOptio
     {
         if (!Presented(Request, TokenFor(Context, settings))) return Task.FromResult(AuthenticateResult.NoResult());
         var lan = Context.ListenerOf() == Listener.Lan;
-        var identity = new ClaimsIdentity([new Claim("sub", lan ? LanSubject : Subject), new Claim("name", lan ? "LAN access token" : "access token")],
-            SchemeName, "name", null);
+        var subject = lan ? LanSubject : Subject;
+        // One caller per token: every holder of it shares its sessions (SessionBinding).
+        var identity = new ClaimsIdentity([new Claim("sub", subject), new Claim("name", lan ? "LAN access token" : "access token"),
+            SessionBinding.Claim(lan ? Listener.Lan : Listener.Public, subject)], SchemeName, "name", null);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }
 }
