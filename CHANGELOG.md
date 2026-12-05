@@ -76,7 +76,8 @@ follow [Semantic Versioning](https://semver.org/).
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
 - Both Dockerfiles pin the .NET base images by digest as well as tag (`sdk:10.0.404`, `aspnet:10.0.15`, still the
-  newest 10.0 patches), so a tag pushed again cannot change a build. Dependabot moves tag and digest together.
+  newest 10.0 patches, at the multi-arch digests the tags point to after Microsoft pushed them again in December), so a
+  tag pushed again cannot change a build. Dependabot moves tag and digest together.
 - cloudflared 2026.11.2 (from 2026.11.0), pinned by digest in `docker-compose.yml` and `deploy/compose.yaml`: dependency
   and base image updates and a fix to how a tunnel stream's protocol version is read; nothing breaking. Dependabot now
   watches the compose files too (the docker-compose ecosystem), so cloudflared moves in both in one pull request.
