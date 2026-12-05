@@ -10,8 +10,9 @@ namespace ApiDocumentsTool;
 /// copy (developer.ui.com, then apidoc-cdn.ui.com) and falls back to the community mirror, pinned to the commit that
 /// last changed the file. The bundle keeps one document per contract: a new contract adds a file; the same contract
 /// only maps the version, and swaps the kept file when this copy is official and the kept one is not, or is a newer
-/// copy from the same kind of source. It then regenerates the manifest's lists, fails if the copy that went marked a
-/// field secret that nothing now hides, and runs <see cref="Verifier"/>. The result is a change for the maintainer to
+/// copy from the same kind of source. It works out the manifest's lists for the bundle as it would be and, if a copy that
+/// would go marks a field secret that nothing would then hide, refuses and changes nothing; otherwise it writes the
+/// bundle and runs <see cref="Verifier"/>. The result is a change for the maintainer to
 /// review in a pull request; nothing here commits or merges.
 /// </summary>
 public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter output)
@@ -99,7 +100,6 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             displaced.Add((same, Redaction.Scan(folder.Read(same.Version).Json)));
             documents.Remove(same);
             documents.Add(entry);
-            File.Delete(Path.Combine(folder.Directory, same.Version + ".json"));
             foreach (var key in versions.Where(v => v.Value == same.Version).Select(v => v.Key).ToList()) versions[key] = version;
             kept = version;
             output.WriteLine($"{version}: the same contract as {same.Version} ({same.SourceText}); this copy ({entry.SourceText}) replaces it.");
@@ -109,14 +109,10 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             kept = same.Version;
             output.WriteLine($"{version}: the same contract as {same.Version} ({same.SourceText}), which stays; only the versions map changes.");
         }
-        if (kept == version) await File.WriteAllBytesAsync(Path.Combine(folder.Directory, version + ".json"), file.Bytes, ct);
-        else if (previous is not null)
-        {
-            // The entry this copy replaced is gone, and another document keeps its contract: drop its file and move
-            // every version it served to the document that stays.
-            File.Delete(Path.Combine(folder.Directory, version + ".json"));
+        // The entry this copy replaced is gone, and another document keeps its contract: every version it served moves
+        // to the document that stays.
+        if (kept != version && previous is not null)
             foreach (var key in versions.Where(v => v.Value == version).Select(v => v.Key).ToList()) versions[key] = kept;
-        }
         versions[version] = kept;
 
         var ordered = documents.OrderBy(d => d.Parsed).ToList();
@@ -129,15 +125,26 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             RedactionExceptions = manifest?.RedactionExceptions ?? [],
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         };
-        next = next with { Generated = Generator.Lists(next, folder) };
+        // The lists come from the bundle as it would be, this copy read from memory, before anything on disk changes:
+        // a refusal that left the bundle rewritten would let a re-run find the version served and verify pass.
+        next = next with { Generated = Generator.Lists(next, v => v == entry.Version ? file : folder.Read(v)) };
+        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
+        if (unmarked.Count > 0)
+        {
+            foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
+            output.WriteLine("Refused; the bundle is unchanged.");
+            return 1;
+        }
+
+        if (same is not null && kept == version) File.Delete(Path.Combine(folder.Directory, same.Version + ".json"));
+        if (kept == version) await File.WriteAllBytesAsync(Path.Combine(folder.Directory, version + ".json"), file.Bytes, ct);
+        else if (previous is not null) File.Delete(Path.Combine(folder.Directory, version + ".json"));
         folder.WriteManifest(next);
 
         Report(manifest, next, version, kept);
-        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
-        foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
         var problems = Verifier.Run(folder);
         foreach (var problem in problems) output.WriteLine($"verify: {problem}");
-        return unmarked.Count == 0 && problems.Count == 0 ? 0 : 1;
+        return problems.Count == 0 ? 0 : 1;
     }
 
     /// <summary>Official over community; between two of the same kind, the newer version.</summary>

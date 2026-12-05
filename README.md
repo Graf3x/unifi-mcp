@@ -323,6 +323,10 @@ application route (public hostname): `unifi.example.com`, Path empty, Service UR
 `unix:/run/unifi-mcp-public/public.sock`, defaults otherwise. The wizard waits for a connection; you can leave it, the
 tunnel connects in step 6. Make sure nothing on that hostname asks for a login or a challenge: no Access application
 (watch for a wildcard such as `*.example.com`), no WAF, bot-fight or challenge rule. Claude's servers cannot pass one.
+In the domain's Network settings, Pseudo IPv4 must be Off or "Add header", not "Overwrite headers": that mode puts a
+made-up IPv4 address in `CF-Connecting-IP` for each IPv6 visitor, so the server's rate limits, which count an IPv6
+caller by its /64, would see every address in one /64 as a different caller. The server reads `CF-Connecting-IP` only,
+on purpose, and never `CF-Connecting-IPv6`.
 
 **Or Tailscale Funnel, with no domain.** On this machine, with Tailscale signed in:
 
@@ -334,7 +338,10 @@ It offers to turn on HTTPS and Funnel for your tailnet if they are off, and prin
 `https://<machine>.<tailnet>.ts.net`. Point Funnel at `run-public/public.sock` and nothing else. Never at
 `run/mcp.sock`: that socket lets in whoever names an allowed Tailscale login, and from the internet anyone can name one.
 For the same reason, never turn Funnel on for a port where `tailscale serve` already serves `mcp.sock`; the setup page
-fails its tunnel check if the public address reaches that socket. Funnel has no edge in front of the server, and its
+fails its tunnel check if the public address reaches that socket. Use this HTTP form (`unix:` or an `http://` target),
+never a TCP or TLS-terminated TCP forward (`--tcp`, `--tls-terminated-tcp`): the server trusts the `X-Forwarded-Host`
+and `X-Forwarded-For` that tailscaled's HTTP proxy sets, and a TCP forward passes a client's own headers through
+unchanged. Funnel has no edge in front of the server, and its
 address names your machine and tailnet in public certificate logs; the
 [note on this route](docs/adr/0001-no-domain-route-for-claude-ai.md) weighs it against the Cloudflare tunnel. To turn
 it off: `sudo tailscale funnel reset`.
@@ -375,7 +382,9 @@ connect again.
 #### Step 7: Add the connector in Claude
 
 In Claude: Settings, Connectors, Add custom connector, URL `https://unifi.example.com/mcp` (or your `ts.net` address
-with `/mcp`). Claude opens a sign-in page in your browser, and the server makes a one-time code as the page loads:
+with `/mcp`). Claude opens a sign-in page in your browser, and the server makes a one-time code as the page loads.
+With Funnel, that page also opens on a device that is on your tailnet: tailscaled forwards its request just as it does
+one from the internet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-sign-in-dark.svg">
@@ -706,9 +715,10 @@ every backup made under that key, and set a new key: every client signs in again
   every 30 seconds with `dotnet unifi-mcp.dll --healthcheck`; it tells whether the server is up, not whether it is
   configured (the setup page says that).
 - 421: the request reached the server under another hostname. `MCP_PUBLIC_BASE_URL` must match the tunnel's public
-  hostname exactly. With Funnel, a request from your tailnet (`tailscale serve`, or this machine reaching its own
-  ts.net name) also gets 421: only a request Funnel marks as coming from the internet is let in, so test from off
-  Tailscale.
+  hostname exactly. With Funnel, the server takes the name only from the `X-Forwarded-Host` header that tailscaled's
+  HTTP proxy sets, on requests from the internet and from your tailnet alike, so a request without it also gets 421.
+  Publish the socket in the HTTP form, `sudo tailscale funnel --bg unix:$PWD/run-public/public.sock`, not as a TCP
+  forward.
 - The tunnel never connects: the host may be blocked from Cloudflare on outbound port 7844.
 - Funnel: `sudo tailscale funnel status` shows what is published. The tunnel check fails with "reaches this server's
   tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at
@@ -847,7 +857,7 @@ If such a typo is what stops the server starting, the warning is printed next to
 | `MCP_ALLOWED_LOGINS_FILE` | `/config/allowed-logins` | Read when `MCP_ALLOWED_LOGINS` is empty. |
 | `MCP_ALLOWED_GOOGLE_EMAILS_FILE` | `/config/allowed-google-emails` | Read when `MCP_ALLOWED_GOOGLE_EMAILS` is empty. |
 | `MCP_LISTEN` | `unix:/run/unifi-mcp/mcp.sock` | The tailnet listener. A TCP address is refused unless it is loopback and `MCP_ALLOW_LOOPBACK_TCP=true`. |
-| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. |
+| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. This listener trusts the forwarded and caller headers its ingress sets (`X-Forwarded-Host` and `X-Forwarded-For` under Funnel, `CF-Connecting-IP` behind Cloudflare), so only the tunnel may reach it: a unix socket only the tunnel container mounts, or a loopback TCP address. Never bind it to an address your LAN can reach, where anyone could send those headers themselves. |
 | `MCP_ALLOW_LOOPBACK_TCP` | `false` | Allows a loopback `MCP_LISTEN`, as in guide 1. |
 | `MCP_DATA_DIR` | `/data` | Where the connector keeps its sign-in store and keys. |
 | `MCP_LAN_LISTEN` | off | The token-only LAN listener: an IP address and a port, e.g. `http://0.0.0.0:7420`. Serves `/mcp` and `/healthz` over plain HTTP; needs `MCP_LAN_ACCESS_TOKEN`. `docker-compose.lan.yml` sets it. |

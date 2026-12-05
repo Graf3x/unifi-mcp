@@ -162,6 +162,24 @@ public class ListenerTests
         Assert.Equal(HttpStatusCode.OK, (await h.Http.SendAsync(request)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:8443", HttpStatusCode.OK)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:443", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:abc", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:abc", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:8443", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com", HttpStatusCode.OK)]
+    public async Task Public_host_match_compares_the_effective_port(string baseUrl, string host, HttpStatusCode expected)
+    {
+        // A missing port means 443, and a port that is there must be a number: HostString.Port is null for both.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: new Uri(baseUrl));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/healthz");
+        Assert.True(request.Headers.TryAddWithoutValidation("Host", host));
+        Assert.Equal(expected, (await h.Http.SendAsync(request)).StatusCode);
+    }
+
     [Fact]
     public async Task A_funnel_request_is_answered_under_the_host_it_was_sent_to()
     {
@@ -180,12 +198,40 @@ public class ListenerTests
     }
 
     [Theory]
-    [InlineData(false, PublicHarness.FunnelHost)] // tailscale serve from the tailnet, or anything else that isn't Funnel
     [InlineData(true, "evil.example")]
-    public async Task A_funnel_shaped_request_funnel_did_not_deliver_for_this_host_gets_421(bool funnelHeader, string forwardedHost)
+    [InlineData(false, "evil.example")]
+    [InlineData(true, "")]
+    [InlineData(false, "")]
+    public async Task A_request_tailscaled_forwarded_for_another_host_or_none_gets_421(bool funnelHeader, string forwardedHost)
     {
         await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
         using var request = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "203.0.113.7", forwardedHost, funnelHeader);
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await h.Http.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_tailnet_request_tailscaled_forwards_without_the_funnel_marker_is_answered()
+    {
+        // A tailnet device that reaches the ts.net name over MagicDNS (the owner's browser signing in, the setup page's
+        // tunnel check run on the host itself) goes through the same serve handler, which sets X-Forwarded-Host but not
+        // Tailscale-Funnel-Request.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var request = PublicHarness.ThroughFunnel(new HttpRequestMessage(HttpMethod.Get, "/healthz"), "100.64.0.7", funnelHeader: false);
+        Assert.Equal(HttpStatusCode.OK, (await h.Http.SendAsync(request)).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Under_funnel_a_request_with_no_forwarded_host_gets_421_even_when_host_is_the_configured_name(bool funnelHeader)
+    {
+        // Only tailscaled's HTTP proxy sets X-Forwarded-Host. A request without it came some other way (a TCP forward, a
+        // direct connection to a TCP listener), so its Host is the client's word.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/healthz");
+        request.Headers.Host = PublicHarness.FunnelHost;
+        request.Headers.Add("X-Forwarded-For", "203.0.113.7");
+        if (funnelHeader) request.Headers.Add("Tailscale-Funnel-Request", "?1");
         Assert.Equal(HttpStatusCode.MisdirectedRequest, (await h.Http.SendAsync(request)).StatusCode);
     }
 

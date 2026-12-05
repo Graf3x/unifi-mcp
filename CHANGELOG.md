@@ -46,17 +46,27 @@ follow [Semantic Versioning](https://semver.org/).
   its own tool.
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
+- The README says the public listener trusts its ingress's forwarded and caller headers, so it must stay a unix socket
+  only the tunnel container mounts, or a loopback TCP address, never one the LAN can reach; and that Funnel must be the
+  HTTP form (`tailscale funnel --bg unix:...`), since a TCP forward passes a client's own headers through.
+- Guide 2's Cloudflare route asks for Pseudo IPv4 Off or "Add header": "Overwrite headers" gives each IPv6 visitor a
+  made-up IPv4 address in `CF-Connecting-IP`, which defeats the per-/64 rate limits. The server does not read
+  `CF-Connecting-IPv6`.
 
 ### Fixed
 
 - The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
   real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
-  now takes the host from `X-Forwarded-Host`, but only on requests carrying Tailscale's `Tailscale-Funnel-Request: ?1`.
-  Anything else, such as a request over the tailnet, still gets 421, and the setup page's hint says so.
+  now takes the host from `X-Forwarded-Host` and nothing else: tailscaled's HTTP proxy strips a client's copy and sets
+  it on every request it proxies, from the internet or from a tailnet device that reached the name over MagicDNS (the
+  owner's browser signing in, the setup page's tunnel check run on the host). A request without it gets 421 whatever its
+  `Host` says, and the setup page's hint asks for the HTTP form of Funnel rather than a TCP forward.
+  `Tailscale-Funnel-Request` gates nothing.
 - Under Funnel, the OAuth rate limits apply per caller. They keyed only on `CF-Connecting-IP`, which Funnel never sets and
   passes through from the client, so callers either shared one bucket a stranger could drain or could forge a fresh one
-  per request. Under Funnel the address now comes from the `X-Forwarded-For` tailscaled sets; on the Cloudflare route it
-  still comes from `CF-Connecting-IP`. Callers neither ingress vouches for share one bucket, named "unverified" in the log.
+  per request. Under Funnel the address now comes from the `X-Forwarded-For` tailscaled sets, for tailnet and internet
+  requests alike; on the Cloudflare route it still comes from `CF-Connecting-IP`. Callers neither ingress vouches for
+  share one bucket, named "unverified" in the log.
 - The OAuth consent page no longer promises a preview and a separate confirmation for every change. With writes on, it
   says you approve each change on a confirmation form; with `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, it says an application
   that can't show the form approves its own changes, so nothing waits for your yes. Consents already granted keep the
@@ -69,17 +79,28 @@ follow [Semantic Versioning](https://semver.org/).
   say a restart rebuilds the tool list, not that it picks up new write tools.
 - `who_is_on_network_faq` and `dhcp_reservation_faq` count a network's additional IPv4 subnets as part of it. A client on
   one used to be left out of its network's roster or said to be in no known subnet. For such a client the DHCP answer
-  says the network's pool serves its primary subnet, and a network whose primary subnet holds the address wins. An
-  additional subnet can be written with a prefix length or a dotted mask.
+  says the network's pool serves its primary subnet. A network whose primary subnet holds the address wins in both
+  tools, so a client in one network's additional subnet and another's primary one is listed and counted once, under the
+  second. An additional subnet can be written with a prefix length or a dotted mask, with spaces around it. An entry
+  that still can't be read is named in the answer, and a client in no subnet that was read is then "network unknown",
+  not on no network.
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
-  `redaction:` line naming the field and the copy that marked it. A marking under the operation's new name from the
-  manifest's renames does not count, as a document that serves the old name still needs the old name's list.
+  `redaction:` line naming the field and the copy that marked it, and leaves the bundle as it was: the documents and
+  `manifest.json` are untouched, so a re-run is refused the same way instead of finding the version served and saying
+  there is nothing to do. A marking under the operation's new name from the manifest's renames does not count, as a
+  document that serves the old name still needs the old name's list.
 - When the console's version was read at startup and the console later fits a document from before the DPI rename,
   `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
   `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
   notes the console's own name. `search_operations` no longer lists those names as only in newer documents there.
+- The public listener compares the port a request names with `MCP_PUBLIC_BASE_URL`'s: no port means 443, and a port
+  that is there must be a number. A request with no port, or one like `:abc`, was taken for a base URL on another port
+  such as 8443.
+- On the Cloudflare route, `CF-Connecting-IP` must hold one address, as `X-Forwarded-For` must under Funnel, and the
+  limits name it canonically. A repeated header or garbage used to get a rate-limit bucket of its own; it now shares the
+  "unverified" one.
 - The public listener's rate limits count an IPv6 caller by its /64, so moving within one prefix no longer gives a fresh
   limit; an IPv4-mapped address counts as its IPv4 address. This holds on both the Cloudflare and Funnel routes, and the
   log still names the full address.

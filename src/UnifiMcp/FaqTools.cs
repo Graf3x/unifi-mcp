@@ -17,10 +17,15 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
 {
     /// <summary>
     /// A network from the list; <see cref="Details"/> is null when its details could not be read, so its subnet is unknown.
-    /// <see cref="Extra"/> holds its additional IPv4 subnets, the ranges it carries besides the primary one.
+    /// <see cref="Extra"/> holds its additional IPv4 subnets, the ranges it carries besides the primary one, and
+    /// <see cref="Unreadable"/> the entries of that list that could not be read, so a client may be on one unseen.
     /// </summary>
-    private sealed record Net(string Name, int Vlan, IPAddress? Host, int Prefix, JsonElement? Details, IReadOnlyList<(IPAddress Host, int Prefix)>? Extra = null)
+    private sealed record Net(string Name, int Vlan, IPAddress? Host, int Prefix, JsonElement? Details, IReadOnlyList<(IPAddress Host, int Prefix)>? Extra = null,
+        IReadOnlyList<string>? Unreadable = null)
     {
+        /// <summary>"Office's additional subnet x" for each entry that could not be read.</summary>
+        public IEnumerable<string> UnreadableText => (Unreadable ?? []).Select(u => $"{Name}'s additional subnet {u}");
+
         /// <summary>The primary subnet, then any additional ones: "192.0.2.1/24 + 198.51.100.1/24".</summary>
         public string Subnets => string.Join(" + ", (Extra ?? []).Select(e => $"{e.Host}/{e.Prefix}").Prepend($"{Host}/{Prefix}"));
     }
@@ -37,7 +42,8 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     {
         public List<Net> Read => All?.Where(n => n.Details is not null).ToList() ?? [];
         public List<string> Unread => All?.Where(n => n.Details is null).Select(n => n.Name).ToList() ?? [];
-        public bool Complete => All is not null && Listed && Unread.Count == 0;
+        public List<string> UnreadSubnets => Read.SelectMany(n => n.UnreadableText).ToList();
+        public bool Complete => All is not null && Listed && Unread.Count == 0 && UnreadSubnets.Count == 0;
 
         /// <summary>Why a client in no subnet that was read may still be in one.</summary>
         public string Gap
@@ -48,6 +54,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 var gaps = new List<string>();
                 if (!Listed) gaps.Add("the console has more networks than were listed");
                 if (Unread is { Count: > 0 } unread) gaps.Add($"the details of these networks could not be read: {string.Join(", ", unread)}");
+                if (UnreadSubnets is { Count: > 0 } subnets) gaps.Add($"{string.Join(", ", subnets)} could not be read");
                 return string.Join("; ", gaps);
             }
         }
@@ -75,6 +82,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             return;
         }
         var shown = nets.All ?? [];
+        var read = nets.Read;
+        // Each client is on one network, ranked as dhcp_reservation_faq ranks them, so an address in one network's
+        // additional subnet and another's primary one is listed and counted once.
+        var homes = clients.Select(c => (Client: c, Home: Home(Ip(c), read).Net)).ToList();
         if (network is not null && shown.Count == 0)
             a.Line(nets.Listed ? $"No network matches '{network}'." : $"No network listed matches '{network}', but {nets.Gap}, so it may be one of the others.").Line();
         foreach (var n in shown)
@@ -84,14 +95,15 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line("Its details could not be read, so which clients are on it could not be checked.").Line();
                 continue;
             }
-            var members = clients.Where(c => InSubnet(Ip(c), n)).ToList();
+            var members = homes.Where(c => ReferenceEquals(c.Home, n)).Select(c => c.Client).ToList();
             a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
             a.Line(ClientTable(members, devices));
+            if (n.Unreadable is { Count: > 0 })
+                a.Line($"{string.Join(", ", n.UnreadableText)} could not be read, so clients on {(n.Unreadable.Count == 1 ? "it" : "them")} are not listed here.").Line();
         }
 
         if (network is not null) return;
-        var read = nets.Read;
-        var unmatched = clients.Where(c => !read.Any(n => InSubnet(Ip(c), n))).ToList();
+        var unmatched = homes.Where(c => c.Home is null).Select(c => c.Client).ToList();
         if (unmatched.Count == 0) return;
         a.Line(nets.Complete
             ? "## No matching network (VPN, or outside every known subnet)"
@@ -159,9 +171,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         a.Line($"## Client\n{TextOrNull(matches[0], "name")}: current IP {ip ?? "unknown"}, MAC {TextOrNull(matches[0], "macAddress") ?? "?"}").Line();
 
         var nets = await NetworksAsync(a, id, ct);
-        // A network the address is in by its primary subnet comes before one it is in by an additional subnet.
-        var (net, match) = nets.Read.Select(n => (n, MatchSubnet(ip, n))).Where(m => m.Item2 != Match.None)
-            .OrderByDescending(m => m.Item2).FirstOrDefault();
+        var (net, match) = Home(ip, nets.Read);
         a.Line("## Network");
         if (net is not null) a.Line(DescribePool(net, ip, match)).Line();
         else if (nets.Complete) a.Line("The client's address is in no known subnet.").Line();
@@ -266,15 +276,22 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 IPAddress? host = null;
                 var prefix = 0;
                 List<(IPAddress, int)> extra = [];
+                List<string> unreadable = [];
                 if (d.TryGetProperty("ipv4Configuration", out var v4) && v4.ValueKind == JsonValueKind.Object)
                 {
                     if (IPAddress.TryParse(TextOrNull(v4, "hostIpAddress"), out var parsed)) host = parsed;
                     if (v4.TryGetProperty("prefixLength", out var p) && p.TryGetInt32(out var bits)) prefix = bits;
                     if (v4.TryGetProperty("additionalHostIpSubnets", out var more) && more.ValueKind == JsonValueKind.Array)
                         foreach (var e in more.EnumerateArray())
-                            if (e.ValueKind == JsonValueKind.String && ParseSubnet(e.GetString()) is { } subnet) extra.Add(subnet);
+                        {
+                            var text = e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : e.GetRawText();
+                            if (ParseSubnet(text) is { } subnet) extra.Add(subnet);
+                            // An IPv6 subnet is readable, just not one an IPv4 client can be on: skipped, not unknown.
+                            else if (IsIpv6Subnet(text)) continue;
+                            else if (text.Length > 0) unreadable.Add(text);
+                        }
                 }
-                return new Net(name, vlan, host, prefix, d, extra.Count > 0 ? extra : null);
+                return new Net(name, vlan, host, prefix, d, extra.Count > 0 ? extra : null, unreadable.Count > 0 ? unreadable : null);
             });
             // Once the answer's console budget is spent every further read would fail alike, so the rest stay unread
             // (subnet unknown) with one failure line, not one each.
@@ -311,7 +328,12 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             return new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "", TextOrNull(c, "type") ?? "?", via is null ? "" : devices.GetValueOrDefault(via, via) };
         }));
 
-    private static bool InSubnet(string? ip, Net net) => MatchSubnet(ip, net) != Match.None;
+    /// <summary>
+    /// The network an address is on: one it is in by its primary subnet comes before one it is in by an additional
+    /// subnet, then the first listed. Null when it is in none of <paramref name="nets"/>.
+    /// </summary>
+    private static (Net? Net, Match Match) Home(string? ip, IEnumerable<Net> nets) =>
+        nets.Select(n => (n, MatchSubnet(ip, n))).Where(m => m.Item2 != Match.None).OrderByDescending(m => m.Item2).FirstOrDefault();
 
     private static Match MatchSubnet(string? ip, Net net)
     {
@@ -330,12 +352,17 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     /// <summary>
     /// An additional subnet, "a.b.c.d/nn" or "a.b.c.d/255.255.255.0": IPv4, prefix 1 to 32, host bits allowed (the field
     /// holds host subnets, like hostIpAddress, and <see cref="IPNetwork.TryParse(string, out IPNetwork)"/> would reject
-    /// "198.51.100.1/24"). The API documents give no format, so anything else is skipped rather than failing the network.
+    /// "198.51.100.1/24"), with spaces around it trimmed first. The API documents give no format, so anything else is kept
+    /// as unreadable rather than failing the network, and the answers say a client may be on it.
     /// </summary>
     private static (IPAddress, int)? ParseSubnet(string? text) =>
         text?.Split('/') is [var address, var bits] && ToUInt(address) is not null && Prefix(bits) is { } prefix
             ? (IPAddress.Parse(address), prefix)
             : null;
+
+    private static bool IsIpv6Subnet(string text) =>
+        text.Split('/') is [var address, var bits] && int.TryParse(bits, out var n) && n is >= 0 and <= 128
+        && IPAddress.TryParse(address, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
 
     /// <summary>A prefix length 1 to 32, written as a number or as a contiguous dotted mask.</summary>
     private static int? Prefix(string bits)

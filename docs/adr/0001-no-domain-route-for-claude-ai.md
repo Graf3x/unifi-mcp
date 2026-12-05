@@ -27,12 +27,15 @@ Google account. The tailnet socket and the setup page stay off the internet eith
 - **Better: fewer accounts.** No domain and no Cloudflare account. Many self-hosters already run Tailscale.
 - **Worse: no edge in front.** Cloudflare can absorb floods and apply rate limits before a request reaches the host
   (guide 2 already asks for no challenge or WAF rule on the hostname, since Claude's servers cannot pass one). With
-  Funnel, every request reaches the server, and its own limits are all there is. They stay per caller: tailscaled
-  sends a Funnel request with `Host: localhost`, the name in `X-Forwarded-Host`, the internet source in
-  `X-Forwarded-For` (overwriting a client's copy) and `Tailscale-Funnel-Request: ?1` (deleting a client's copy). With a
-  ts.net `MCP_PUBLIC_BASE_URL` the server believes those only when the Funnel header is there, and never
-  `CF-Connecting-IP`, which Funnel passes through from the client; a request without it gets 421. On the Cloudflare
-  route it is the other way round. On either route a caller means an IPv4 address or an IPv6 /64, since one
+  Funnel, every request reaches the server, and its own limits are all there is. They stay per caller: tailscaled's
+  HTTP proxy strips a client's `X-Forwarded-*` and sends every request it proxies with `Host: localhost`, the name in
+  `X-Forwarded-Host` and the source in `X-Forwarded-For`, whether it came from the internet or from a tailnet device
+  that reached the same name over MagicDNS. Only an internet request also carries `Tailscale-Funnel-Request: ?1`. With
+  a ts.net `MCP_PUBLIC_BASE_URL` the server takes the host from `X-Forwarded-Host` alone (a request without it gets
+  421, whatever its `Host`) and the caller from `X-Forwarded-For`, and never `CF-Connecting-IP`, which Funnel passes
+  through from the client. The Funnel header gates nothing: a tailnet caller reaches only the public routes, and the
+  public listener drops its `Tailscale-User-Login` as it does anyone's. On the Cloudflare route it is the other way
+  round. On either route a caller means an IPv4 address or an IPv6 /64, since one
   subscriber usually holds a whole /64 and could otherwise take a fresh limit per request; the log keeps the full
   address.
 - **Worse: the name says whose it is.** The address carries the machine and tailnet names, and like every public
@@ -48,9 +51,9 @@ Google account. The tailnet socket and the setup page stay off the internet eith
   serves it, cannot be funnelled: Funnel takes only 443, 8443 and 10000. As a second line, `/healthz` names the
   listener it came in on, and the setup page's tunnel check fails when the public address reaches the tailnet one.
 - **To check: the setup page's tunnel check.** It fetches the public `/healthz`. Inside the container the `ts.net` name
-  may resolve through the internet as intended, but on a host that uses MagicDNS it could go over the tailnet instead,
-  where it carries no `Tailscale-Funnel-Request` and gets 421. The guide should ask for one test from a phone off Wi-Fi
-  and off Tailscale.
+  may resolve through the internet as intended, but on a host that uses MagicDNS it could go over the tailnet instead.
+  That request is answered too, so a pass does not prove Funnel works. The guide should ask for one test from a phone
+  off Wi-Fi and off Tailscale.
 
 ## Routes ruled out
 

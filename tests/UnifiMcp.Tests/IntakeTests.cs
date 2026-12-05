@@ -98,6 +98,18 @@ public sealed class IntakeTests : IDisposable
     private bool Hidden() => Folder.ReadManifest()!.Generated.Secrets.GetValueOrDefault("getInfo") is { } fields
                              && fields.Contains(new SecretField("", "applicationVersion"));
 
+    /// <summary>Every file in the bundle folder, manifest included, by name.</summary>
+    private SortedDictionary<string, byte[]> Snapshot() =>
+        new(Directory.EnumerateFiles(Folder.Directory).ToDictionary(Path.GetFileName, File.ReadAllBytes)!, StringComparer.Ordinal);
+
+    /// <summary>Asserts that the bundle folder holds exactly these files, byte for byte.</summary>
+    private void Unchanged(SortedDictionary<string, byte[]> before)
+    {
+        var after = Snapshot();
+        Assert.Equal(before.Keys, after.Keys);
+        foreach (var (name, bytes) in before) Assert.True(bytes.AsSpan().SequenceEqual(after[name]), $"{name} changed");
+    }
+
     private async Task<(int Code, string Output)> Add(string version, byte[] official)
     {
         var output = new StringWriter();
@@ -196,7 +208,7 @@ public sealed class IntakeTests : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("redaction: getInfo's applicationVersion", output);
         Assert.Contains("10.0.5 (community copy", output);
-        Assert.Equal(["10.0.9.json"], Folder.JsonFiles());
+        Assert.Equal(["10.0.5.json", "10.0.9.json"], Folder.JsonFiles());
     }
 
     [Fact]
@@ -278,8 +290,53 @@ public sealed class IntakeTests : IDisposable
         Assert.Equal(1, code);
         Assert.Contains("redaction: getInfo's applicationVersion", output);
         Assert.Contains("10.0.5 (community copy", output);
-        Assert.Equal(["10.0.5.json", "10.0.9.json"], Folder.JsonFiles());
+        Assert.Equal(["10.0.1.json", "10.0.5.json", "10.0.9.json"], Folder.JsonFiles());
     }
+
+    // A refused add changes nothing: had it written the bundle first, a re-run would find the version served, say there
+    // is nothing to do, and verify would pass, so the field would be served unhidden.
+
+    [Fact]
+    public async Task A_refused_replacement_leaves_the_bundle_as_it_was_and_a_rerun_is_refused_the_same_way()
+    {
+        Bundle(("10.0.1", Document("10.0.1", "integer"), true), ("10.0.5", Document("10.0.5", "string", Secret), false));
+        var before = Snapshot();
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "string"));
+
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Unchanged(before);
+        Assert.True(Hidden());
+
+        var (again, rerun) = await Add("10.0.5", Document("10.0.5", "string"));
+
+        Assert.Equal(1, again);
+        Assert.Equal(Lines(output), Lines(rerun));
+        Unchanged(before);
+    }
+
+    [Fact]
+    public async Task A_refused_fold_leaves_the_bundle_as_it_was_and_a_rerun_is_refused_the_same_way()
+    {
+        Bundle(("10.0.5", Document("10.0.5", "string", Secret), false),
+            ("10.0.9", Document("10.0.9", "integer", Secret, schema: Redaction.VoucherSchema), true));
+        var before = Snapshot();
+
+        var (code, output) = await Add("10.0.5", Document("10.0.5", "integer", schema: Redaction.VoucherSchema));
+
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Unchanged(before);
+
+        var (again, rerun) = await Add("10.0.5", Document("10.0.5", "integer", schema: Redaction.VoucherSchema));
+
+        Assert.Equal(1, again);
+        Assert.Equal(Lines(output), Lines(rerun));
+        Unchanged(before);
+    }
+
+    private static string[] Lines(string output) => output.Split('\n').Where(l => l.StartsWith("redaction: ")).ToArray();
 
     [Fact]
     public async Task A_newer_copy_with_the_same_markings_replaces_the_kept_one()
