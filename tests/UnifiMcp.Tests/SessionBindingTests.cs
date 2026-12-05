@@ -191,9 +191,12 @@ public sealed class SessionBindingTests
 
     // claude.ai signs in on the public listener as the owner's Google email; the tailnet login can be the same email. A
     // token shown over MRTR on the public side, carried with approve:true into a tools/call on a tailnet session, must not
-    // run the write: on a session the form goes out as elicitation/create, and that is the only answer it takes.
+    // run the write. A session never looks at an answer carried in the call, whatever its token: the form goes out as
+    // elicitation/create, and that is the only answer it takes. So this shows the carried answer is ignored, not that the
+    // token's way, session or listener refuse it; WriteApprovalTests checks those on the token itself
+    // (A_token_does_not_open_for_another_request_arguments_tool_owner_listener_path_or_session_or_late).
     [Fact]
-    public async Task An_mrtr_answer_from_the_public_listener_sent_on_a_tailnet_session_with_the_same_email_sends_nothing()
+    public async Task An_mrtr_answer_from_the_public_listener_carried_into_a_tailnet_session_is_ignored_and_the_owner_is_asked_there()
     {
         await using var h = await StartAsync(writes: true);
         h.Unifi.WithSite().Route("POST", PostPath, """{"id":"new"}""", 201);
