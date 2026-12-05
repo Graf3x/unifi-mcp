@@ -42,6 +42,16 @@ public sealed partial class SetupPageTests
         Assert.Contains(ServerIpSentence, Codex(page));
     }
 
+    [Fact]
+    public async Task An_ipv6_lan_address_is_quoted_in_the_codex_command_so_the_shell_leaves_its_brackets_alone()
+    {
+        await using var s = await StartAsync(configured: false, tweak: x => Lan(x, "http://[fd00::20]:7420"));
+        await s.UnlockAsync();
+        var page = await s.Http.GetStringAsync("/setup");
+        Assert.Contains("codex mcp add unifi --url 'http://[fd00::20]:7420/mcp' --bearer-token-env-var UNIFI_MCP_LAN_TOKEN", page);
+        Assert.DoesNotContain("--url http://[fd00::20]", page);
+    }
+
     private const string ServerIpSentence =
         "Replace <code>&lt;server-ip&gt;</code> with the address of the machine that runs the server, and check that the port is the one you published.";
 

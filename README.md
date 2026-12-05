@@ -627,8 +627,8 @@ token after `export` keeps it in your shell history; instead, write it once to a
 shell profile read the file:
 
 ```sh
-mkdir -p ~/.config/unifi-mcp
-(umask 077; read -rs t && printf '%s' "$t" > ~/.config/unifi-mcp/token); echo   # not shown, not kept in your history
+(umask 077; mkdir -p ~/.config/unifi-mcp && read -rs t && rm -f ~/.config/unifi-mcp/token &&
+  printf '%s' "$t" > ~/.config/unifi-mcp/token); echo   # not shown, not kept in your history; a new file only you can read
 # then in ~/.profile or ~/.zshrc:
 export UNIFI_MCP_LAN_TOKEN="$(cat ~/.config/unifi-mcp/token)"
 ```

@@ -155,8 +155,14 @@ public static class MiniToml
 
         private string Key()
         {
-            if (More && Peek == '"') return Basic();
-            if (More && Peek == '\'') return Literal();
+            if (More && Peek is '"' or '\'')
+            {
+                // Names are kept joined by dots, so a quoted key with a dot in it (["a.b"], one table) would read as
+                // a.b (two). TOML allows it; this reader refuses it rather than merge the two.
+                var quoted = Peek == '"' ? Basic() : Literal();
+                if (quoted.Contains('.')) throw new FormatException($"a quoted key with a dot in it is not supported: {quoted}");
+                return quoted;
+            }
             var start = _at;
             while (More && (char.IsAsciiLetterOrDigit(Peek) || Peek is '_' or '-')) _at++;
             if (_at == start) throw new FormatException($"expected a key at column {_at + 1}");

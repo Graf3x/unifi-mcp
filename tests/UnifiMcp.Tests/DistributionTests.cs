@@ -179,7 +179,9 @@ public sealed partial class DistributionTests
         Assert.Contains("**Don't turn on Codex's `mcp_2026_07_28` feature for this server.**", section);
         Assert.Contains("**Don't add this repository as a Codex plugin marketplace.**", section);
         Assert.Contains("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock\n", section);
-        Assert.Contains("(umask 077; read -rs t && printf '%s' \"$t\" > ~/.config/unifi-mcp/token)", section);
+        // The token file is made new under umask 077: an existing file would keep its old, perhaps readable, mode.
+        Assert.Contains("(umask 077; mkdir -p ~/.config/unifi-mcp && read -rs t && rm -f ~/.config/unifi-mcp/token &&\n"
+            + "  printf '%s' \"$t\" > ~/.config/unifi-mcp/token)", section);
         Assert.Contains("codex.config.toml.example", section);
 
         // Each config.toml block in the section parses on its own, and sets only checked keys, each in its own table.
@@ -264,6 +266,13 @@ public sealed partial class DistributionTests
     [InlineData("x = '''a\u0001b'''")]
     [InlineData("x = \"a\u007Fb\"")]
     public void The_toml_reader_refuses_what_toml_refuses(string text) =>
+        Assert.Throws<FormatException>(() => MiniToml.Parse(text));
+
+    [Theory]
+    [InlineData("[\"mcp_servers.unifi\"]\nurl = \"x\"")]   // one table named "mcp_servers.unifi", not [mcp_servers.unifi]
+    [InlineData("['mcp_servers.unifi']\nurl = \"x\"")]
+    [InlineData("[mcp_servers.unifi]\n\"tools.x\" = 1")]
+    public void The_toml_reader_refuses_a_quoted_key_with_a_dot_rather_than_read_it_as_two(string text) =>
         Assert.Throws<FormatException>(() => MiniToml.Parse(text));
 
     [Fact]

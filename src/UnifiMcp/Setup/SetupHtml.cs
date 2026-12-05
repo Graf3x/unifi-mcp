@@ -274,7 +274,7 @@ public static class SetupHtml
         {
             var login = s.AllowedLogins().FirstOrDefault() ?? "me";
             sb.Append("<p><code>codex mcp add</code> can't send a header, so add these lines to <code>~/.codex/config.toml</code>. The header carries a name from <code>MCP_ALLOWED_LOGINS</code>.</p>");
-            sb.Append(Code($"[mcp_servers.unifi]\nurl = \"{LocalMcp(s)}\"\nhttp_headers = {{ \"{CallerPolicy.LoginHeader}\" = \"{login}\" }}"));
+            sb.Append(Code($"[mcp_servers.unifi]\nurl = {TomlString(LocalMcp(s))}\nhttp_headers = {{ {TomlString(CallerPolicy.LoginHeader)} = {TomlString(login)} }}"));
         }
         else if (g == 4)
         {
@@ -345,8 +345,25 @@ public static class SetupHtml
             : "";
 
     /// <summary>The command that adds the server to Codex, naming the token's environment variable, never its value.</summary>
+    /// <remarks>An IPv6 address's brackets are quoted: zsh would read them as a filename pattern and not run the command.</remarks>
     internal static string CodexAdd(string url, string? tokenVariable) =>
-        $"codex mcp add unifi --url {url}" + (tokenVariable is null ? "" : $" --bearer-token-env-var {tokenVariable}");
+        $"codex mcp add unifi --url {(url.Contains('[') ? $"'{url}'" : url)}"
+        + (tokenVariable is null ? "" : $" --bearer-token-env-var {tokenVariable}");
+
+    /// <summary>A TOML basic string: a login such as <c>DOMAIN\bob</c> keeps its backslash instead of becoming an escape.</summary>
+    internal static string TomlString(string value)
+    {
+        var sb = new StringBuilder("\"");
+        foreach (var c in value)
+            sb.Append(c switch
+            {
+                '"' => "\\\"",
+                '\\' => "\\\\",
+                < ' ' or '\u007F' => $"\\u{(int)c:X4}",
+                _ => c.ToString(),
+            });
+        return sb.Append('"').ToString();
+    }
 
     private static string Code(string text) => $"<pre class=\"cmd\"><code>{E(text)}</code></pre>";
 

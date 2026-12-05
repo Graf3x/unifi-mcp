@@ -707,6 +707,21 @@ public sealed partial class SetupPageTests
         Assert.DoesNotContain("codex mcp add unifi", codex); // it can't send the header
     }
 
+    [Theory]
+    [InlineData(@"DOMAIN\bob")]      // \b would read as a backspace
+    [InlineData(@"DOMAIN\alice")]    // \a is no TOML escape at all
+    [InlineData("a\"b")]
+    public async Task The_codex_lines_carry_a_login_with_a_backslash_or_quote_unchanged(string login)
+    {
+        await using var s = await StartAsync(configured: false, tweak: x => x with { AllowedLoginsValue = login });
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        var start = codex.IndexOf("[mcp_servers.unifi]", StringComparison.Ordinal);
+        var toml = System.Net.WebUtility.HtmlDecode(codex[start..codex.IndexOf("</code>", start, StringComparison.Ordinal)]);
+        var headers = (Dictionary<string, object>)MiniToml.Parse(toml)["mcp_servers.unifi"]["http_headers"];
+        Assert.Equal(login, headers[CallerPolicy.LoginHeader]);
+    }
+
     [Fact]
     public async Task With_the_confirm_fallback_on_the_codex_panel_warns_that_the_model_approves_its_own_writes()
     {
