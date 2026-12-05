@@ -434,12 +434,34 @@ public class SessionTests
 
         Assert.False(r.IsError == true);
         var call = recorder.Exchanges.Single(e => e.RequestBody.Contains("\"tools/call\""));
-        // Chunks as the client read them: the elicitation/create event, then nothing until the result.
-        var elicit = call.Chunks.FindIndex(c => c.Text.Contains("elicitation/create"));
-        var result = call.Chunks.FindIndex(c => c.Text.Contains("\"result\""));
-        Assert.True(elicit >= 0 && result > elicit, string.Join(" | ", call.Chunks.Select(c => $"{c.At.TotalMilliseconds:F0}ms {c.Text.Length}b")));
+        // The events as the client read them: the elicitation/create event, then nothing until the result.
+        var events = call.Events;
+        var elicit = events.FindIndex(e => e.Text.Contains("elicitation/create"));
+        var result = events.FindIndex(e => e.Text.Contains("\"result\""));
+        Assert.True(elicit >= 0 && result > elicit, string.Join(" | ", events.Select(e => $"{e.At.TotalMilliseconds:F0}ms {e.Text.Length}b")));
         Assert.Equal(elicit + 1, result);
-        Assert.True(call.Chunks[result].At - call.Chunks[elicit].At >= wait - TimeSpan.FromMilliseconds(200));
+        Assert.True(events[result].At - events[elicit].At >= wait - TimeSpan.FromMilliseconds(200));
+    }
+
+    // The two tests around this one read events, not reads: a read can join two events or end inside one.
+    [Fact]
+    public void A_recorded_stream_is_read_as_whole_events_however_its_reads_fall()
+    {
+        var exchange = new Recorder.Exchange { RequestBody = "" };
+        exchange.Chunks.AddRange([
+            new(TimeSpan.FromMilliseconds(1), "event: message\ndata: {\"method\":\"elicitation/create\"}\n\n: keep-"),
+            new(TimeSpan.FromMilliseconds(2), "alive\n"),
+            new(TimeSpan.FromMilliseconds(3), "\n: keep-alive\n\ndata: {\"result\":{}}\n\n"),
+        ]);
+
+        Assert.Equal(
+            [
+                new Recorder.Chunk(TimeSpan.FromMilliseconds(1), "event: message\ndata: {\"method\":\"elicitation/create\"}\n\n"),
+                new Recorder.Chunk(TimeSpan.FromMilliseconds(3), ": keep-alive\n\n"),
+                new Recorder.Chunk(TimeSpan.FromMilliseconds(3), ": keep-alive\n\n"),
+                new Recorder.Chunk(TimeSpan.FromMilliseconds(3), "data: {\"result\":{}}\n\n"),
+            ],
+            exchange.Events);
     }
 
     [Fact]
@@ -454,11 +476,13 @@ public class SessionTests
         Assert.False(r.IsError == true);
         Assert.Equal(1, Posts(h));
         var call = recorder.Exchanges.Single(e => e.RequestBody.Contains("\"tools/call\""));
-        var elicit = call.Chunks.FindIndex(c => c.Text.Contains("elicitation/create"));
-        var result = call.Chunks.FindIndex(c => c.Text.Contains("\"result\""));
-        var between = call.Chunks.Skip(elicit + 1).Take(result - elicit - 1).ToList();
+        var events = call.Events;
+        var elicit = events.FindIndex(e => e.Text.Contains("elicitation/create"));
+        var result = events.FindIndex(e => e.Text.Contains("\"result\""));
+        Assert.True(elicit >= 0 && result > elicit);
+        var between = events.Skip(elicit + 1).Take(result - elicit - 1).ToList();
         Assert.InRange(between.Count, 3, 8); // about one every 500 ms over 3 s
-        Assert.All(between, c => Assert.Equal(": keep-alive\n\n", c.Text));
+        Assert.All(between, e => Assert.Equal(": keep-alive\n\n", e.Text));
     }
 
     // The MCP route answers /mcp, /mcp/ and any case of either, so the keep-alive must cover every spelling.
@@ -716,6 +740,26 @@ public class SessionTests
             public string? ResponseContentType { get; set; }
             public List<Chunk> Chunks { get; } = [];
             public string ResponseBody => string.Concat(Chunks.Select(c => c.Text));
+
+            /// <summary>
+            /// The response as server-sent events, each with the time its last byte was read: a read can carry several
+            /// events, or part of one, so the reads themselves say nothing about how the server wrote them.
+            /// </summary>
+            public List<Chunk> Events
+            {
+                get
+                {
+                    var events = new List<Chunk>();
+                    var pending = "";
+                    foreach (var chunk in Chunks)
+                    {
+                        pending += chunk.Text;
+                        for (int end; (end = pending.IndexOf("\n\n", StringComparison.Ordinal)) >= 0; pending = pending[(end + 2)..])
+                            events.Add(new Chunk(chunk.At, pending[..(end + 2)]));
+                    }
+                    return events;
+                }
+            }
         }
 
         private readonly Stopwatch _clock = Stopwatch.StartNew();
