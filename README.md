@@ -85,8 +85,8 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 ## Safety
 
 - Read-only by default. Write tools exist only when `UNIFI_ALLOW_WRITES` is exactly `true`; each is marked destructive and
-  asks you to approve it. A client that can show a confirmation form (MCP 2026-07-28 elicitation, as Claude Code does)
-  shows you the whole change with Accept or Decline, and the model cannot approve it for you. A change too big to show
+  asks you to approve it. A client that can show a confirmation form (MCP form elicitation, as Claude Code and Codex
+  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. A change too big to show
   whole is refused. Any other client is refused every write, unless you turn on the confirm fallback (see
   [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
 - TLS to the console is pinned to a SHA-256 fingerprint of its certificate or public key, or, with `UNIFI_CERT_TRUST=ca`,
@@ -735,11 +735,17 @@ every backup made under that key, and set a new key: every client signs in again
 ## Writes
 
 With `UNIFI_ALLOW_WRITES=true` the write tools appear. Each asks you first, on a confirmation form that shows the whole
-change: the request and every field of its body. You click Accept or Decline; the model cannot answer for you. A change
-too big for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it in smaller steps.
+change: the request and every field of its body. You tick approve and accept, or decline; the model cannot answer for
+you. An accept without approve ticked sends nothing, so a client that answers forms on its own cannot approve a change
+either. A change too big for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it
+in smaller steps.
 
-The form needs a client on MCP revision 2026-07-28 that declares form elicitation. A client without it is refused every
-write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
+The form needs a client that declares form elicitation. On MCP revision 2026-07-28 (Claude) it comes back in the tool's
+answer. A client that starts with the initialize handshake (Codex, on 2025-06-18) gets a session, and the form arrives
+on it while the call waits; if that call's connection is gone by the time you answer, nothing is sent, and the model
+must call the tool again. Sessions end after 30 idle minutes and when the server restarts; the client then starts a new
+one ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation is
+refused every write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
 that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page

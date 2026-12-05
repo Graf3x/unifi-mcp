@@ -23,8 +23,25 @@ follow [Semantic Versioning](https://semver.org/).
   the bundle offline (pins, sources, safe paths, names and paths that hold still, no clash with the server's own tools,
   the manifest's lists) and runs in CI, `regenerate` and `readme` print or rewrite the generated parts.
 - `docs/adr/0002` records the decision.
+- Codex can write, with the owner's approval. A client that starts with the initialize handshake (Codex speaks
+  2025-06-18) gets an MCP session, and the confirmation form reaches it as `elicitation/create`; it used to be refused
+  every write. 2026-07-28 requests (Claude) stay stateless and get the form in the result as before. A session belongs
+  to the caller and listener that opened it, ends after 30 idle minutes (200 idle sessions at most) and on a restart,
+  after which the client gets 404 and starts a new one. `docs/adr/0003` records the decision.
+- `getting_started` says, when writes are on, whether the client asking can show the owner's form.
 
 ### Changed
+
+- The confirmation form has one field, `approve`, that the owner must tick. An accept without it (no content, `{}`, the
+  string `"true"`, `false`) sends nothing, so a client that answers forms on its own cannot approve a change.
+  Clients show it as a checkbox, Claude's included.
+- A form approved after the call that showed it has ended (the client left, a proxy cut the stream) sends nothing; the
+  audit log says the request was gone. A held stream gets an SSE comment every 25 seconds, inside Cloudflare's idle
+  cut.
+- The audit line says which way the form went (`via mrtr` or `via elicit`) and the client's name and version, on the
+  confirm fallback and refusals too, e.g. `(approved by form via elicit, client codex 0.174.0)`.
+- The form's input request is named `owner_approval` instead of `approve`; an answer given across the upgrade is asked
+  again.
 
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four

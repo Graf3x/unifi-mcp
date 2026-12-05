@@ -1,0 +1,86 @@
+---
+status: accepted
+---
+
+# Stateful sessions for clients that use the initialize handshake
+
+Until now the server was stateless. Every MCP request stood alone, and the owner's confirmation form for a write
+travelled as a multi round-trip request (MRTR, revision 2026-07-28): the first call answered "input required" with the
+form and a sealed token, and the client called again with the owner's answer and the token. Claude speaks 2026-07-28,
+so this worked for Claude.
+
+Codex speaks 2025-06-18. It starts with the initialize handshake and expects the server to send the form as an ordinary
+`elicitation/create` request. A stateless server has nowhere to send that request, so every write from Codex was
+refused (or, with the confirm fallback on, approved by the model itself). The spike in
+`docs/superpowers/spikes/2026-12-05-codex-sdk-spike.md` tested the MCP C# SDK 2.4.0 against this case.
+
+## The decision
+
+- **Sessions for initialize clients only.** The transport runs in
+  `HttpServerSessionMode.StatefulForInitializeClients` (`McpHost.SessionMode`). The SDK decides per request, from the
+  `MCP-Protocol-Version` header. A 2026-07-28 request is still served statelessly, so Claude keeps MRTR and gets no
+  session. An `initialize` at an earlier revision gets an `Mcp-Session-Id`, and every later request must carry it. Plain
+  `Stateful` was rejected: it refuses 2026-07-28 requests with -32022 and would push Claude off its revision.
+- **`WriteApproval` keeps one code path.** The tool still throws `InputRequiredException`. On a session the SDK turns
+  it into `elicitation/create` on the held `tools/call` stream, then calls the tool again with the answer and the sealed
+  token, which it keeps on the server. `Seal`, `Open` and `Spend` run unchanged, so the answer is still bound to the
+  exact tool, request, arguments and login, is good once, and lapses after 10 minutes. The audit line says which path
+  the form took (`mrtr` or `elicit`) and the client's name and version.
+- **The form has one required boolean, `approve`, with no default.** Only an accept whose `approve` is the JSON `true`
+  sends the change. An accept with no content or with `{}`, the string `"true"`, `false`, a decline and a cancel all
+  send nothing. Under its Full access settings Codex answers a form with no fields by `accept, {}` on its own, so a form with
+  nothing to fill in would let it approve the write for the owner. The field must have no default: the SDK copies a
+  schema default into an accepted answer that left the field out, which would turn `accept, {}` into `approve: true`.
+  The check applies on both paths, so Claude's form shows a checkbox too.
+- **A session belongs to one caller on one listener.** One process serves the public socket, the tailnet socket and the
+  LAN listener, with one session store. The SDK binds a session to the first `NameIdentifier` claim of the principal
+  that opened it (type, value and issuer) and answers 403 to any other. `SessionBinding` (in `CallerAuth.cs`) gives
+  every principal exactly one such claim, naming its listener: the tailnet login (lower-cased, since logins match
+  ignoring case), the public connector token's subject, the public access token, or the LAN token. A principal whose
+  claim names another listener than the one the request came in on is refused with 403 before the SDK sees it. So a
+  session opened on one listener, or by one caller, is refused on every other, for POST, GET and DELETE alike.
+- **Idle limits are set, not left to the SDK.** A session idle for 30 minutes is dropped (`McpHost.IdleTimeout`; the
+  SDK's default is 2 hours), and at most 200 idle sessions are kept (`McpHost.MaxIdleSessions`; the default is 10,000),
+  the oldest dropped first. One owner's clients hold a handful of sessions; the cap only bounds a client that opens
+  sessions and leaves them. The SDK marks both settings obsolete (diagnostic MCP9006, a "back-compat escape hatch"),
+  which is what they are here, so `McpHost` sets them inside a pragma.
+- **A held stream gets a keep-alive.** The SDK writes nothing on the `tools/call` stream while the owner reads the
+  form, and Cloudflare closes a quiet response at about 100 seconds. `SseKeepAliveStream` writes an SSE comment on a
+  held `/mcp` POST stream after 25 quiet seconds (`McpHost.KeepAlive`), between events and never inside one. It is a
+  constant, not a setting: nothing gains from tuning it, and a new setting would be one more name to document.
+- **A form approved after its stream was cut sends nothing.** On a session the tool waits on the session, not on the
+  request, so a cut stream does not stop it. If the client still shows the form and the owner accepts, the answer
+  arrives on a POST of its own. Without a guard the write would run and its result would have nowhere to go; the model
+  would see a failed call and might retry, so the owner could approve the same change twice. `WriteApproval` checks
+  that the `tools/call` request is still there (through `IHttpContextAccessor`; the SDK calls the tool again on that
+  request's flow). If it has ended or been aborted, nothing is sent, and the audit log says
+  `not sent: approved by form after its request was gone`.
+
+## What it costs
+
+- **The server is no longer stateless for every client.** It assumes one process: sessions live in that process's
+  memory, and a second replica behind a load balancer would answer 404 to sessions the other one opened. That holds
+  today (one container), and the deploy bundle runs one.
+- **A restart drops every session.** The next request from a session client gets 404 with JSON-RPC error -32001,
+  "Session not found", and the client must initialize again. Fleet deploys restart the server. Whether Claude Code,
+  claude.ai and Codex all initialize again after this 404 is still to be checked live; Claude is unaffected on
+  2026-07-28, where there is no session.
+- **The LAN binding is weak.** Every holder of `MCP_LAN_ACCESS_TOKEN` is the same caller, so one LAN client that learns
+  another's session id can use that session. The same holds for `MCP_ACCESS_TOKEN` on the public side. Connector
+  tokens bind to the owner's subject, shared by every client the owner connected. The binding keeps listeners and
+  people apart, not one client of the same caller from another.
+- **Sessions with an open GET stream are never idle**, so neither limit bounds them. Only a caller who is allowed in
+  can open one. The keep-alive does not wrap the GET stream: a proxy that cuts it only makes the client open it again.
+- **A non-`initialize` request at an earlier revision with no session id now gets 400** instead of being served
+  statelessly. No real client sends one.
+- **The tool list still cannot change** (ADR 0002). Session clients could be told of a change, but 2026-07-28 clients
+  have no session to tell, so there is still no `list_changed`.
+- **Still no proof a person answered.** A modified client can send `approve: true` itself. That was already so for
+  Claude. The required field defeats a client that answers forms by itself, and the audit line names the client.
+
+## Still to check live
+
+- Codex initializing again after a 404 on a stale `Mcp-Session-Id`.
+- Codex showing the form again after its stream was cut.
+- The real idle cut through cloudflared and Tailscale Funnel, and that an SSE comment resets both.
+- How the `approve` checkbox looks in claude.ai, and in the Codex TUI, IDE extension and app.

@@ -66,7 +66,7 @@ The one person allowed to use the server: a listed Google address, or whoever ho
 _Avoid_: user, admin, account
 
 **Write approval**:
-The owner's yes to one change to the network, given for that change alone on a confirmation form that shows the whole change. A yes holds once, for that exact request and arguments, and lapses within minutes. A change too big to show whole is refused, and so is any write from a client that cannot show the form, unless the owner turned on the confirm fallback. Not the same as consent, which lets a client connect at all.
+The owner's yes to one change to the network, given for that change alone on a confirmation form that shows the whole change, by ticking its one field, approve, and accepting. An accept without approve ticked is a no. The form reaches a 2026-07-28 client in the tool's result, and a client that used the initialize handshake as an elicitation on its session (ADR 0003). A yes holds once, for that exact request and arguments, and lapses within minutes; one that arrives after the request that showed the form has ended sends nothing. A change too big to show whole is refused, and so is any write from a client that cannot show the form, unless the owner turned on the confirm fallback. Not the same as consent, which lets a client connect at all.
 _Avoid_: consent, permission, confirmation (except the form itself)
 
 **Enabled write**:
