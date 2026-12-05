@@ -107,10 +107,22 @@ public class WriteApprovalTests
 
         Assert.False(isError, text);
         Assert.Equal(1, asked); // answered once, and not asked again
-        Assert.Contains("Nothing was sent", text);
-        Assert.Contains("Do not retry", text);
+        Assert.Contains("nothing was sent", text, StringComparison.OrdinalIgnoreCase);
+        var accepted = answer.StartsWith("accept", StringComparison.Ordinal);
+        if (accepted)
+        {
+            // Not a no: the form came back without approve ticked, so the model asks the owner rather than giving up.
+            Assert.Contains("The form came back without Approve ticked, so nothing was sent", text);
+            Assert.Contains("Ask the owner whether to try again", text);
+            Assert.DoesNotContain("declined", text);
+        }
+        else
+        {
+            Assert.Contains("The owner declined this change", text);
+            Assert.Contains("Do not retry", text);
+        }
         Assert.Equal(0, Changes(h));
-        var audited = answer.StartsWith("accept", StringComparison.Ordinal) ? "not approved: accepted without approve set to true"
+        var audited = accepted ? "not approved: accepted without approve set to true"
             : answer == "decline" ? "declined by form" : "cancelled on form";
         Assert.Contains($"{Harness.Login} {Tool} {audited} (via {path}, client {ClientName} 9.9.9)", h.Logs.Lines);
         Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("(approved by", StringComparison.Ordinal));
@@ -334,7 +346,7 @@ public class WriteApprovalTests
         var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
 
         Assert.False(isError, text);
-        Assert.Contains("Nothing was sent", text);
+        Assert.Contains("The form came back without Approve ticked, so nothing was sent", text);
         Assert.Equal(1, asked);
         Assert.Equal(0, Changes(h));
         Assert.Contains($"{Harness.Login} {Tool} not approved: accepted without approve set to true (via elicit, client {ClientName} 9.9.9)", h.Logs.Lines);

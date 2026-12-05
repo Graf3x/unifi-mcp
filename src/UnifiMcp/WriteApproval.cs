@@ -115,8 +115,12 @@ public static class WriteApproval
                 var how = answer.IsAccepted ? "not approved: accepted without approve set to true"
                     : string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
-                return new Stop(ToolText.Ok($"The owner declined this change. Nothing was sent ({op.Method} {path}). "
-                                            + "Do not retry it unless the owner asks you to."));
+                // An accept without the tick is not a no: the owner may have missed the box, or the client answered by itself.
+                return new Stop(ToolText.Ok(answer.IsAccepted
+                    ? $"The form came back without Approve ticked, so nothing was sent ({op.Method} {path}). "
+                      + "Ask the owner whether to try again."
+                    : $"The owner declined this change. Nothing was sent ({op.Method} {path}). "
+                      + "Do not retry it unless the owner asks you to."));
             }
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
         }

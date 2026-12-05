@@ -33,8 +33,9 @@ follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The confirmation form has one field, `approve`, that the owner must tick. An accept without it (no content, `{}`, the
-  string `"true"`, `false`) sends nothing, so a client that answers forms on its own cannot approve a change.
-  Clients show it as a checkbox, Claude's included.
+  string `"true"`, `false`) sends nothing, so a client that answers forms on its own cannot approve a change. The model
+  is told the form came back without Approve ticked and to ask the owner whether to try again, not that the owner
+  declined. Clients show it as a checkbox, Claude's included.
 - A form approved after the call that showed it has ended (the client left, a proxy cut the stream) sends nothing; the
   audit log says the request was gone. A held stream (the form's, and a session's GET stream) gets an SSE comment
   every 25 seconds, inside Cloudflare's idle cut.

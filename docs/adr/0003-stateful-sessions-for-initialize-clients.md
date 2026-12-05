@@ -33,7 +33,8 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   string. The audit line says which path the form took (`mrtr` or `elicit`) and the client's name and version.
 - **The form has one required boolean, `approve`, with no default.** Only an accept whose `approve` is the JSON `true`
   sends the change. An accept with no content or with `{}`, the string `"true"`, `false`, a decline and a cancel all
-  send nothing. Under its Full access settings Codex answers a form with no fields by `accept, {}` on its own, so a form with
+  send nothing. An accept without the tick is answered as such ("The form came back without Approve ticked, so nothing
+  was sent. Ask the owner whether to try again."), not as a decline: the owner may only have missed the box. Under its Full access settings Codex answers a form with no fields by `accept, {}` on its own, so a form with
   nothing to fill in would let it approve the write for the owner. The field must have no default: the SDK copies a
   schema default into an accepted answer that left the field out, which would turn `accept, {}` into `approve: true`.
   The check applies on both paths, so Claude's form shows a checkbox too.
