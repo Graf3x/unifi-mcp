@@ -549,6 +549,11 @@ restart Claude Code. With `unifi` on the connector's address, run `/mcp` and cho
 browser shows the same sign-in page as in Claude, and the code is on the setup page. Each release moves the plugins'
 version, so `/plugin update` picks up a new skill.
 
+Codex reads this marketplace too (`codex plugin marketplace add Graf3x/unifi-mcp`), but it has no form to ask for
+the address or keep a token, so in Codex each plugin brings only the `getting-started` skill. Add the server itself
+with `codex mcp add unifi --url <address>`, and for a token `--bearer-token-env-var <variable>` naming an
+environment variable that holds it; [Codex](#codex-cli-ide-extension-and-app) has every route.
+
 ### Codex: CLI, IDE extension and app
 
 OpenAI's Codex reads from this server on every route above. The CLI, the IDE extension and the Codex app share one
@@ -567,9 +572,10 @@ that can't show the form.
 (approval `never` with full disk access, or no sandbox) Codex then accepts the form without showing it, so writes run
 unseen.
 
-**Don't add this repository as a Codex plugin marketplace.** It is a Claude Code marketplace only. Codex falls back to
-the Claude plugin files and adds a server whose address is the literal text `${user_config.url}`, which reaches
-nothing. Add the server with one of the routes below instead.
+**This repository's plugin marketplace brings Codex the skill, not the server.** `codex plugin marketplace add
+Graf3x/unifi-mcp` and `codex plugin add unifi@unifi-mcp` (or `unifi-token@unifi-mcp`) give Codex the `getting-started`
+skill, which has it check the connection first and pick the right tool. Codex plugins can't ask for an address or a
+token, so they add no server: add it with one of the routes below.
 
 Each route adds the server as `unifi`, and `codex mcp add` replaces a server of the same name, so use the one for how
 you reach the server.

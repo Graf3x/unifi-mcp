@@ -5,9 +5,10 @@ using System.Xml.Linq;
 namespace UnifiMcp.Tests;
 
 /// <summary>
-/// The ways in that live beside the server: the Claude Code plugin marketplace, the Unraid template, the Compose file for
-/// Tailscale Funnel, and the number of steps guide 2 says it takes. These read the repository's files; tools/unraid-gate.sh
-/// starts the Unraid template in CI, and `claude plugin validate --strict .` checks the plugins against Claude Code itself.
+/// The ways in that live beside the server: the plugin marketplace (Claude Code's, which Codex reads too), the Unraid
+/// template, the Compose file for Tailscale Funnel, and the number of steps guide 2 says it takes. These read the
+/// repository's files; tools/unraid-gate.sh starts the Unraid template in CI, and `claude plugin validate --strict .`
+/// checks the plugins against Claude Code itself.
 /// </summary>
 public sealed partial class DistributionTests
 {
@@ -66,6 +67,38 @@ public sealed partial class DistributionTests
             Assert.False(config.TryGetProperty("token", out _));
             Assert.False(server.Value.TryGetProperty("headers", out _));
         }
+    }
+
+    [Theory]
+    [InlineData("unifi")]
+    [InlineData("unifi-token")]
+    public void Each_plugin_has_a_codex_manifest_that_brings_the_skill_and_no_server(string plugin)
+    {
+        // Codex reads a .claude-plugin marketplace too, but it has no form and no ${user_config.*}: from .mcp.json it would
+        // add a server at the literal address "${user_config.url}" and drop the token header. Its own manifest comes first,
+        // and an inline mcpServers keeps it from reading .mcp.json at all.
+        var claude = Json("plugins", plugin, ".claude-plugin", "plugin.json");
+        var codex = Json("plugins", plugin, ".codex-plugin", "plugin.json");
+        Assert.Equal(claude.GetProperty("name").GetString(), codex.GetProperty("name").GetString());
+        Assert.Equal(claude.GetProperty("version").GetString(), codex.GetProperty("version").GetString());
+
+        var servers = codex.GetProperty("mcpServers");
+        Assert.Equal(JsonValueKind.Object, servers.ValueKind);
+        Assert.Empty(servers.EnumerateObject());
+
+        // The skill comes from the default skills/ folder, the one Claude Code reads.
+        Assert.False(codex.TryGetProperty("skills", out _));
+        Assert.True(File.Exists(Path.Combine(Root, "plugins", plugin, "skills", "getting-started", "SKILL.md")));
+        Assert.False(codex.TryGetProperty("userConfig", out _));
+        Assert.Contains("codex mcp add", codex.GetProperty("description").GetString());
+    }
+
+    [Fact]
+    public void Every_plugin_folder_has_a_codex_manifest_beside_its_claude_one()
+    {
+        // A new plugin without one would reach Codex users as a server at "${user_config.url}".
+        Assert.All(Directory.GetDirectories(Path.Combine(Root, "plugins")), dir =>
+            Assert.True(File.Exists(Path.Combine(dir, ".codex-plugin", "plugin.json")), $"{Path.GetFileName(dir)} has no .codex-plugin/plugin.json"));
     }
 
     [Fact]
@@ -177,7 +210,8 @@ public sealed partial class DistributionTests
         Assert.Contains("Codex 0.174.0", section);
         Assert.Contains("**Codex reads only, for now.**", section);
         Assert.Contains("**Don't turn on Codex's `mcp_2026_07_28` feature for this server.**", section);
-        Assert.Contains("**Don't add this repository as a Codex plugin marketplace.**", section);
+        // Codex reads this repository's marketplace, but its plugins add no server (.codex-plugin/plugin.json).
+        Assert.Contains("**This repository's plugin marketplace brings Codex the skill, not the server.**", section);
         Assert.Contains("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock\n", section);
         // The token file is made new under umask 077: an existing file would keep its old, perhaps readable, mode.
         Assert.Contains("(umask 077; mkdir -p ~/.config/unifi-mcp && read -rs t && rm -f ~/.config/unifi-mcp/token &&\n"

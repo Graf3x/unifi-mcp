@@ -60,9 +60,9 @@ follow [Semantic Versioning](https://semver.org/).
   models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says plainly that Codex reads
   only for now: by default it connects on MCP 2025-06-18, and the server offers the approval form only on 2026-07-28,
   so it refuses Codex's writes. It warns not to turn on Codex's under-development `mcp_2026_07_28` feature, under
-  which Codex in Full access accepts the form without showing it, and not to add this repository as a Codex plugin
-  marketplace. `codex.config.toml.example` has the same blocks, and the README's guide
-  table has a row for Codex.
+  which Codex in Full access accepts the form without showing it. It says this repository's marketplace brings
+  Codex the skill and not the server. `codex.config.toml.example` has the same blocks, and the README's guide table
+  has a row for Codex.
 - The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
   server's own settings. It names the token's environment variable, never the token, with separate variables for
   `MCP_ACCESS_TOKEN` (`UNIFI_MCP_TOKEN`) and the plain-HTTP LAN listener's token (`UNIFI_MCP_LAN_TOKEN`), and says
@@ -118,6 +118,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex reads this repository's Claude Code plugin marketplace too, and from it added a server at the literal address
+  `${user_config.url}` (and, from `unifi-token`, without the token). Each plugin now has a Codex manifest,
+  `.codex-plugin/plugin.json`, that brings the `getting-started` skill and no server; the server is added with
+  `codex mcp add`. `tools/release.sh` moves its version with the rest.
 - The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
   real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
   now takes the host from `X-Forwarded-Host` and nothing else: tailscaled's HTTP proxy strips a client's copy and sets

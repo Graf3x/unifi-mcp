@@ -130,7 +130,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   ecosystem moves cloudflared in both compose files, each in one pull request.
 - **Releases:** from a clean, current `main`, run `tools/release.sh X.Y.Z` in Git Bash. It turns the Unreleased
   section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
-  source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's `plugin.json`, regenerates `deploy/SHA256SUMS`, and commits
+  source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's two `plugin.json` files (Claude Code's and Codex's), regenerates `deploy/SHA256SUMS`, and commits
   `chore: vX.Y.Z` on `release/vX.Y.Z`. It pushes nothing. Push it, merge its pull request, then tag the merge commit
   `vX.Y.Z`: the tag builds, gates, tags and attests the image, makes the GitHub release from that CHANGELOG section and
   lists `server.json` in the MCP Registry. `ReleaseTests` fail when the versions disagree.
