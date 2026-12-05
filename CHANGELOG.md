@@ -108,7 +108,8 @@ follow [Semantic Versioning](https://semver.org/).
 - A parameter an API document declares on a path item, not on the operation, is part of each operation under it, as
   OpenAPI has it and as `tools/ApiDocuments verify` already read it. The server read only the operation's own, so such a
   `siteId` gave a tool with no `siteId` and a URL with `{siteId}` left in it. An operation's own parameter of the same name
-  and place still wins. A document with no `components.schemas` or no `paths` is refused with that reason.
+  and place still wins, and a parameter given by a local `$ref` is read through it. A document with no
+  `components.schemas` or no `paths`, or a parameter reference that leads nowhere, is refused with that reason.
 - The public listener's rate limits count an IPv6 caller by its /64, so moving within one prefix no longer gives a fresh
   limit; an IPv4-mapped address counts as its IPv4 address. This holds on both the Cloudflare and Funnel routes, and the
   log still names the full address.

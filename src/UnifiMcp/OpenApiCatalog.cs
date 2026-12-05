@@ -63,6 +63,7 @@ public sealed partial class OpenApiCatalog
 {
     private const int MaxInlineDepth = 12;
     private const int MaxDescription = 300;
+    private readonly JsonObject _document;
     private readonly JsonObject _schemas;
     private readonly JsonObject _paths;
 
@@ -73,6 +74,7 @@ public sealed partial class OpenApiCatalog
 
     private OpenApiCatalog(JsonObject doc)
     {
+        _document = doc;
         // Checked here, so a document the server cannot read says why instead of failing somewhere further in.
         _schemas = doc["components"]?["schemas"] as JsonObject ?? throw new InvalidOperationException("The OpenAPI document has no components.schemas.");
         _paths = doc["paths"] as JsonObject ?? throw new InvalidOperationException("The OpenAPI document has no paths.");
@@ -201,12 +203,13 @@ public sealed partial class OpenApiCatalog
 
     /// <summary>
     /// The path item's parameters apply to each of its operations, as OpenAPI says; an operation's own parameter with the
-    /// same name and place overrides one, and the path item's come first.
+    /// same name and place overrides one, and the path item's come first. A parameter given by a local reference is read
+    /// through it.
     /// </summary>
-    private static List<JsonNode> ParametersOf(JsonObject item, JsonObject op)
+    private List<JsonNode> ParametersOf(string path, JsonObject item, JsonObject op)
     {
         var all = new List<JsonNode>();
-        foreach (var p in (item["parameters"]?.AsArray() ?? []).Concat(op["parameters"]?.AsArray() ?? []).OfType<JsonNode>())
+        foreach (var p in (item["parameters"]?.AsArray() ?? []).Concat(op["parameters"]?.AsArray() ?? []).OfType<JsonNode>().Select(p => Resolve(path, p)))
         {
             var at = all.FindIndex(q => q["name"]?.ToString() == p["name"]?.ToString() && q["in"]?.ToString() == p["in"]?.ToString());
             if (at < 0) all.Add(p);
@@ -215,12 +218,30 @@ public sealed partial class OpenApiCatalog
         return all;
     }
 
+    /// <summary>The node a local reference ("#/components/parameters/SiteId") points at, through up to a dozen references.</summary>
+    private JsonNode Resolve(string path, JsonNode node)
+    {
+        for (var hops = 0; (node as JsonObject)?["$ref"]?.GetValue<string>() is { } reference; hops++)
+        {
+            JsonNode? target = reference.StartsWith("#/", StringComparison.Ordinal) && hops < MaxInlineDepth ? _document : null;
+            foreach (var part in target is null ? [] : reference[2..].Split('/'))
+                target = target switch
+                {
+                    JsonObject o => o[part.Replace("~1", "/").Replace("~0", "~")],
+                    JsonArray a when int.TryParse(part, out var i) && i >= 0 && i < a.Count => a[i],
+                    _ => null,
+                };
+            node = target ?? throw new InvalidOperationException($"{path}: the parameter reference {reference} leads nowhere.");
+        }
+        return node;
+    }
+
     private ApiOperation Parse(HttpMethod method, string path, JsonObject item, JsonObject op)
     {
         var description = op["description"]?.GetValue<string>() ?? "";
         var filterable = FilterableList(description);
         var pars = new List<ApiParam>();
-        foreach (var p in ParametersOf(item, op))
+        foreach (var p in ParametersOf(path, item, op))
         {
             var name = p!["name"]!.GetValue<string>();
             var schema = Inline(p["schema"], new Shape([]), 0)!.AsObject();

@@ -69,4 +69,26 @@ public sealed class PathItemParameterTests : IDisposable
         var e = Assert.Throws<InvalidOperationException>(() => Catalog(Devices, components: ""));
         Assert.Contains("components", e.Message);
     }
+
+    [Fact]
+    public void A_parameter_given_by_reference_is_read_through_it()
+    {
+        var op = Catalog("""
+            "/v1/sites/{siteId}/devices": {
+              "parameters": [ { "$ref": "#/components/parameters/SiteId" } ],
+              "get": { "operationId": "getDevices", "responses": { "200": { "description": "ok" } } }
+            }
+            """, """, "components": { "schemas": {}, "parameters": { "SiteId": { "name": "siteId", "in": "path", "required": true, "schema": { "type": "string" } } } }""")
+            .Find("get_devices")!;
+        Assert.Equal(["siteId"], op.Params.Select(p => p.Name));
+    }
+
+    [Fact]
+    public void A_reference_that_leads_nowhere_is_refused_with_a_reason()
+    {
+        var e = Assert.Throws<InvalidOperationException>(() => Catalog("""
+            "/v1/info": { "get": { "operationId": "getInfo", "parameters": [ { "$ref": "#/components/parameters/Nothing" } ], "responses": {} } }
+            """));
+        Assert.Contains("#/components/parameters/Nothing", e.Message);
+    }
 }
