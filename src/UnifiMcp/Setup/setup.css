@@ -1,5 +1,5 @@
 /* unifi-mcp setup page. One idea carries it: the server's front panel. Each check is a port; a passing check plugs a
-   patch cable in, in the README diagrams' wiring colours (blue to the console, orange to Claude, green striped for
+   patch cable in, in the README diagrams' wiring colours (blue to the console, orange to the clients, green striped for
    Tailscale). Everything below the panel is a quiet printed manual. No web fonts: the panel uses the DIN-style faces
    operating systems ship (Bahnschrift on Windows, DIN Alternate on macOS). */
 
@@ -345,8 +345,9 @@ main h2 { font-size: 26px; font-weight: 700; margin: 0 0 6px; }
 .copy:hover { border-color: var(--ink-2); }
 .fix { display: inline-block; margin-top: 8px; font-weight: 600; }
 
+/* The two connect panels share the desk's right column, one above the other. */
+.connects { display: grid; gap: 24px; align-content: start; }
 .connect {
-  position: sticky; top: 16px;
   padding: 18px 20px 6px;
   background: var(--paper-2);
   border-top: 4px solid var(--path, var(--orange));
@@ -446,7 +447,6 @@ main.locked .why { font-weight: 600; color: var(--fail); }
 
 @media (max-width: 1000px) {
   .desk { grid-template-columns: 1fr; }
-  .connect { position: static; }
 }
 
 @media (max-width: 860px) {

@@ -118,7 +118,10 @@ public class WriteApprovalTests
         }
         else
         {
-            Assert.Contains("The owner declined this change", text);
+            // The client may have declined it without showing it, so the result does not say the owner did.
+            Assert.Contains("by the owner or by their client without showing it, so nothing was sent", text);
+            Assert.Contains(answer.StartsWith("cancel", StringComparison.Ordinal) ? "The form was cancelled" : "The form was declined", text);
+            Assert.DoesNotContain("The owner declined", text);
             Assert.Contains("Do not retry", text);
         }
         Assert.Equal(0, Changes(h));
@@ -161,8 +164,8 @@ public class WriteApprovalTests
         var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
 
         Assert.False(isError, text);
-        Assert.Contains("declined", text);
-        Assert.Contains("Nothing was sent", text);
+        Assert.Contains(action == "cancel" ? "The form was cancelled" : "The form was declined", text);
+        Assert.Contains("nothing was sent", text);
         Assert.Contains("Do not retry", text);
         Assert.Equal(0, Posts(h));
         Assert.Contains($"{Harness.Login} {Tool} {audited} (via mrtr, client {ClientName} 9.9.9)", h.Logs.Lines);
@@ -558,7 +561,7 @@ public class WriteApprovalTests
         Assert.False(isError, text);
         Assert.Equal(1, forms);
         Assert.Equal(0, Changes(h));
-        Assert.Contains(answer == "accept {}" ? "The form came back without Approve ticked" : "The owner declined this change", text);
+        Assert.Contains(answer == "accept {}" ? "The form came back without Approve ticked" : "by the owner or by their client without showing it", text);
         Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("asked again", StringComparison.Ordinal));
     }
 

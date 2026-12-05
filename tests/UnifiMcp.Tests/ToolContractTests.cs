@@ -6,11 +6,14 @@ namespace UnifiMcp.Tests;
 /// <summary>
 /// Every listed tool against the rules Claude's clients publish: the Connectors Directory review criteria, the Claude API's
 /// tool definition rules and Claude Code's MCP limits. A tool that breaks one is dropped, truncated or rejected, so the
-/// rules are checked here rather than remembered.
+/// rules are checked here rather than remembered. Codex's qualified names get a tighter limit of our own.
 /// </summary>
 public class ToolContractTests
 {
     private const string ServerName = "unifi-network";
+
+    /// <summary>The server name the README and codex.config.toml.example give Codex.</summary>
+    private const string CodexServerName = "unifi";
 
     [Theory]
     [InlineData(false)]
@@ -25,6 +28,9 @@ public class ToolContractTests
             // Claude API: ^[a-zA-Z0-9_-]{1,128}$; the directory asks for 64 or fewer; Claude Code drops mcp__<server>__<tool> over 128.
             if (!Regex.IsMatch(t.Name, "^[a-z0-9_]{1,64}$")) problems.Add($"{t.Name}: name must be snake_case, 64 characters or fewer");
             if ($"mcp__{ServerName}__{t.Name}".Length > 128) problems.Add($"{t.Name}: qualified name over 128");
+            // Our own limit, not Codex's: Codex allows 128 characters and rewrites a name that breaks its rules, so a name
+            // that fits 64 of [A-Za-z0-9_] reaches the model exactly as it is listed, with room to spare.
+            if (!Regex.IsMatch($"mcp__{CodexServerName}__{t.Name}", "^[A-Za-z0-9_]{1,64}$")) problems.Add($"{t.Name}: Codex name over our 64-character [A-Za-z0-9_] limit");
             // Directory: a title and the hint that applies.
             if (string.IsNullOrWhiteSpace(t.Title) && string.IsNullOrWhiteSpace(t.Annotations?.Title)) problems.Add($"{t.Name}: no title");
             if (t.Annotations?.ReadOnlyHint != true && t.Annotations?.DestructiveHint != true) problems.Add($"{t.Name}: neither readOnlyHint nor destructiveHint");

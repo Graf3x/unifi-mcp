@@ -268,7 +268,7 @@
   function tick() {
     if (!live) return;
     const left = live.expires - Date.now();
-    if (left <= 0) { idle("Expired. A new one shows here when Claude opens the sign-in page again."); return; }
+    if (left <= 0) { idle("Expired. A new one shows here when a client opens the sign-in page again."); return; }
     const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
     line.textContent = `Works once, for ${m}:${String(s).padStart(2, "0")} more.`;
     meter.style.width = `${Math.max(0, Math.min(100, (left / LIFETIME) * 100))}%`;

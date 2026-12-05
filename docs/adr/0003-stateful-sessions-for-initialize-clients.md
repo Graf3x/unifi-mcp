@@ -139,12 +139,15 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
 - Codex initializing again after a 404 on a stale `Mcp-Session-Id`.
 - Codex showing the form again after its stream was cut.
 - What Codex does after a 400 on GET (a session whose GET stream was lost): whether it starts a new session.
-- In every Codex approval mode (Full access, auto, on-request), the required `approve` form waits for a person, and an
-  automatic answer arrives as `{}` or `approve: false`, never `approve: true`.
+- What each Codex approval mode does with the required `approve` form, as read from 0.174.0's source: with
+  `on-request` or `untrusted` it waits for a person; with `never` in a sandbox the tool call is refused before any form;
+  in Full access the form is shown only where the client takes form input (the terminal UI declines it); `codex exec`
+  cancels it. No mode answers `approve: true` on its own.
 - Codex's own tool-call timeout (reportedly 60 s by default) does not cancel the call while the owner reads the form.
 - Codex takes the form's request id as a string (a GUID), not only a number.
 - The real idle cut through cloudflared and Tailscale Funnel, and that an SSE comment resets both. In both, cut the
   stream while the form is open, approve it, and check the audit line says `not sent`.
 - Claude Code over the tailnet logs `via mrtr`. If it is on an older revision it moves to sessions (`via elicit`)
   without anyone noticing.
-- How the `approve` checkbox looks in claude.ai, and in the Codex TUI, IDE extension and app.
+- How the `approve` field looks in claude.ai, and in the Codex TUI (a True/False choice, from its source), IDE
+  extension and app.
