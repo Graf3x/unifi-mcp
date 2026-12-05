@@ -92,6 +92,9 @@ follow [Semantic Versioning](https://semver.org/).
   `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
   `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
   notes the console's own name. `search_operations` no longer lists those names as only in newer documents there.
+- The public listener compares the port a request names with `MCP_PUBLIC_BASE_URL`'s: no port means 443, and a port
+  that is there must be a number. A request with no port, or one like `:abc`, was taken for a base URL on another port
+  such as 8443.
 - The public listener's rate limits count an IPv6 caller by its /64, so moving within one prefix no longer gives a fresh
   limit; an IPv4-mapped address counts as its IPv4 address. This holds on both the Cloudflare and Funnel routes, and the
   log still names the full address.

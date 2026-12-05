@@ -162,6 +162,24 @@ public class ListenerTests
         Assert.Equal(HttpStatusCode.OK, (await h.Http.SendAsync(request)).StatusCode);
     }
 
+    [Theory]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:8443", HttpStatusCode.OK)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:443", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com:8443", "unifi.example.com:abc", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:abc", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com:8443", HttpStatusCode.MisdirectedRequest)]
+    [InlineData("https://unifi.example.com", "unifi.example.com", HttpStatusCode.OK)]
+    public async Task Public_host_match_compares_the_effective_port(string baseUrl, string host, HttpStatusCode expected)
+    {
+        // A missing port means 443, and a port that is there must be a number: HostString.Port is null for both.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: new Uri(baseUrl));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/healthz");
+        Assert.True(request.Headers.TryAddWithoutValidation("Host", host));
+        Assert.Equal(expected, (await h.Http.SendAsync(request)).StatusCode);
+    }
+
     [Fact]
     public async Task A_funnel_request_is_answered_under_the_host_it_was_sent_to()
     {

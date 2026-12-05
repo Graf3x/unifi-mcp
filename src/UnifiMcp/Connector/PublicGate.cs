@@ -119,7 +119,17 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
     private static string Address(string value) =>
         System.Net.IPAddress.TryParse(value, out var address) ? address.ToString() : Unverified;
 
-    private static bool HostMatches(HostString host, Uri baseUrl) =>
-        string.Equals(host.Host, baseUrl.Host, StringComparison.OrdinalIgnoreCase)
-        && (host.Port is null || host.Port == baseUrl.Port);
+    /// <summary>
+    /// The same name, ignoring case, on the same effective port: a port that is there must be a number equal to the
+    /// base URL's, and none means the scheme's default. HostString.Port is null both for no port and for one that is not
+    /// a number, so the text decides which.
+    /// </summary>
+    private static bool HostMatches(HostString host, Uri baseUrl)
+    {
+        if (!string.Equals(host.Host, baseUrl.Host, StringComparison.OrdinalIgnoreCase)) return false;
+        var value = host.Value ?? "";
+        // A port follows the last colon, unless that colon is inside an IPv6 literal's brackets.
+        var hasPort = value.LastIndexOf(':') > value.LastIndexOf(']');
+        return hasPort ? host.Port == baseUrl.Port : baseUrl.IsDefaultPort;
+    }
 }
