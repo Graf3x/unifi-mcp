@@ -41,7 +41,7 @@ public static class McpHost
     /// <param name="startup">The console's version as read once at startup (<see cref="ConsoleVersion.ReadAtStartupAsync"/>),
     /// which chooses the API document; null builds on the default document, as when the console could not be read.</param>
     /// <param name="sessionMode">Tests only: how the HTTP transport keeps sessions. Null is <see cref="SessionMode"/>.</param>
-    /// <param name="sseKeepAlive">Tests only: write an SSE comment on a held /mcp POST stream idle this long. Null is
+    /// <param name="sseKeepAlive">Tests only: write an SSE comment on a held /mcp stream (POST or GET) idle this long. Null is
     /// <see cref="KeepAlive"/>; <see cref="TimeSpan.Zero"/> turns it off.</param>
     public static WebApplication Build(Settings settings, HttpMessageHandler? unifi = null, Action<WebApplicationBuilder>? configure = null,
         Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null,
@@ -286,8 +286,9 @@ public static class McpHost
     internal const int MaxIdleSessions = 200;
 
     /// <summary>
-    /// A held /mcp POST stream with nothing written for this long gets an SSE comment, so a proxy's idle cut (Cloudflare
-    /// closes a quiet response at about 100 seconds) does not drop it while the owner reads the form.
+    /// A held /mcp stream (a POST's, or a session's GET stream) with nothing written for this long gets an SSE comment, so a
+    /// proxy's idle cut (Cloudflare closes a quiet response at about 100 seconds) does not drop it while the owner reads
+    /// the form, or while a session waits for its next message.
     /// </summary>
     internal static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(25);
 

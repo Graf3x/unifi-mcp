@@ -253,6 +253,50 @@ public class SessionTests
         await cts.CancelAsync();
     }
 
+    // The SDK (2.4.0) lets a session open its GET stream once: a cut GET cannot be opened again, and the client must start a
+    // new session. So the GET stream gets the keep-alive too, on every spelling of the path.
+    [Theory]
+    [InlineData("/mcp")]
+    [InlineData("/mcp/")]
+    [InlineData("/MCP/")]
+    public async Task The_keep_alive_fills_a_quiet_get_stream(string path)
+    {
+        await using var h = await StartAsync(keepAlive: TimeSpan.FromMilliseconds(300));
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+
+        using var get = Raw.Get(Harness.Login, sessionId);
+        get.RequestUri = new Uri(path, UriKind.Relative);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await h.Http.SendAsync(get, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(await Raw.ReadUntilAsync(reader, l => l == ": keep-alive", cts.Token), "no keep-alive on the GET stream");
+        await cts.CancelAsync();
+    }
+
+    // What the keep-alive protects: once a session's GET stream is gone, the SDK refuses every later GET on that session.
+    [Fact]
+    public async Task A_session_whose_get_stream_was_cut_cannot_open_another()
+    {
+        await using var h = await StartAsync();
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+
+        using (var cts = new CancellationTokenSource())
+        using (var first = Raw.Get(Harness.Login, sessionId))
+        using (var stream = await h.Http.SendAsync(first, HttpCompletionOption.ResponseHeadersRead, cts.Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+            await cts.CancelAsync();
+        }
+        using var again = Raw.Get(Harness.Login, sessionId);
+        using var refused = await h.Http.SendAsync(again, HttpCompletionOption.ResponseHeadersRead);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Contains("does not support multiple GET requests", await refused.Content.ReadAsStringAsync());
+    }
+
+
     [Fact]
     public void The_keep_alive_comes_well_inside_a_proxys_100_second_idle_cut() =>
         Assert.InRange(McpHost.KeepAlive, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(50));

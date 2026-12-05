@@ -1,17 +1,19 @@
 namespace UnifiMcp;
 
 /// <summary>
-/// Keeps a held <c>/mcp</c> POST response alive (<see cref="McpHost.KeepAlive"/>). The MCP SDK (2.4.0) writes nothing on a tools/call stream while
-/// it waits for the client's answer to an <c>elicitation/create</c>, so a proxy with an idle cut (Cloudflare's ~100 s)
-/// drops the stream while the owner reads the form. This wraps the response body and, once the response has started and
-/// nothing has been written for <c>interval</c>, writes an SSE comment line, which every SSE parser ignores.
+/// Keeps a held MCP response alive (<see cref="McpHost.KeepAlive"/>): a POST stream and a session's GET stream. The MCP SDK
+/// (2.4.0) writes nothing on a tools/call stream while it waits for the client's answer to an <c>elicitation/create</c>,
+/// and nothing on a GET stream until it has a message for it, so a proxy with an idle cut (Cloudflare's ~100 s) drops a
+/// quiet stream. This wraps the response body and, once the response has started and nothing has been written for
+/// <c>interval</c>, writes an SSE comment line, which every SSE parser ignores.
 /// </summary>
 /// <remarks>
 /// The SDK writes each SSE event with one <see cref="Stream.WriteAsync(ReadOnlyMemory{byte}, CancellationToken)"/> and a
 /// flush (SseEventWriter), so serialising writes here puts a comment only between events, never inside one. Nothing is
 /// written before the response has started: on 2026-07-28 requests the SDK holds the status line back until the first
-/// message, and an early write would commit it. The standalone GET stream of a session is left alone: a proxy that cuts
-/// it only makes the client open it again.
+/// message, and an early write would commit it. The GET stream matters as much as the form's: the SDK lets a session open
+/// its GET stream once and answers every later GET with 400 ("does not support multiple GET requests"), so with this SDK
+/// a lost GET stream means the client must start a new session.
 /// </remarks>
 internal sealed class SseKeepAliveStream : Stream
 {
@@ -102,12 +104,12 @@ internal sealed class SseKeepAliveStream : Stream
     public override void SetLength(long value) => throw new NotSupportedException();
 
     /// <summary>
-    /// Wraps every POST to the MCP endpoint, on every spelling routing accepts (<see cref="SessionBinding.IsMcp"/>); the
-    /// wrapper only ever writes on a started text/event-stream response.
+    /// Wraps every POST and GET to the MCP endpoint, on every spelling routing accepts (<see cref="SessionBinding.IsMcp"/>);
+    /// the wrapper only ever writes on a started text/event-stream response.
     /// </summary>
     public static void Use(WebApplication app, TimeSpan interval) => app.Use(async (ctx, next) =>
     {
-        if (!HttpMethods.IsPost(ctx.Request.Method) || !SessionBinding.IsMcp(ctx.Request.Path))
+        if (!(HttpMethods.IsPost(ctx.Request.Method) || HttpMethods.IsGet(ctx.Request.Method)) || !SessionBinding.IsMcp(ctx.Request.Path))
         {
             await next();
             return;

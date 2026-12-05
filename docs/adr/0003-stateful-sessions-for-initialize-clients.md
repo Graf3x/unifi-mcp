@@ -45,9 +45,13 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   sessions and leaves them. The SDK marks both settings obsolete (diagnostic MCP9006, a "back-compat escape hatch"),
   which is what they are here, so `McpHost` sets them inside a pragma.
 - **A held stream gets a keep-alive.** The SDK writes nothing on the `tools/call` stream while the owner reads the
-  form, and Cloudflare closes a quiet response at about 100 seconds. `SseKeepAliveStream` writes an SSE comment on a
-  held `/mcp` POST stream after 25 quiet seconds (`McpHost.KeepAlive`), between events and never inside one. It is a
-  constant, not a setting: nothing gains from tuning it, and a new setting would be one more name to document.
+  form, nor on a session's GET stream until it has a message for it, and Cloudflare closes a quiet response at about
+  100 seconds. `SseKeepAliveStream` writes an SSE comment on a held MCP stream, POST or GET, on `/mcp` or `/mcp/` in any
+  case, after 25 quiet seconds (`McpHost.KeepAlive`), between events and never inside one. The GET stream needs it as
+  much as the form's: the SDK lets a session open its GET stream only once, and answers every later GET on that
+  session with 400 ("This server does not support multiple GET requests"). With this SDK, a lost GET stream means the
+  client must start a new session. The interval is a constant, not a setting: nothing gains from tuning it, and a new
+  setting would be one more name to document.
 - **A form approved after its stream was cut sends nothing.** On a session the tool waits on the session, not on the
   request, so a cut stream does not stop it. If the client still shows the form and the owner accepts, the answer
   arrives on a POST of its own. Without a guard the write would run and its result would have nowhere to go; the model
@@ -70,7 +74,10 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   tokens bind to the owner's subject, shared by every client the owner connected. The binding keeps listeners and
   people apart, not one client of the same caller from another.
 - **Sessions with an open GET stream are never idle**, so neither limit bounds them. Only a caller who is allowed in
-  can open one. The keep-alive does not wrap the GET stream: a proxy that cuts it only makes the client open it again.
+  can open one.
+- **A cut GET stream cannot be reopened.** The keep-alive stops an idle cut, but a GET stream lost any other way (a
+  network change, a proxy restart) leaves the session unable to open another: every later GET gets 400. The client
+  must start a new session. How Codex takes that 400 is still to be checked live.
 - **A non-`initialize` request at an earlier revision with no session id now gets 400** instead of being served
   statelessly. No real client sends one.
 - **The tool list still cannot change** (ADR 0002). Session clients could be told of a change, but 2026-07-28 clients
@@ -82,5 +89,6 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
 
 - Codex initializing again after a 404 on a stale `Mcp-Session-Id`.
 - Codex showing the form again after its stream was cut.
+- What Codex does after a 400 on GET (a session whose GET stream was lost): whether it starts a new session.
 - The real idle cut through cloudflared and Tailscale Funnel, and that an SSE comment resets both.
 - How the `approve` checkbox looks in claude.ai, and in the Codex TUI, IDE extension and app.

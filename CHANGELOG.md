@@ -36,8 +36,8 @@ follow [Semantic Versioning](https://semver.org/).
   string `"true"`, `false`) sends nothing, so a client that answers forms on its own cannot approve a change.
   Clients show it as a checkbox, Claude's included.
 - A form approved after the call that showed it has ended (the client left, a proxy cut the stream) sends nothing; the
-  audit log says the request was gone. A held stream gets an SSE comment every 25 seconds, inside Cloudflare's idle
-  cut.
+  audit log says the request was gone. A held stream (the form's, and a session's GET stream) gets an SSE comment
+  every 25 seconds, inside Cloudflare's idle cut.
 - The audit line says which way the form went (`via mrtr` or `via elicit`) and the client's name and version, on the
   confirm fallback and refusals too, e.g. `(approved by form via elicit, client codex 0.174.0)`.
 - The form's input request is named `owner_approval` instead of `approve`; an answer given across the upgrade is asked
