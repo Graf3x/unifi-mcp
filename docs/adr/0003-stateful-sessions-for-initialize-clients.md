@@ -118,8 +118,10 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   callers can do this; it is a known limit, accepted because every caller here is the owner's. An `initialize` that
   fails (for example with -32022, a revision the SDK refuses on a session) still leaves a session behind, which counts
   until it idles out.
-- **"Sends nothing" holds once the server has seen the request end.** The cut-stream guard and the console-queue check
-  act when the `tools/call` request is over or aborted on the server. A client or proxy that keeps reading a response
+- **"Sends nothing" holds once the server has seen the request end, and only until the write is handed to the HTTP
+  client.** The cut-stream guard and the console-queue check act when the `tools/call` request is over or aborted on
+  the server; a request that ends while the connection to the console opens, or later, no longer stops the write (see
+  the guard above). A client or proxy that keeps reading a response
   nobody will show (the form's stream dropped from view, but the connection still drained) keeps the request alive,
   and an approved answer then runs the write.
 - **A cut GET stream cannot be reopened.** The keep-alive stops an idle cut, but a GET stream lost any other way (a

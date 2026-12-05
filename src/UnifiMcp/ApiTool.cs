@@ -46,8 +46,9 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
         RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken)
     {
         var body = args.TryGetValue("body", out var b) ? b.GetRawText() : null;
-        // The HTTP request this call came in on. A write whose request ends before it reaches the console is not sent:
-        // nobody would see its result (the SDK's token for the call may outlive the request on a session).
+        // The HTTP request this call came in on. A write whose request ends before it is handed to the HTTP client is not
+        // sent: nobody would see its result (the SDK's token for the call may outlive the request on a session). One that
+        // ends after, while the connection to the console opens or once it has the write, no longer stops it.
         var requestEnded = request.Services?.GetService<IHttpContextAccessor>()?.HttpContext?.RequestAborted ?? CancellationToken.None;
         string? approval = null;
         string? path = null;
