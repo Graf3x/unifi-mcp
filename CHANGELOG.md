@@ -23,6 +23,12 @@ follow [Semantic Versioning](https://semver.org/).
   the bundle offline (pins, sources, safe paths, names and paths that hold still, no clash with the server's own tools,
   the manifest's lists) and runs in CI, `regenerate` and `readme` print or rewrite the generated parts.
 - `docs/adr/0002` records the decision.
+- Codex can write, with the owner's approval. A client that starts with the initialize handshake (Codex speaks
+  2025-06-18) gets an MCP session, and the confirmation form reaches it as `elicitation/create`; it used to be refused
+  every write. 2026-07-28 requests (Claude) stay stateless and get the form in the result as before. A session belongs
+  to the caller and listener that opened it, ends after 30 idle minutes (200 idle sessions at most) and on a restart,
+  after which the client gets 404 and starts a new one. `docs/adr/0003` records the decision.
+- `getting_started` says, when writes are on, whether the client asking can show the owner's form.
 - A daily check of the API documents (`.github/workflows/api-documents.yml`, 08:20 UTC or by hand). It compares the
   manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
   and keeps one issue labelled `api-documents` current, with a comment when the findings change. Only an issue carrying
@@ -45,7 +51,7 @@ follow [Semantic Versioning](https://semver.org/).
   moved in a list is no removal.
 - `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
   `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN` (or a file
-  named in `SMOKE_TOKEN_FILE`).
+  named in `SMOKE_TOKEN_FILE`). It carries the session its `initialize` opens and ends it with DELETE.
 - The owner's Fleet bundle runs it every half hour: `deploy/compose.yaml` turns on the LAN listener, published on the
   host's loopback only (`127.0.0.1:20742`) with a new `MCP_LAN_ACCESS_TOKEN` owner key, and `deploy/systemd/` has the
   timer, the service (the token as a systemd credential) and an alert that mails the owner when a run fails, at most
@@ -54,6 +60,26 @@ follow [Semantic Versioning](https://semver.org/).
   listen on that port and receive the token from the next run.
 
 ### Changed
+
+- The confirmation form has one field, `approve`, that the owner must tick. An accept without it (no content, `{}`, the
+  string `"true"`, `false`) sends nothing, so a client that answers forms on its own cannot approve a change. The model
+  is told the form came back without Approve ticked and to ask the owner whether to try again, not that the owner
+  declined. Clients show it as a checkbox, Claude's included.
+- A form approved after the server has seen the call that showed it end (the client left, a proxy cut the stream)
+  sends nothing; the audit log says the request was gone. So does an approved write whose call ends while it waits for a turn at the
+  console. A held stream (the form's, and a session's GET stream) gets an SSE comment
+  every 25 seconds, inside Cloudflare's idle cut.
+- The audit line says which way the form went (`via mrtr` or `via elicit`) and the client's name and version, on the
+  confirm fallback and refusals too, e.g. `(approved by form via elicit, client codex 0.174.0)`.
+- The form's input request is named `owner_approval` instead of `approve`; an answer given across the upgrade is asked
+  again.
+- A form's answer opens only for the listener and caller it was shown to, and only on the way it went: an answer to a
+  form shown over MRTR is not taken on a session, nor on another listener for the same email. On a session each form
+  goes out under an id of its own, so an answer a client carries over from another session matches nothing.
+- On a session the form is asked once and withdrawn after 10 minutes without an answer; the call then ends, sending
+  nothing. An answer that cannot be read, or an error in place of one, also ends the call with a result that says
+  nothing was sent. A decline, a cancel or an accept without the tick is taken however late it comes, on both paths,
+  instead of showing the form again.
 
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four

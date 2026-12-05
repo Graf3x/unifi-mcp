@@ -121,6 +121,42 @@ public sealed class ConsoleTransportTests : IDisposable
         Assert.Empty(_fake.Requests);
     }
 
+    // untilSent has two guards, each tested alone here: the wait for a turn ends when it is cancelled, and a request
+    // that got its turn is checked once more just before it goes (SessionTests drives both through a session's write).
+    [Fact]
+    public async Task A_request_ended_while_it_waits_for_its_turn_stops_waiting_at_once_and_is_never_sent()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fake.Hold = r => r.Method == "GET" ? gate.Task : null;
+        var transport = new ConsoleTransport(Harness.NewSettings(_dir), _fake);
+        var busy = Enumerable.Range(0, ConsoleTransport.MaxInFlight).Select(_ => Get(transport)).ToList();
+        for (var i = 0; i < 100 && _fake.Requests.Count < ConsoleTransport.MaxInFlight; i++) await Task.Delay(20);
+        using var ended = new CancellationTokenSource();
+        var write = transport.SendAsync(HttpMethod.Post, "/x", "{}", default, ended.Token);
+
+        await ended.CancelAsync();
+        // Every turn is still taken, so only the wait itself can have stopped it.
+        await Assert.ThrowsAsync<UnifiNotSent>(() => write.WaitAsync(TimeSpan.FromSeconds(5)));
+        gate.SetResult();
+        await Task.WhenAll(busy);
+        Assert.DoesNotContain(_fake.Requests, r => r.Method == "POST");
+    }
+
+    [Fact]
+    public async Task A_request_ended_just_after_it_got_its_turn_is_never_sent()
+    {
+        using var ended = new CancellationTokenSource();
+        var transport = new ConsoleTransport(Harness.NewSettings(_dir), _fake) { TurnTaken = ended.Cancel };
+
+        await Assert.ThrowsAsync<UnifiNotSent>(() => transport.SendAsync(HttpMethod.Post, "/x", "{}", default, ended.Token));
+        Assert.Empty(_fake.Requests);
+        // The turn was given back.
+        _fake.Route("GET", "/v1/info", "{}");
+        transport.TurnTaken = null;
+        var all = await Task.WhenAll(Enumerable.Range(0, ConsoleTransport.MaxInFlight).Select(_ => Get(transport)));
+        Assert.All(all, r => Assert.True(r.Ok));
+    }
+
     [Fact]
     public async Task The_key_goes_in_a_header_to_the_console_over_https()
     {

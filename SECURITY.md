@@ -53,10 +53,13 @@ unless you prefer otherwise.
   reaches it through the tunnel or the tailnet.
 - Certificate checks being skipped or weakened.
 - Writes happening without `UNIFI_ALLOW_WRITES=true` and the owner's approval on the confirmation form. A write the model
-  approved for itself is a vulnerability, and so is a form that leaves out part of the change it sends. The one exception
+  approved for itself is a vulnerability, and so is a form that leaves out part of the change it sends, or a change
+  sent on an answer whose `approve` is not the JSON `true`. The one exception
   is the owner's own choice: with `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, a client that cannot show the form writes on a
   matching `confirm`, which the model sets. That is documented as the model approving its own writes; it is not a
   vulnerability, but a `confirm` write without that setting is.
+- An MCP session opened on one listener, or by one caller, being used from another (beyond what the ADR 0003 notes
+  for a shared token).
 - A write tool the owner left out of `UNIFI_WRITE_TOOLS`, when it is set, being listed or run, or a name in it that
   matches more than the one tool it names exactly.
 
