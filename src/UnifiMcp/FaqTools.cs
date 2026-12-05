@@ -328,14 +328,23 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     }
 
     /// <summary>
-    /// An additional subnet, "a.b.c.d/nn": IPv4, prefix 1 to 32, host bits allowed (the field holds host subnets, like
-    /// hostIpAddress, and <see cref="IPNetwork.TryParse(string, out IPNetwork)"/> would reject "198.51.100.1/24"). The API
-    /// documents give no format, so anything else is skipped rather than failing the network.
+    /// An additional subnet, "a.b.c.d/nn" or "a.b.c.d/255.255.255.0": IPv4, prefix 1 to 32, host bits allowed (the field
+    /// holds host subnets, like hostIpAddress, and <see cref="IPNetwork.TryParse(string, out IPNetwork)"/> would reject
+    /// "198.51.100.1/24"). The API documents give no format, so anything else is skipped rather than failing the network.
     /// </summary>
     private static (IPAddress, int)? ParseSubnet(string? text) =>
-        text?.Split('/') is [var address, var bits] && ToUInt(address) is not null && int.TryParse(bits, out var prefix) && prefix is >= 1 and <= 32
+        text?.Split('/') is [var address, var bits] && ToUInt(address) is not null && Prefix(bits) is { } prefix
             ? (IPAddress.Parse(address), prefix)
             : null;
+
+    /// <summary>A prefix length 1 to 32, written as a number or as a contiguous dotted mask.</summary>
+    private static int? Prefix(string bits)
+    {
+        if (int.TryParse(bits, out var n)) return n is >= 1 and <= 32 ? n : null;
+        if (!bits.Contains('.') || ToUInt(bits) is not { } mask) return null;
+        var length = System.Numerics.BitOperations.PopCount(mask);
+        return length >= 1 && mask == uint.MaxValue << (32 - length) ? length : null;
+    }
 
     private static uint? ToUInt(string? ip)
     {

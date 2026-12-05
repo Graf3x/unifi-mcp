@@ -457,7 +457,7 @@ public class FaqTests
     public async Task A_malformed_additional_subnet_is_ignored_and_the_rest_still_match()
     {
         await using var h = await Harness.StartAsync();
-        SeedOffice(h.Unifi, "garbage", "10.0.0.0", "10.0.0.0/40", "10.0.0.0/0", "fe80::1/64", "198.51.100.1/24");
+        SeedOffice(h.Unifi, "garbage", "10.0.0.0", "10.0.0.0/40", "10.0.0.0/0", "10.0.0.0/255.0.255.0", "10.0.0.0/0.0.0.0", "fe80::1/64", "198.51.100.1/24");
         var (text, isError) = await h.CallAsync("who_is_on_network_faq");
         Assert.False(isError, text);
         Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
@@ -465,6 +465,17 @@ public class FaqTests
         Assert.True(unmatched > 0, text);
         Assert.Contains("Camera", text[unmatched..]);
         Assert.DoesNotContain("Desk", text[unmatched..]);
+    }
+
+    [Fact]
+    public async Task An_additional_subnet_written_with_a_dotted_mask_counts_too()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/255.255.255.0");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq", new() { ["network"] = "Office" });
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
+        Assert.Contains("Printer", text);
     }
 
     [Fact]
