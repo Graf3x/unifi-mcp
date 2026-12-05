@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.AspNetCore.Authentication;
 using ModelContextProtocol.Server;
 
@@ -35,9 +36,12 @@ public static class McpHost
     /// the host has started. Null logs none.</param>
     /// <param name="startup">The console's version as read once at startup (<see cref="ConsoleVersion.ReadAtStartupAsync"/>),
     /// which chooses the API document; null builds on the default document, as when the console could not be read.</param>
+    /// <param name="sessionMode">SPIKE: how the HTTP transport tracks sessions. Null takes <see cref="SpikeDefaultSessionMode"/>.</param>
+    /// <param name="sseKeepAlive">SPIKE: write an SSE comment on a held /mcp POST stream idle this long. Null takes
+    /// <see cref="SpikeDefaultKeepAlive"/>; <see cref="TimeSpan.Zero"/> turns it off.</param>
     public static WebApplication Build(Settings settings, HttpMessageHandler? unifi = null, Action<WebApplicationBuilder>? configure = null,
         Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null,
-        ConsoleReading? startup = null)
+        ConsoleReading? startup = null, HttpServerSessionMode? sessionMode = null, TimeSpan? sseKeepAlive = null)
     {
         // First, so a bad UNIFI_API_DOCUMENT, or a name in UNIFI_WRITE_TOOLS that is no write tool, stops startup before
         // anything is built. The document chosen here gives the tool list and the write tools for the life of the process.
@@ -112,7 +116,15 @@ public static class McpHost
                 };
                 o.ServerInstructions = Instructions(boot.Document.Version);
             })
-            .WithHttpTransport(o => o.Stateless = true)
+            .WithHttpTransport(o =>
+            {
+                o.SessionMode = sessionMode ?? SpikeDefaultSessionMode;
+                // Stateful sessions only (initialize-handshake clients); a 2026-07-28 request never has one.
+#pragma warning disable MCP9006 // The stateful options are marked as a back-compat escape hatch, which is what they are here.
+                o.IdleTimeout = SpikeIdleTimeout;
+                o.MaxIdleSessionCount = SpikeMaxIdleSessions;
+#pragma warning restore MCP9006
+            })
             // Who ran which tool, for every tool; arguments are never logged.
             .WithRequestFilters(f => f.AddCallToolFilter(Audit.Calls))
             .WithTools<GuideTools>()
@@ -149,6 +161,8 @@ public static class McpHost
             ctx.Response.Headers[HealthListenerHeader] = ctx.ListenerOf().ToString().ToLowerInvariant();
             return "ok";
         }).AllowAnonymous();
+        if ((sseKeepAlive ?? SpikeDefaultKeepAlive) is { } keepAlive && keepAlive > TimeSpan.Zero)
+            SseKeepAliveStream.Use(app, keepAlive);
         app.MapMcp("/mcp").RequireAuthorization("unifi");
         ConnectorHosting.MapConnector(app);
         SetupPage.Map(app);
@@ -239,6 +253,23 @@ public static class McpHost
     }
 
     private const string UnifiCallerScheme = "UnifiCaller";
+
+    /// <summary>
+    /// SPIKE: the session mode when <see cref="Build"/> is given none. SPIKE_MCP_SESSION_MODE (Stateless, Stateful or
+    /// StatefulForInitializeClients) overrides it, so the whole test suite can run under another mode.
+    /// </summary>
+    internal static HttpServerSessionMode SpikeDefaultSessionMode { get; } =
+        Enum.TryParse<HttpServerSessionMode>(Environment.GetEnvironmentVariable("SPIKE_MCP_SESSION_MODE"), out var mode) ? mode : HttpServerSessionMode.Stateless;
+
+    /// <summary>SPIKE: the keep-alive when <see cref="Build"/> is given none; SPIKE_MCP_SSE_KEEPALIVE_SECONDS sets it. Off by default.</summary>
+    internal static TimeSpan? SpikeDefaultKeepAlive { get; } =
+        int.TryParse(Environment.GetEnvironmentVariable("SPIKE_MCP_SSE_KEEPALIVE_SECONDS"), out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
+
+    /// <summary>SPIKE: a session nobody has used for this long is dropped (SDK default 2 hours).</summary>
+    internal static readonly TimeSpan SpikeIdleTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>SPIKE: the most idle sessions kept (SDK default 10,000); past it the oldest idle ones are dropped.</summary>
+    internal const int SpikeMaxIdleSessions = 100;
 
     /// <summary>Both sockets in production. A TCP Listen is the development setup: only URLs are bound then, never a unix socket.</summary>
     private static void ConfigureListener(WebApplicationBuilder builder, Settings settings, UnixConnections unixConnections)

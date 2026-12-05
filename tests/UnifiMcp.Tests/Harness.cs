@@ -96,7 +96,8 @@ public sealed class Harness : IAsyncDisposable
     /// <param name="apiDocument">UNIFI_API_DOCUMENT.</param>
     public static async Task<Harness> StartAsync(bool writes = false, bool key = true, bool pin = true, string? login = Login,
         Func<HttpContext, Listener>? listenerOf = null, Action<WebApplicationBuilder>? configure = null, bool confirmFallback = false,
-        IReadOnlyList<string>? writeTools = null, string? console = null, string apiDocument = BundledDocuments.Auto)
+        IReadOnlyList<string>? writeTools = null, string? console = null, string apiDocument = BundledDocuments.Auto,
+        ModelContextProtocol.AspNetCore.HttpServerSessionMode? sessionMode = null, TimeSpan? sseKeepAlive = null)
     {
         var h = new Harness();
         var startup = console is null ? null : new ConsoleReading(200, console, null, null);
@@ -106,7 +107,7 @@ public sealed class Harness : IAsyncDisposable
             b.Logging.AddProvider(h.Logs);
             b.Logging.AddFilter("UnifiMcp.Audit", LogLevel.Debug);
             configure?.Invoke(b);
-        }, listenerOf ?? (_ => Listener.Tailnet), startup: startup);
+        }, listenerOf ?? (_ => Listener.Tailnet), startup: startup, sessionMode: sessionMode, sseKeepAlive: sseKeepAlive);
         await h.App.StartAsync();
         h.Http = h.App.GetTestClient();
         if (login is not null) h.Http.DefaultRequestHeaders.Add(CallerPolicy.LoginHeader, login);

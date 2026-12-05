@@ -124,7 +124,10 @@ public sealed class TailscaleServeAuthHandler(
         if (decision == CallerDecision.DenyNoIdentity) return Task.FromResult(AuthenticateResult.NoResult());
         if (decision != CallerDecision.Allow) return Task.FromResult(AuthenticateResult.Fail(decision.ToString()));
 
-        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, login.Trim())], SchemeName);
+        // SPIKE: stateful MCP sessions bind to the first of NameIdentifier, sub or Upn (type, value and issuer), and refuse
+        // a principal with none (403). The issuer names the listener, so a session minted here never matches another one's.
+        var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, login.Trim()),
+            new Claim(ClaimTypes.NameIdentifier, login.Trim(), ClaimValueTypes.String, "tailnet")], SchemeName);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }
 
