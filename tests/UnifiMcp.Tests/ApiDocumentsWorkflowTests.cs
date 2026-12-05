@@ -87,7 +87,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     /// <param name="marked">Whether that issue's body carries the check's marker, as one the check opened does.</param>
     /// <param name="refused">Whether the script should refuse the output folder and exit non-zero.</param>
     private List<string> Issue(string output, string number = "", string state = "OPEN", string previous = "none", string fail = "",
-        bool marked = true, bool refused = false)
+        bool marked = true, bool refused = false, bool crlf = false)
     {
         var bash = Bash();
         var bin = Path.Combine(_dir, "bin");
@@ -102,8 +102,10 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
                 case "$*" in
                   *state*) printf '%s\n' "$FAKE_STATE" ;;
                   *body*)
-                    if [ "$FAKE_MARKED" = true ]; then printf '%s\n' "$FAKE_MARKER"; fi
-                    printf 'Old body.\n\nFindings: `%s`\n' "$FAKE_PREVIOUS" ;;
+                    {
+                      if [ "$FAKE_MARKED" = true ]; then printf '%s\n' "$FAKE_MARKER"; fi
+                      printf 'Old body.\n\nFindings: `%s`\n' "$FAKE_PREVIOUS"
+                    } | if [ "$FAKE_CRLF" = true ]; then sed 's/$/\r/'; else cat; fi ;;
                 esac ;;
             esac
             """.Replace("\r\n", "\n"));
@@ -128,6 +130,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         start.Environment["FAKE_FAIL"] = fail;
         start.Environment["FAKE_MARKED"] = marked ? "true" : "false";
         start.Environment["FAKE_MARKER"] = ApiDocumentsTool.DriftReport.Marker;
+        start.Environment["FAKE_CRLF"] = crlf ? "true" : "false";
         using var p = Process.Start(start)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEnd();
@@ -245,6 +248,13 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     public void A_labelled_issue_with_the_marker_is_the_one_kept_current()
     {
         var writes = Writes(Issue(Output("0123456789abcdef", 2, false), number: "7", previous: "0123456789abcdef")).ToList();
+        Assert.Equal(["issue edit 7 --remove-label security", "issue edit 7 --body-file OUT/body.md"], writes);
+    }
+
+    [Fact]
+    public void A_marked_body_edited_in_the_browser_with_crlf_line_endings_is_still_the_one_kept_current()
+    {
+        var writes = Writes(Issue(Output("0123456789abcdef", 2, false), number: "7", previous: "0123456789abcdef", crlf: true)).ToList();
         Assert.Equal(["issue edit 7 --remove-label security", "issue edit 7 --body-file OUT/body.md"], writes);
     }
 

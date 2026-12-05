@@ -48,7 +48,10 @@ public static class Structure
             .Select(m => string.Join('/', parts[..3].Append(m.Key).Concat(parts[3..])));
     }
 
-    /// <summary>Every prose text (description, summary, title), by place.</summary>
+    /// <summary>
+    /// Every prose text (description, summary, title), by place. Unlike enums, the branches of an allOf, oneOf or anyOf keep
+    /// their positions: two branches' descriptions are two texts, not one the last overwrites.
+    /// </summary>
     public static Dictionary<string, string> Prose(JsonObject document)
     {
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -56,7 +59,7 @@ public static class Structure
         {
             if (ProseKeys.Contains(key) && value is JsonValue v && v.GetValueKind() == JsonValueKind.String)
                 found[pointer + "/" + Escape(key)] = v.GetValue<string>();
-        });
+        }, shareBranches: false);
         return found;
     }
 
@@ -193,7 +196,8 @@ public static class Structure
     /// position in a list that a document may reorder or grow: a parameter is "in:name" (a reference keeps its index), and
     /// the parts of allOf, oneOf and anyOf share their keyword's pointer.
     /// </summary>
-    private static void Walk(JsonObject document, Action<string, JsonObject> visitObject, Action<string, string, JsonNode?> visitKeyword)
+    private static void Walk(JsonObject document, Action<string, JsonObject> visitObject, Action<string, string, JsonNode?> visitKeyword,
+        bool shareBranches = true)
     {
         Visit(document["paths"], "/paths", names: true);
         Visit(document["components"], "/components", names: false);
@@ -218,7 +222,7 @@ public static class Structure
                         {
                             "parameters" when pointer.StartsWith("/paths/", StringComparison.Ordinal) && a[i] is JsonObject p && ParameterSegment(p) is { } segment
                                 => $"{pointer}/{segment}",
-                            "allOf" or "oneOf" or "anyOf" => pointer,
+                            "allOf" or "oneOf" or "anyOf" when shareBranches => pointer,
                             _ => $"{pointer}/{i}",
                         }, names: false);
                     break;

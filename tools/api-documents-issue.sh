@@ -52,7 +52,8 @@ number=
 body=
 for candidate in $candidates; do
   [[ $candidate =~ ^[0-9]+$ ]] || continue
-  body=$(gh issue view "$candidate" --json body --jq .body)
+  # A body edited in the browser comes back with CRLF line endings; the marker must still be a whole line.
+  body=$(gh issue view "$candidate" --json body --jq .body | tr -d '\r')
   if grep -qxF -- "$marker" <<<"$body"; then number=$candidate; break; fi
 done
 if [ -z "$number" ]; then

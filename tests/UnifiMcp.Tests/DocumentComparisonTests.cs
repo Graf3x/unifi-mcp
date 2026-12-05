@@ -269,4 +269,19 @@ public sealed class DocumentComparisonTests
         var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
         Assert.Empty(c.EnumValuesRemoved);
     }
+
+    [Fact]
+    public void A_changed_description_in_one_branch_of_several_is_a_prose_change()
+    {
+        // Branches keep their positions for prose: the first branch's text is not hidden behind the last one's.
+        static void Branches(JsonObject d, string first) =>
+            Schema(d, "NetworkCreate")["oneOf"] = JsonNode.Parse($$"""
+                [ { "description": "{{first}}" }, { "description": "Second." } ]
+                """);
+        var (older, newer) = (Base(), Base());
+        Branches(older, "First.");
+        Branches(newer, "First, reworded.");
+        var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
+        Assert.Equal(1, c.Prose.Changed);
+    }
 }

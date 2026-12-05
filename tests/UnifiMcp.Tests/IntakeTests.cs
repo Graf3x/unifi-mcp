@@ -524,6 +524,9 @@ public sealed class IntakeTests : IDisposable
         Assert.Contains("10.0.4", text);
         Assert.Contains("Operations added: GET /v1/info (get_info)", text);
         Assert.Contains("Nothing was changed", text);
+        // The way on is by hand: add for the alias would map it straight back to this pinned copy.
+        Assert.Contains("document entry of its own by hand", text);
+        Assert.DoesNotContain("run add for it", text);
         Unchanged(before);
     }
 

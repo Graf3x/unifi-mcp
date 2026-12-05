@@ -78,9 +78,11 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
                 output.WriteLine($"Refused: the new copy has a different contract, and {version}.json also serves {string.Join(", ", aliases)}, "
                                  + "whose consoles would get it unchecked. Nothing was changed.");
                 foreach (var line in change.Lines()) output.WriteLine("  " + line);
-                output.WriteLine($"To go on, give {(aliases.Count == 1 ? "that version" : "each of those versions")} a document of its own first: "
-                                 + "take it out of manifest.json's versions and run add for it, which takes its own copy in (or maps it to "
-                                 + $"the copy with its contract) and runs verify. Then run add {version} again.");
+                // Not "run add for the alias": its copy has this pinned contract, so add would map it straight back, and an alias
+                // that is the oldest version cannot be added once it is out of the versions map. The way on is by hand.
+                output.WriteLine($"The pinned copy stays. To take the new one, first give {(aliases.Count == 1 ? "that version" : "each of those versions")} "
+                                 + "a document entry of its own by hand: its own copy in openapi/network, an entry in manifest.json's documents, "
+                                 + $"and itself as its value in versions. Then run regenerate and verify, and run add {version} again.");
                 return 1;
             }
             output.WriteLine("Taking it again.");
