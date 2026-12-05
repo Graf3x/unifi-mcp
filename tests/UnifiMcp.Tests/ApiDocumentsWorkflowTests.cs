@@ -73,7 +73,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     }
 
     /// <summary>Runs the script with a gh that logs each call and plays an issue (none when <paramref name="number"/> is empty).</summary>
-    private List<string> Issue(string output, string number = "", string state = "OPEN", string previous = "none")
+    private List<string> Issue(string output, string number = "", string state = "OPEN", string previous = "none", string fail = "")
     {
         var bash = Bash();
         var bin = Path.Combine(_dir, "bin");
@@ -81,6 +81,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         File.WriteAllText(Path.Combine(bin, "gh"), """
             #!/usr/bin/env bash
             printf '%s\n' "$*" >> "$FAKE_LOG"
+            if [ -n "$FAKE_FAIL" ] && [ "$1 $2" = "$FAKE_FAIL" ]; then exit 1; fi
             case "$1 $2" in
               "issue list") printf '%s\n' "$FAKE_NUMBER" ;;
               "issue view")
@@ -108,11 +109,12 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         start.Environment["FAKE_NUMBER"] = number;
         start.Environment["FAKE_STATE"] = state;
         start.Environment["FAKE_PREVIOUS"] = previous;
+        start.Environment["FAKE_FAIL"] = fail;
         using var p = Process.Start(start)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEnd();
         p.WaitForExit();
-        Assert.True(p.ExitCode == 0, stderr + stdout.Result);
+        Assert.True(fail.Length > 0 ? p.ExitCode != 0 : p.ExitCode == 0, stderr + stdout.Result);
         return File.ReadAllLines(log).Where(l => l.Length > 0).Select(l => l.Replace(output.Replace('\\', '/'), "OUT")).ToList();
     }
 
@@ -178,6 +180,25 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         Assert.Contains("issue reopen 7", back);
         // An issue the owner closed while the findings stayed the same stays closed.
         Assert.DoesNotContain("issue reopen 7", Writes(Issue(Output("0123456789abcdef", 1, false), number: "7", state: "CLOSED", previous: "0123456789abcdef")));
+    }
+
+    [Theory]
+    [InlineData("issue comment", "OPEN", 0)]
+    [InlineData("issue close", "OPEN", 0)]
+    [InlineData("issue reopen", "CLOSED", 1)]
+    public void A_failed_comment_or_state_change_leaves_the_old_fingerprint_for_the_next_run(string fail, string state, int count)
+    {
+        // The body holds the fingerprint. Written first, it would make the next run think the change was already handled.
+        var writes = Writes(Issue(Output(count == 0 ? "none" : "fedcba9876543210", count, false), number: "7", state: state,
+            previous: "0123456789abcdef", fail: fail)).ToList();
+        Assert.DoesNotContain("issue edit 7 --body-file OUT/body.md", writes);
+    }
+
+    [Fact]
+    public void Changed_findings_write_the_body_after_the_comment()
+    {
+        var writes = Writes(Issue(Output("fedcba9876543210", 3, false), number: "7", previous: "0123456789abcdef")).ToList();
+        Assert.True(writes.IndexOf("issue comment 7 --body-file OUT/comment.md") < writes.IndexOf("issue edit 7 --body-file OUT/body.md"));
     }
 
     [Fact]

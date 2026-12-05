@@ -45,7 +45,6 @@ fi
 state=$(gh issue view "$number" --json state --jq .state)
 previous=$(gh issue view "$number" --json body --jq .body | sed -n 's/^Findings: `\([0-9a-fnoe]*\)`$/\1/p' | tail -n 1)
 
-gh issue edit "$number" --body-file "$dir/body.md"
 if [ "$security" = true ]; then
   gh issue edit "$number" --add-label security
 else
@@ -53,13 +52,17 @@ else
 fi
 
 if [ "$fingerprint" = "$previous" ]; then
+  gh issue edit "$number" --body-file "$dir/body.md"
   echo "issue: #$number is current; the findings did not change"
   exit 0
 fi
+# The body carries the fingerprint, so it is written last: if the comment or the state change fails, the next run
+# still sees the old fingerprint and tries again.
 gh issue comment "$number" --body-file "$dir/comment.md"
 if [ "$count" -eq 0 ] && [ "$state" = OPEN ]; then
   gh issue close "$number"
 elif [ "$count" -gt 0 ] && [ "$state" = CLOSED ]; then
   gh issue reopen "$number"
 fi
+gh issue edit "$number" --body-file "$dir/body.md"
 echo "issue: #$number updated; the findings changed ($previous -> $fingerprint)"
