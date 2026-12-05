@@ -2,6 +2,8 @@
 # Checks, on a Linux host with Docker, that a tunnel Compose file keeps the tunnel container away from the tailnet socket:
 #   - the public socket answers through the tunnel container's mount;
 #   - the tunnel container can neither see nor open run/mcp.sock;
+#   - the tunnel container shares no network with the server and cannot open a TCP connection to its LAN listener
+#     (turned on here for both files), by name or by address, while that listener answers on the server's own network;
 #   - the host's tailnet route (what `tailscale serve` uses) answers, and again after a restart and after a hard kill
 #     (which leaves stale sockets behind for the server to clear).
 #
@@ -48,6 +50,10 @@ services:
       dockerfile: Dockerfile
     pull_policy: build
     ports: !reset []
+    # The LAN listener on, in both files, so the TCP check below has something to fail to reach.
+    environment:
+      MCP_LAN_LISTEN: http://0.0.0.0:7420
+      MCP_LAN_ACCESS_TOKEN: synthetic-lan-token-0123456789abcdef0123
   cloudflared:
     image: curlimages/curl:8.11.1
     entrypoint: ["sleep"]
@@ -97,6 +103,29 @@ for path in /run/unifi-mcp/mcp.sock "$work/run/mcp.sock"; do
   fi
 done
 pass "the tunnel container cannot open the tailnet socket"
+
+# Networks: the tunnel container's and the server's never overlap.
+networks_of() { docker inspect -f '{{range $name, $network := .NetworkSettings.Networks}}{{$name}} {{end}}' "$(compose ps -q "$1")"; }
+server_networks=$(networks_of unifi-mcp)
+tunnel_networks=$(networks_of cloudflared)
+[ -n "$server_networks" ] && [ -n "$tunnel_networks" ] || fail "could not read the containers' networks"
+for network in $tunnel_networks; do
+  case " $server_networks " in *" $network "*) fail "the tunnel container shares the network $network with the server" ;; esac
+done
+pass "the tunnel container shares no network with the server"
+
+# The LAN listener answers on the server's own network (a throwaway curl container there), so the next check proves
+# something: the tunnel container reaches it neither by the service's name nor by any of the server's addresses.
+http_code() { "$@" -s -o /dev/null -w '%{http_code}' --max-time 5 2>/dev/null || true; }
+code=$(http_code docker run --rm --network "${server_networks%% *}" curlimages/curl:8.11.1 http://unifi-mcp:7420/healthz)
+[ -n "$code" ] && [ "$code" != 000 ] || fail "the LAN listener did not answer on the server's own network (HTTP '$code')"
+pass "the LAN listener answers on the server's own network (HTTP $code)"
+server_addresses=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$(compose ps -q unifi-mcp)")
+for target in unifi-mcp $server_addresses; do
+  code=$(http_code compose exec -T cloudflared curl "http://$target:7420/healthz")
+  [ "$code" = 000 ] || fail "the tunnel container reached the LAN listener at $target:7420 (HTTP '$code')"
+done
+pass "the tunnel container cannot open a TCP connection to the server's LAN listener"
 
 compose restart unifi-mcp
 wait_for_server "after a restart"

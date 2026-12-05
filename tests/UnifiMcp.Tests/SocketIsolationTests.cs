@@ -44,6 +44,21 @@ public sealed class SocketIsolationTests : IDisposable
         Assert.DoesNotContain("MCP_PUBLIC_LISTEN", compose);
     }
 
+    [Theory]
+    [InlineData("docker-compose.yml")]
+    [InlineData("deploy/compose.yaml")]
+    public void The_tunnel_container_shares_no_network_with_the_server(string file)
+    {
+        // On one network the sidecar could open the server's TCP listeners (the LAN listener on 7420, the setup page),
+        // which the socket folders alone do not keep from it. Each has a network of its own; both keep their way out.
+        var compose = File.ReadAllText(Path.Combine(RepoRoot(), file)).Replace("\r\n", "\n");
+        Assert.Equal(["tunnel"], Listed(compose, "cloudflared", "networks"));
+        Assert.Equal(["default"], Listed(compose, "unifi-mcp", "networks"));
+        Assert.Matches(@"(?m)^networks:\n  tunnel:", compose);
+        Assert.DoesNotContain("external:", compose);
+        Assert.DoesNotContain("internal: true", compose);
+    }
+
     [Fact]
     public void The_setup_guides_route_the_tunnel_to_the_public_folder()
     {
@@ -95,7 +110,10 @@ public sealed class SocketIsolationTests : IDisposable
     }
 
     /// <summary>The list items under one service's <c>volumes:</c>, in a Compose file indented the way this repo's are.</summary>
-    private static List<string> Volumes(string compose, string service)
+    private static List<string> Volumes(string compose, string service) => Listed(compose, service, "volumes");
+
+    /// <summary>The items of one list key (volumes, networks) in a service's block.</summary>
+    private static List<string> Listed(string compose, string service, string key)
     {
         var lines = compose.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
         var start = lines.IndexOf($"  {service}:");
@@ -107,7 +125,7 @@ public sealed class SocketIsolationTests : IDisposable
             var text = line.Trim();
             if (text.Length == 0 || text.StartsWith('#')) continue;
             if (!line.StartsWith("   ", StringComparison.Ordinal)) break; // the next service, or a top-level key
-            if (!line.StartsWith("     ", StringComparison.Ordinal)) inVolumes = text == "volumes:";
+            if (!line.StartsWith("     ", StringComparison.Ordinal)) inVolumes = text == key + ":";
             else if (inVolumes && text.StartsWith("- ", StringComparison.Ordinal)) volumes.Add(text[2..].Trim());
         }
         return volumes;

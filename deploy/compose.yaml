@@ -2,7 +2,9 @@
 # scheduled smoke check in deploy/systemd; nothing off the host reaches it. The tailnet side listens on ./run/mcp.sock,
 # reached through `tailscale serve` on the host; the public
 # side listens on ./run-public/public.sock, reached only by the cloudflared sidecar (route unifi.example.com ->
-# unix:/run/unifi-mcp-public/public.sock). The sidecar mounts ./run-public only, so it never sees the tailnet socket.
+# unix:/run/unifi-mcp-public/public.sock). The sidecar mounts ./run-public only, so it never sees the tailnet socket,
+# and it is on a network of its own (tunnel), so it cannot open the server's TCP port either: the two share the socket
+# folder and nothing else. Both networks keep their way out.
 # The public hostname below is a placeholder: set MCP_PUBLIC_BASE_URL to your real host when deploying.
 # Owner-supplied files live in ./config (see README). Write tools are on (UNIFI_ALLOW_WRITES); each still needs your approval.
 # Owner keys (fleet-key, declared in fleet.yaml): UNIFI_API_KEY, UNIFI_CERT_SHA256, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, UNIFI_MCP_TUNNEL_TOKEN,
@@ -39,6 +41,8 @@ services:
       - ./data:/data
     ports:
       - "127.0.0.1:20742:7420"
+    networks:
+      - default
 
   cloudflared:
     # Tag and multi-arch index digest; Dependabot (docker-compose) moves both together.
@@ -51,5 +55,11 @@ services:
       TUNNEL_TOKEN: ${UNIFI_MCP_TUNNEL_TOKEN}
     volumes:
       - ./run-public:/run/unifi-mcp-public
+    # Not the server's network: the LAN listener's port is out of its reach.
+    networks:
+      - tunnel
     depends_on:
       - unifi-mcp
+
+networks:
+  tunnel:

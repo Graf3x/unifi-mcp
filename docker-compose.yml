@@ -8,6 +8,8 @@
 #                           below, which mounts this folder and nothing else;
 #   run/mcp.sock            optional tailnet access through `tailscale serve` on the host (see README). The sidecar never
 #                           sees it: this socket trusts the login its caller names, so only the host may reach it.
+# The sidecar is also on a network of its own (tunnel), so it cannot open the server's TCP ports (the LAN listener, the
+# setup page) either: the two share the public socket's folder and nothing else. Both networks keep their way out.
 # Optionally also a token-only LAN listener on port 7420 (README, guide 4): uncomment its two lines below.
 # and serves the setup page on port 5198, published on the host's 127.0.0.1 only. Its link (with a key that changes on
 # every start) is in `docker compose logs unifi-mcp`. MCP_SETUP_PAGE=off in .env turns it off.
@@ -39,6 +41,8 @@ services:
       - ./data:/data
       - ./run:/run/unifi-mcp
       - ./run-public:/run/unifi-mcp-public
+    networks:
+      - default
 
   cloudflared:
     # Tag and multi-arch index digest; Dependabot (docker-compose) moves both together.
@@ -54,5 +58,11 @@ services:
     # unix:/run/unifi-mcp-public/public.sock.
     volumes:
       - ./run-public:/run/unifi-mcp-public
+    # Not the server's network: its TCP ports are out of the sidecar's reach.
+    networks:
+      - tunnel
     depends_on:
       - unifi-mcp
+
+networks:
+  tunnel:

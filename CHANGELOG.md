@@ -81,6 +81,11 @@ follow [Semantic Versioning](https://semver.org/).
 - cloudflared 2026.11.2 (from 2026.11.0), pinned by digest in `docker-compose.yml` and `deploy/compose.yaml`: dependency
   and base image updates and a fix to how a tunnel stream's protocol version is read; nothing breaking. Dependabot now
   watches the compose files too (the docker-compose ecosystem), so cloudflared moves in both in one pull request.
+- In `docker-compose.yml` and `deploy/compose.yaml` the `cloudflared` sidecar is on a network of its own (`tunnel`), so it
+  can no longer open the server's TCP ports (the LAN listener, which the Fleet bundle now turns on, and the setup page).
+  It shares only the public socket's folder with the server, as intended. `tests/compose/socket-isolation.sh` checks
+  that the tunnel container cannot reach the LAN listener by name or address while that listener answers on the
+  server's own network.
 
 ### Fixed
 

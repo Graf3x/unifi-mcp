@@ -104,6 +104,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   - `run/mcp.sock`, optional tailnet access: reached through `tailscale serve`, which stamps `Tailscale-User-Login`; the server
     checks it against an allow-list. The public socket ignores that header. The tunnel container mounts only
     `run-public`, so it can't reach this socket and send a login of its choosing.
+- In both Compose files the tunnel container is on a network of its own (`tunnel`), not the server's, so it can't open
+  the server's TCP ports either (the LAN listener, the setup page): the two share the public socket's folder and nothing
+  else. Both networks still reach the internet. `tests/compose/socket-isolation.sh` checks this on a running host.
 - At startup the server removes only a stale socket at either path. A file, a link or a socket someone still listens
   on is left alone and the server stops with a message naming the path; so does a second server on the same folders.
 - The LAN listener ([guide 4](#guide-4-claude-code-across-your-lan)) is off unless `MCP_LAN_LISTEN` is set. It serves only
