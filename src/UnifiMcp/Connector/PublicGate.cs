@@ -98,22 +98,26 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
 
     /// <summary>
     /// The host the caller asked for and the caller's address, from the headers the configured ingress sets and the client
-    /// can't. tailscaled sends Host: localhost to a unix: target and the real name in X-Forwarded-Host; it overwrites
-    /// X-Forwarded-For with the internet source and replaces any Tailscale-Funnel-Request a client sent with its own "?1"
-    /// (ipn/ipnlocal/serve.go). It passes CF-Connecting-IP through untouched, so under Funnel that header is the client's
-    /// own. Without the Funnel header (tailscale serve from the tailnet, an older tailscaled) nothing is vouched for: Host
-    /// stays localhost and the request gets 421. Cloudflare sets CF-Connecting-IP and passes a client's X-Forwarded-*
-    /// through, so on that route those mean nothing.
+    /// can't. Under Funnel, tailscaled's HTTP proxy (ipn/ipnlocal/serve.go, ReverseProxy in Rewrite mode) strips a
+    /// client's X-Forwarded-* and sets X-Forwarded-Host to the name asked for and X-Forwarded-For to the source on every
+    /// request it proxies, from the internet or from a tailnet device that reached the same name over MagicDNS; it sends
+    /// Host: localhost to a unix: target. So the host is X-Forwarded-Host and nothing else: a request without it did not
+    /// come through that proxy, and gets 421 whatever its Host says. Tailscale-Funnel-Request, which only internet
+    /// requests carry, gates nothing: a tailnet caller reaches only the public routes, and loses its login header on the
+    /// way in like anyone else. tailscaled passes CF-Connecting-IP through untouched, so under Funnel that header is the
+    /// client's own. Cloudflare sets CF-Connecting-IP and passes a client's X-Forwarded-* through, so on that route those
+    /// mean nothing.
     /// </summary>
     private (HostString Host, string Caller) Ingress(HttpRequest request)
     {
         if (!settings.PublicViaFunnel)
             return (request.Host, request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 and <= 64 } ip ? LogText.Clean(ip) : Unverified);
-        if (request.Headers["Tailscale-Funnel-Request"].ToString() != "?1")
-            return (request.Host, Unverified);
-        return (new HostString(request.Headers["X-Forwarded-Host"].ToString()),
-            System.Net.IPAddress.TryParse(request.Headers["X-Forwarded-For"].ToString(), out var address) ? address.ToString() : Unverified);
+        return (new HostString(request.Headers["X-Forwarded-Host"].ToString()), Address(request.Headers["X-Forwarded-For"].ToString()));
     }
+
+    /// <summary>One address, written canonically, or <see cref="Unverified"/> for anything else (a list, garbage, nothing).</summary>
+    private static string Address(string value) =>
+        System.Net.IPAddress.TryParse(value, out var address) ? address.ToString() : Unverified;
 
     private static bool HostMatches(HostString host, Uri baseUrl) =>
         string.Equals(host.Host, baseUrl.Host, StringComparison.OrdinalIgnoreCase)

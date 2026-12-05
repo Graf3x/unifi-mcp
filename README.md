@@ -375,7 +375,9 @@ connect again.
 #### Step 7: Add the connector in Claude
 
 In Claude: Settings, Connectors, Add custom connector, URL `https://unifi.example.com/mcp` (or your `ts.net` address
-with `/mcp`). Claude opens a sign-in page in your browser, and the server makes a one-time code as the page loads:
+with `/mcp`). Claude opens a sign-in page in your browser, and the server makes a one-time code as the page loads.
+With Funnel, that page also opens on a device that is on your tailnet: tailscaled forwards its request just as it does
+one from the internet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/code-sign-in-dark.svg">
@@ -706,9 +708,10 @@ every backup made under that key, and set a new key: every client signs in again
   every 30 seconds with `dotnet unifi-mcp.dll --healthcheck`; it tells whether the server is up, not whether it is
   configured (the setup page says that).
 - 421: the request reached the server under another hostname. `MCP_PUBLIC_BASE_URL` must match the tunnel's public
-  hostname exactly. With Funnel, a request from your tailnet (`tailscale serve`, or this machine reaching its own
-  ts.net name) also gets 421: only a request Funnel marks as coming from the internet is let in, so test from off
-  Tailscale.
+  hostname exactly. With Funnel, the server takes the name only from the `X-Forwarded-Host` header that tailscaled's
+  HTTP proxy sets, on requests from the internet and from your tailnet alike, so a request without it also gets 421.
+  Publish the socket in the HTTP form, `sudo tailscale funnel --bg unix:$PWD/run-public/public.sock`, not as a TCP
+  forward.
 - The tunnel never connects: the host may be blocked from Cloudflare on outbound port 7844.
 - Funnel: `sudo tailscale funnel status` shows what is published. The tunnel check fails with "reaches this server's
   tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at

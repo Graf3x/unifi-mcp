@@ -744,6 +744,22 @@ public sealed partial class OAuthFlowTests
     }
 
     [Fact]
+    public async Task Under_funnel_a_tailnet_request_without_the_marker_is_limited_per_forwarded_address()
+    {
+        // tailscaled sets X-Forwarded-For on every request it proxies, Funnel or tailnet; the marker gates nothing.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), "100.64.0.7", funnelHeader: false);
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "100.64.0.7", funnelHeader: false);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 100.64.0.7 on /oauth/register", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Under_funnel_an_unreadable_forwarded_address_shares_the_unverified_bucket()
     {
         await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);

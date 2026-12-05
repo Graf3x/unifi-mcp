@@ -51,12 +51,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 - The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
   real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
-  now takes the host from `X-Forwarded-Host`, but only on requests carrying Tailscale's `Tailscale-Funnel-Request: ?1`.
-  Anything else, such as a request over the tailnet, still gets 421, and the setup page's hint says so.
+  now takes the host from `X-Forwarded-Host` and nothing else: tailscaled's HTTP proxy strips a client's copy and sets
+  it on every request it proxies, from the internet or from a tailnet device that reached the name over MagicDNS (the
+  owner's browser signing in, the setup page's tunnel check run on the host). A request without it gets 421 whatever its
+  `Host` says, and the setup page's hint asks for the HTTP form of Funnel rather than a TCP forward.
+  `Tailscale-Funnel-Request` gates nothing.
 - Under Funnel, the OAuth rate limits apply per caller. They keyed only on `CF-Connecting-IP`, which Funnel never sets and
   passes through from the client, so callers either shared one bucket a stranger could drain or could forge a fresh one
-  per request. Under Funnel the address now comes from the `X-Forwarded-For` tailscaled sets; on the Cloudflare route it
-  still comes from `CF-Connecting-IP`. Callers neither ingress vouches for share one bucket, named "unverified" in the log.
+  per request. Under Funnel the address now comes from the `X-Forwarded-For` tailscaled sets, for tailnet and internet
+  requests alike; on the Cloudflare route it still comes from `CF-Connecting-IP`. Callers neither ingress vouches for
+  share one bucket, named "unverified" in the log.
 - The OAuth consent page no longer promises a preview and a separate confirmation for every change. With writes on, it
   says you approve each change on a confirmation form; with `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, it says an application
   that can't show the form approves its own changes, so nothing waits for your yes. Consents already granted keep the

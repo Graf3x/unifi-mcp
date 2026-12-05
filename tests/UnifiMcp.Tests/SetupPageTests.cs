@@ -535,9 +535,10 @@ public sealed partial class SetupPageTests
     }
 
     [Fact]
-    public async Task Under_funnel_a_421_names_the_tailnet_as_well_as_the_address()
+    public async Task Under_funnel_a_421_names_the_http_form_of_funnel_as_well_as_the_address()
     {
-        // The connector also answers 421 to a request Funnel didn't deliver, e.g. this machine's own over the tailnet.
+        // The connector takes the name from tailscaled's X-Forwarded-Host, so it also answers 421 to a request that did
+        // not come through Funnel's HTTP proxy, such as a TCP forward. A request over the tailnet is answered like any other.
         await using var s = await StartAsync(tweak: x => x with { PublicBaseUrl = new Uri("https://box.tail1234.ts.net") });
         await s.UnlockAsync();
         s.Outbound.Respond = _ => new HttpResponseMessage(HttpStatusCode.MisdirectedRequest) { Content = new StringContent("") };
@@ -545,7 +546,8 @@ public sealed partial class SetupPageTests
         Assert.Equal("Fail", check.GetProperty("status").GetString());
         var detail = check.GetProperty("detail").GetString();
         Assert.Contains("MCP_PUBLIC_BASE_URL", detail);
-        Assert.Contains("off Tailscale", detail);
+        Assert.Contains("tailscale funnel --bg unix:", detail);
+        Assert.DoesNotContain("over your tailnet", detail);
     }
 
     [Fact]

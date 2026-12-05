@@ -290,8 +290,9 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             var body = await r.Content.ReadAsStringAsync(ct);
             var host = pub.Host;
             var reached = funnel ? $"{host} reaches this server through Tailscale Funnel." : $"Cloudflare forwards {host} to this server.";
-            // This machine may reach a ts.net name over the tailnet (421, see below); a check from the internet is still the real one.
-            var offTailnet = funnel ? " This machine may reach a ts.net address over your tailnet, so check once from a phone off Wi-Fi and off Tailscale." : "";
+            // This machine may reach a ts.net name over the tailnet, which the connector answers too; only a check from the
+            // internet shows that Funnel itself works.
+            var offTailnet = funnel ? " This machine may reach a ts.net address over your tailnet, which doesn't prove Funnel works, so check once from a phone off Wi-Fi and off Tailscale." : "";
             if (status == 200 && body.Trim() == "ok")
             {
                 if (r.Headers.TryGetValues(McpHost.HealthListenerHeader, out var via) && via.FirstOrDefault() is { } listener && listener != "public")
@@ -312,8 +313,8 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             if (status == 421)
                 return new("tunnel", CheckStatus.Fail, "The request reached this server under another host name.",
                     funnel
-                        // Only a request Funnel marks as its own is taken at its forwarded name; one over the tailnet isn't.
-                        ? "MCP_PUBLIC_BASE_URL must match the public address exactly. If it does, this machine may have reached the address over your tailnet rather than through Funnel, which the connector refuses: check once from a phone off Wi-Fi and off Tailscale."
+                        // The name is taken from the X-Forwarded-Host that tailscaled's HTTP proxy sets, and from nothing else.
+                        ? "MCP_PUBLIC_BASE_URL must match the public address exactly. If it does, the request didn't come through Funnel's HTTP proxy, which names the address to the connector: publish the socket with tailscale funnel --bg unix:<this folder>/run-public/public.sock, not as a TCP forward."
                         : "MCP_PUBLIC_BASE_URL must match the public address exactly.", Tunnel);
             if (status == 530)
                 return new("tunnel", CheckStatus.Fail, "Cloudflare can't reach the tunnel.",
