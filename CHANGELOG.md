@@ -52,9 +52,33 @@ follow [Semantic Versioning](https://semver.org/).
   once in six hours per failure (`tools/smoke-alert.sh`). Set the key before deploying this release. Install the timer
   only on a host where no untrusted local user or process runs: while the container is stopped, anything local can
   listen on that port and receive the token from the next run.
+- A Codex section in the README, for the CLI, the IDE extension and the app, checked against Codex 0.174.0: `codex mcp
+  add` for the connector (then `codex mcp login unifi` to sign in again), the tailnet and a token
+  (`--bearer-token-env-var`), `http_headers` in `config.toml` for guide 1, `http_headers_helper` for an editor or app
+  that can't see the token's variable (with a way to store the token that keeps it out of shell history), and
+  `output_token_limit` as a guard on `call_read_operation`'s budget: the default already fits with OpenAI's catalog
+  models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says plainly that Codex reads
+  only for now: by default it connects on MCP 2025-06-18, and the server offers the approval form only on 2026-07-28,
+  so it refuses Codex's writes. It warns not to turn on Codex's under-development `mcp_2026_07_28` feature, under
+  which Codex in Full access accepts the form without showing it, and that with the confirm fallback on, Codex's
+  `approvals_reviewer = "auto_review"` leaves no person in the loop. It says this repository's marketplace brings
+  Codex the skill and not the server. `codex.config.toml.example` has the same blocks, and the README's guide table
+  has a row for Codex.
+- The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
+  server's own settings. It names the token's environment variable, never the token, with separate variables for
+  `MCP_ACCESS_TOKEN` (`UNIFI_MCP_TOKEN`) and the plain-HTTP LAN listener's token (`UNIFI_MCP_LAN_TOKEN`), and says
+  what happens to Codex's writes (refused, or approved by the model itself when the confirm fallback is on), with the
+  same warning about `mcp_2026_07_28`.
 
 ### Changed
 
+- The setup page and the sign-in pages no longer assume the client is Claude: the ports are "To clients", the checks
+  say "a client", and a failed Google sign-in says to go back to the application. The `getting-started` skill (the
+  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that Codex today
+  can't reach the approval form (it connects on MCP 2025-06-18 by default), so its writes are refused unless the owner
+  turned on the confirm fallback.
+- `ToolContractTests` holds every tool's Codex name, `mcp__unifi__<tool>`, to 64 characters of `[A-Za-z0-9_]`. That is
+  our own limit, tighter than Codex's 128, so no name is ever rewritten on its way to the model.
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four
   hotspot guest writes of 11.1.56 and later) stay off until named.
@@ -95,6 +119,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex reads this repository's Claude Code plugin marketplace too, and from it added a server at the literal address
+  `${user_config.url}` (and, from `unifi-token`, without the token). Each plugin now has a Codex manifest,
+  `.codex-plugin/plugin.json`, that brings the `getting-started` skill and no server; the server is added with
+  `codex mcp add`. `tools/release.sh` moves its version with the rest.
 - The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
   real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
   now takes the host from `X-Forwarded-Host` and nothing else: tailscaled's HTTP proxy strips a client's copy and sets

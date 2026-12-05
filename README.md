@@ -33,7 +33,8 @@ on your network next to one UniFi Network console, and it only reads unless you 
 It is built with .NET 10 and the official `ModelContextProtocol` SDK. It bundles 14 API documents, 10.0.162 to 11.1.58,
 in `openapi/network/`, and at startup uses the one that fits your console's version, or the newest official one,
 11.0.97, when it can't read it ([FAQ](#faq)). Claude Code can also connect directly, on the same machine, over your tailnet or across your
-LAN, and clients that send a fixed header can use an access token. Each release image must start healthy as a non-root
+LAN, and clients that send a fixed header can use an access token. OpenAI's Codex reads from it on the same routes
+([Codex](#codex-cli-ide-extension-and-app)). Each release image must start healthy as a non-root
 user on a read-only filesystem, on amd64 and arm64, before any tag points at it.
 
 <picture>
@@ -158,9 +159,12 @@ There are four ways to run it. Pick the one that matches where you use Claude; e
 | | [Guide 1: Quick local](#guide-1-quick-local-setup) | [Guide 2: claude.ai](#guide-2-claudeai-with-a-sign-in-code) | [Guide 3: Full](#guide-3-full-setup-with-google-sign-in) | [Guide 4: LAN](#guide-4-claude-code-across-your-lan) |
 |---|---|---|---|---|
 | Use it from | Claude Code on the same machine | claude.ai, Claude Desktop and the phone apps | Everything in guide 2, plus Claude Code anywhere on your tailnet | Claude Code on other machines on your network |
+| And for Codex | The CLI, IDE extension or app on the same machine | The CLI, IDE extension or app, signed in through the connector | The same, or over your tailnet | The CLI, IDE extension or app on other machines |
 | You need | The .NET 10 SDK | Docker Compose, and a domain on Cloudflare (free plan is fine) or a Tailscale account | Guide 2, plus a Google Cloud project and, optionally, Tailscale | Docker Compose |
 | You sign in with | A name you allow, sent as a header | A one-time code from the server's log | A Google account on an allow-list | A token you generate, sent as a header |
 | Reachable from the internet | No | Only through the tunnel or Funnel | Only through the tunnel or Funnel | Not if your router or firewall keeps port 7420 to the LAN: it is published on every host address |
+
+Codex (CLI, IDE extension and app) works with every guide, for reads only: see [Codex](#codex-cli-ide-extension-and-app).
 
 Placeholders used throughout: `192.168.1.1` is your console, `192.168.1.20` is the machine that runs the server,
 `unifi.example.com` is the hostname you pick, and `you@example.com` is your address.
@@ -545,6 +549,133 @@ restart Claude Code. With `unifi` on the connector's address, run `/mcp` and cho
 browser shows the same sign-in page as in Claude, and the code is on the setup page. Each release moves the plugins'
 version, so `/plugin update` picks up a new skill.
 
+Codex reads this marketplace too (`codex plugin marketplace add Graf3x/unifi-mcp`), but it has no form to ask for
+the address or keep a token, so in Codex each plugin brings only the `getting-started` skill. Add the server itself
+with `codex mcp add unifi --url <address>`, and for a token `--bearer-token-env-var <variable>` naming an
+environment variable that holds it; [Codex](#codex-cli-ide-extension-and-app) has every route.
+
+### Codex: CLI, IDE extension and app
+
+OpenAI's Codex reads from this server on every route above. The CLI, the IDE extension and the Codex app share one
+file, `~/.codex/config.toml`, so a server you add once is there in all three. This was checked against Codex 0.174.0.
+Codex changes quickly, and it ignores a key it doesn't know, or one in the wrong table, without a message (unless
+started with `--strict-config`). If a setting below seems to have no effect, compare it with that version's keys.
+
+**Codex reads only, for now.** By default Codex connects on MCP revision 2025-06-18, and the server offers the owner's
+approval form only to clients on revision 2026-07-28, so with writes on it refuses every write from Codex. A change that
+lets Codex show the form is in progress and will be reviewed before it lands. Until then, don't turn on
+`UNIFI_ALLOW_CONFIRM_FALLBACK` to get writes in Codex: it would let the model approve its own writes, on every client
+that can't show the form. Codex's `approvals_reviewer = "auto_review"` would take away the last person in that
+loop: it hands Codex's own prompt before a tool that changes something to an AI reviewer instead of you. It doesn't
+touch the server's approval form, which Codex still shows you.
+
+**Don't turn on Codex's `mcp_2026_07_28` feature for this server.** It is under development and off by default. With
+`[features] mcp_2026_07_28 = true`, Codex connects on 2026-07-28 and reaches the approval form. In Full access
+(approval `never` with full disk access, or no sandbox) Codex then accepts the form without showing it, so writes run
+unseen.
+
+**This repository's plugin marketplace brings Codex the skill, not the server.** `codex plugin marketplace add
+Graf3x/unifi-mcp` and `codex plugin add unifi@unifi-mcp` (or `unifi-token@unifi-mcp`) give Codex the `getting-started`
+skill, which has it check the connection first and pick the right tool. Codex plugins can't ask for an address or a
+token, so they add no server: add it with one of the routes below.
+
+Each route adds the server as `unifi`, and `codex mcp add` replaces a server of the same name, so use the one for how
+you reach the server.
+
+**The connector (guides 2 and 3).** In a terminal:
+
+```sh
+codex mcp add unifi --url https://unifi.example.com/mcp
+```
+
+Codex finds the sign-in page and opens it in your browser: enter the code from the setup page (guide 2) or sign in with
+Google (guide 3), and approve. The consent page names Codex as an application published by chatgpt.com, where OpenAI
+hosts Codex's client document, and `/connections` lists it the same way. `codex mcp login unifi` signs in again later.
+The same in `config.toml`:
+
+```toml
+[mcp_servers.unifi]
+url = "https://unifi.example.com/mcp"
+```
+
+**The tailnet (guide 3, step 4).** `tailscale serve` names the caller, so no sign-in or token is needed. Publish the
+socket on the host once, as for Claude Code, then add the server:
+
+```sh
+sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock
+codex mcp add unifi --url https://<machine>.<tailnet>.ts.net:7420/mcp
+```
+
+**On the same machine (guide 1).** The server needs the login header, and `codex mcp add` can't set a header, so add it
+in `config.toml`, with a name from `MCP_ALLOWED_LOGINS`:
+
+```toml
+[mcp_servers.unifi]
+url = "http://127.0.0.1:5199/mcp"
+http_headers = { "Tailscale-User-Login" = "me" }
+```
+
+**A token (guide 4's LAN listener, or `MCP_ACCESS_TOKEN`).** Codex reads the token from an environment variable you
+name, so the token itself stays out of `config.toml`. Use a different variable for each token: the LAN listener is
+plain HTTP, so never put `MCP_ACCESS_TOKEN` in the LAN's variable. For the LAN listener:
+
+```sh
+codex mcp add unifi --url http://192.168.1.20:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN
+```
+
+That writes `bearer_token_env_var = "UNIFI_MCP_LAN_TOKEN"` under `[mcp_servers.unifi]`. For the connector's address
+with `MCP_ACCESS_TOKEN`:
+
+```sh
+codex mcp add unifi --url https://unifi.example.com/mcp --bearer-token-env-var UNIFI_MCP_TOKEN
+```
+
+With a token variable named, Codex doesn't try to sign in. The variable must be set where Codex starts. Typing the
+token after `export` keeps it in your shell history; instead, write it once to a file only you can read, and have your
+shell profile read the file:
+
+```sh
+(umask 077; mkdir -p ~/.config/unifi-mcp && read -rs t && rm -f ~/.config/unifi-mcp/token &&
+  printf '%s' "$t" > ~/.config/unifi-mcp/token); echo   # not shown, not kept in your history; a new file only you can read
+# then in ~/.profile or ~/.zshrc:
+export UNIFI_MCP_LAN_TOKEN="$(cat ~/.config/unifi-mcp/token)"
+```
+
+For one terminal only, `read -rs UNIFI_MCP_LAN_TOKEN && export UNIFI_MCP_LAN_TOKEN` does the same. On Windows, don't
+pass the token to `setx` or type it after `$env:`: both are kept in your history. In PowerShell,
+`[Environment]::SetEnvironmentVariable('UNIFI_MCP_LAN_TOKEN', (Read-Host -MaskInput 'Token'), 'User')` asks for it
+without showing it, and programs started afterwards see it.
+
+**When the IDE extension or the app can't see the variable.** An editor or the Codex app started from the desktop
+doesn't get the variables your terminal sets. Give Codex a command that prints the header instead. Keep the token in a
+file only you can read, as above, and leave `bearer_token_env_var` out: the command's `Authorization` header is used
+only when no other credential is set.
+
+```toml
+[mcp_servers.unifi]
+url = "http://192.168.1.20:7420/mcp"
+http_headers_helper = '''printf '{"Authorization":"Bearer %s"}' "$(cat "$HOME/.config/unifi-mcp/token")"'''
+```
+
+Codex runs `http_headers_helper` through `sh` (`cmd.exe` on Windows) with most of its environment cleared (`HOME` and
+`PATH` stay), gives it 10 seconds, and expects one JSON object of header names and values. The example is for macOS and
+Linux; on Windows, point it at a script that prints the same line. Don't write the token into the command itself:
+other programs on the machine can see a command line.
+
+**Long answers.** Codex cuts each tool's answer to a budget. With OpenAI's models in Codex 0.174.0, the default budget
+(10,000 tokens plus Codex's 20% allowance) already fits the server's longest answer, 40,000 characters. A model outside
+Codex's catalog gets 10,000 bytes, and a lowered `tool_output_token_limit` shrinks every tool's budget.
+`output_token_limit` sets `call_read_operation`'s budget whatever the model or that setting is, so this block is a
+guard:
+
+```toml
+[mcp_servers.unifi.tools.call_read_operation]
+output_token_limit = 10000
+```
+
+`codex.config.toml.example` has these blocks together. After adding the server, `codex mcp list` shows it; ask Codex to
+call `getting_started`, which says whether the server is configured.
+
 ### Unraid
 
 The template in `unraid/unifi-mcp.xml` runs the published image with the token-only LAN listener of
@@ -758,7 +889,7 @@ change: the request and every field of its body. You click Accept or Decline; th
 too big for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it in smaller steps.
 
 The form needs a client on MCP revision 2026-07-28 that declares form elicitation. A client without it is refused every
-write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
+write. Codex is refused for now: by default it connects on revision 2025-06-18 ([Codex](#codex-cli-ide-extension-and-app)). If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
 that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page
@@ -939,7 +1070,7 @@ UniFi Protect may come later, through its own official local API and only as an 
 Site Manager is not planned either: it is a cloud API, and this server works without the cloud.
 
 **Can I use another MCP client?** Yes, any client that speaks MCP over Streamable HTTP. With guide 1, guide 4, Tailscale
-or the access token it only needs to send a header.
+or the access token it only needs to send a header. Codex has its own section: [Codex](#codex-cli-ide-extension-and-app).
 
 ## Owner's Fleet setup
 

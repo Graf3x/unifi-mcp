@@ -13,13 +13,25 @@ public static class SetupHtml
     private static readonly Port[] Console =
         [new("console", "Console", "blue"), new("certificate", "Certificate", "blue"), new("apikey", "API key", "blue"), new("site", "Site", "blue")];
 
-    /// <summary>The ports to Claude. Guide 4 shows the LAN listener where the others show callers; elsewhere it is a fifth port.</summary>
-    private static Port[] Claude(int guide, Settings s)
+    /// <summary>The README heading the Codex panel points at, for every route, the IDE extension and the app.</summary>
+    internal const string CodexSection = "codex-cli-ide-extension-and-app";
+
+    /// <summary>The environment variable the Codex commands name for MCP_ACCESS_TOKEN. Only its name ever appears on the page.</summary>
+    internal const string CodexTokenVariable = "UNIFI_MCP_TOKEN";
+
+    /// <summary>
+    /// The variable for MCP_LAN_ACCESS_TOKEN. It differs from <see cref="CodexTokenVariable"/> so the public token is never
+    /// the one sent to the LAN listener, which is plain HTTP.
+    /// </summary>
+    internal const string CodexLanTokenVariable = "UNIFI_MCP_LAN_TOKEN";
+
+    /// <summary>The ports to the clients. Guide 4 shows the LAN listener where the others show callers; elsewhere it is a fifth port.</summary>
+    private static Port[] Clients(int guide, Settings s)
     {
         Port[] internet = [new("connector", "Connector", "orange"), new("tunnel", "Tunnel", "orange"), new("signin", "Sign-in", "orange")];
         var lan = new Port("lan", "LAN", "blue");
         if (guide == 4) return [.. internet, lan];
-        var callers = new Port("callers", guide == 1 ? "Claude Code" : "Tailnet", guide == 1 ? "blue" : "green");
+        var callers = new Port("callers", guide == 1 ? "Local" : "Tailnet", guide == 1 ? "blue" : "green");
         return s.LanListen is null ? [.. internet, callers] : [.. internet, callers, lan];
     }
 
@@ -35,7 +47,12 @@ public static class SetupHtml
         body.Append("<main id=\"main\">");
         body.Append("<div class=\"desk\">");
         body.Append(Checks(s, g));
+        body.Append("<div class=\"connects\">");
         body.Append(Connect(s, g, connector, codes));
+        // Inside the page when this build carries the guide, else the README on GitHub.
+        var codexGuide = guide.Parts.Any(p => p.Id == CodexSection) ? "#" + CodexSection : $"{SetupGuide.RepoUrl}#{CodexSection}";
+        body.Append(ConnectCodex(s, g, connector, codexGuide));
+        body.Append("</div>");
         body.Append("</div>");
         body.Append(Guide(guide, g));
         body.Append("</main>");
@@ -91,7 +108,7 @@ public static class SetupHtml
         }
 
         var ports = new StringBuilder();
-        foreach (var (name, bank) in new[] { ("To the console", Console), ("To Claude", Claude(g, s)) })
+        foreach (var (name, bank) in new[] { ("To the console", Console), ("To clients", Clients(g, s)) })
         {
             ports.Append($"<div class=\"bank\" role=\"group\" aria-label=\"{E(name)}\"><p class=\"bank-label\" aria-hidden=\"true\">{E(name)}</p><ol class=\"bank-ports{(bank.Length > 4 ? " wide" : "")}\">");
             foreach (var p in bank)
@@ -113,7 +130,7 @@ public static class SetupHtml
               <section class="lcd" id="code" aria-labelledby="code-label">
                 <h2 class="lcd-label" id="code-label">Sign-in code</h2>
                 <p class="digits" id="code-digits" aria-live="polite">-----&#8202;-----</p>
-                <p class="lcd-line" id="code-line">Shows here when Claude opens the sign-in page.</p>
+                <p class="lcd-line" id="code-line">Shows here when a client opens the sign-in page.</p>
                 <div class="meter" aria-hidden="true"><span id="code-meter"></span></div>
                 <div class="lcd-actions"><button type="button" id="code-copy" disabled>Copy code</button><button type="button" id="code-new">Get a code now</button></div>
               </section>
@@ -140,15 +157,15 @@ public static class SetupHtml
             """;
     }
 
-    /// <summary>Without sign-in codes, the readout shows the one address the owner pastes into Claude.</summary>
+    /// <summary>Without sign-in codes, the readout shows the one address the owner gives a client.</summary>
     private static string Readout(Settings s, int g)
     {
         var (label, value, line) = g == 1
-            ? ("Claude Code connects to", LocalMcp(s), "With the header Claude Code sends; see Connect Claude.")
+            ? ("Clients connect to", LocalMcp(s), "With the login header; see Connect Claude or Connect Codex.")
             : g == 4
-            ? ("Claude Code connects to", SetupChecks.LanUrl(s), "With the LAN token in a header; see Connect Claude.")
+            ? ("Clients connect to", SetupChecks.LanUrl(s), "With the LAN token in a header; see Connect Claude or Connect Codex.")
             : s.PublicBaseUrl is { } pub
-            ? ("Connector URL", pub.GetLeftPart(UriPartial.Authority) + "/mcp", "Paste it into Claude's Add custom connector.")
+            ? ("Connector URL", pub.GetLeftPart(UriPartial.Authority) + "/mcp", "Paste it into Claude's Add custom connector, or give it to codex mcp add.")
             : ("Connector URL", "Not set", "Set MCP_PUBLIC_BASE_URL first.");
         return $"""
             <section class="lcd readout" aria-labelledby="readout-label">
@@ -171,7 +188,7 @@ public static class SetupHtml
               <p class="lede">Each one tests a setting against the real thing: the console, Cloudflare, your sign-in. They only read; nothing is changed.</p>
               <ol class="results" id="results">
             """);
-        foreach (var p in Console.Concat(Claude(g, s)))
+        foreach (var p in Console.Concat(Clients(g, s)))
         {
             sb.Append($"""
                 <li class="result" id="check-{p.Id}" data-check="{p.Id}">
@@ -241,6 +258,111 @@ public static class SetupHtml
         }
         sb.Append("</aside>");
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// Codex (the CLI, the IDE extension and the app share one config.toml) reads on every route. It adds the server with
+    /// <c>codex mcp add</c>, or in config.toml where it must send a fixed header. By default Codex connects on MCP
+    /// 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so the panel says what happens to
+    /// its writes, and warns against the Codex feature that changes that.
+    /// </summary>
+    private static string ConnectCodex(Settings s, int g, ConnectorState connector, string guideHref)
+    {
+        var sb = new StringBuilder("""<aside class="connect codex" aria-labelledby="codex-h"><h2 id="codex-h">Connect Codex</h2>""");
+        var ready = true;
+        if (g == 1)
+        {
+            var login = s.AllowedLogins().FirstOrDefault() ?? "me";
+            sb.Append("<p><code>codex mcp add</code> can't send a header, so add these lines to <code>~/.codex/config.toml</code>. The header carries a name from <code>MCP_ALLOWED_LOGINS</code>.</p>");
+            sb.Append(Code($"[mcp_servers.unifi]\nurl = {TomlString(LocalMcp(s))}\nhttp_headers = {{ {TomlString(CallerPolicy.LoginHeader)} = {TomlString(login)} }}"));
+        }
+        else if (g == 4)
+        {
+            sb.Append($"<p>On each machine that runs Codex, put the token from <code>MCP_LAN_ACCESS_TOKEN</code> in the environment variable <code>{CodexLanTokenVariable}</code> where Codex starts.{TokenHint(CodexLanTokenVariable)} Then:</p>");
+            sb.Append(LanPlaceholder(s));
+            sb.Append(Code(CodexAdd(SetupChecks.LanUrl(s), CodexLanTokenVariable)));
+            sb.Append("<p class=\"aside\">It is plain HTTP: use it on a network you trust. This page never shows the token.</p>");
+        }
+        else if (s.PublicBaseUrl is not { } pub0)
+        {
+            ready = false;
+            sb.Append("<p>Once <code>MCP_PUBLIC_BASE_URL</code> is set, the command for Codex appears here.</p>");
+        }
+        else
+        {
+            var pub = pub0.GetLeftPart(UriPartial.Authority);
+            sb.Append("<p>In a terminal, add the connector. Codex finds its sign-in page and opens it in your browser"
+                + (s.SignIn == SignInMode.Code ? "; the code appears at the top of this page." : ", which sends you to Google.") + "</p>");
+            sb.Append(Code(CodexAdd(pub + "/mcp", tokenVariable: null)));
+            sb.Append("<p class=\"aside\"><code>codex mcp login unifi</code> signs in again.</p>");
+            var routes = 1;
+            if (s.AccessToken is not null)
+            {
+                routes++;
+                sb.Append("<h3>With the access token</h3>");
+                sb.Append(Code(CodexAdd(pub + "/mcp", CodexTokenVariable)));
+                sb.Append($"<p class=\"aside\"><code>{CodexTokenVariable}</code> holds <code>MCP_ACCESS_TOKEN</code> from <code>.env</code>.{TokenHint(CodexTokenVariable)} This page never shows it.</p>");
+            }
+            if (s.LanListen is not null)
+            {
+                routes++;
+                sb.Append("<h3>Over the LAN</h3>");
+                sb.Append(LanPlaceholder(s));
+                sb.Append(Code(CodexAdd(SetupChecks.LanUrl(s), CodexLanTokenVariable)));
+                sb.Append($"<p class=\"aside\"><code>{CodexLanTokenVariable}</code> holds the token from <code>MCP_LAN_ACCESS_TOKEN</code>.{TokenHint(CodexLanTokenVariable)} Never put <code>MCP_ACCESS_TOKEN</code> in it: the listener is plain HTTP.</p>");
+            }
+            if (s.AllowedLogins().Count > 0)
+            {
+                routes++;
+                sb.Append("<h3>Over Tailscale</h3>");
+                sb.Append("<p>Once, on the host, if you haven't already (Connect Claude has the same step):</p>");
+                sb.Append(Code("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock"));
+                sb.Append(Code(CodexAdd("https://<machine>.<tailnet>.ts.net:7420/mcp", tokenVariable: null)));
+            }
+            // codex mcp add replaces a server of the same name, so the commands above don't add up.
+            if (routes > 1) sb.Append("<p class=\"aside\">Run one of these: each adds the server as <code>unifi</code> and replaces the one added before.</p>");
+            if (!connector.Ready) sb.Append("<p class=\"aside warn\">The connector isn't ready yet; the Connector check says why.</p>");
+        }
+        if (ready) sb.Append("<p>Then ask Codex to call <code>getting_started</code>.</p>");
+        sb.Append(s.AllowConfirmFallback
+            ? "<p class=\"aside warn\">By default Codex connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28. With the confirm fallback on, the model approves its own writes there.</p>"
+            : "<p class=\"aside\">Codex reads only: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so it refuses Codex's writes.</p>");
+        sb.Append("<p class=\"aside warn\">Don't turn on Codex's under-development <code>[features] mcp_2026_07_28</code> for this server. With it on, Codex reaches the approval form, and under Full access (approval <code>never</code> with full disk access, or no sandbox) it accepts the form without showing it, so writes run unseen.</p>");
+        var external = guideHref.StartsWith('#') ? "" : " rel=\"noopener\" target=\"_blank\"";
+        sb.Append($"<p class=\"aside\">The IDE extension and the app read the same <code>config.toml</code>. <a href=\"{E(guideHref)}\"{external}>The Codex guide</a> has every route, and what to do when the app can't see the token's variable.</p>");
+        sb.Append("</aside>");
+        return sb.ToString();
+    }
+
+    /// <summary>How to set a token's variable without typing the token where the shell keeps it.</summary>
+    private static string TokenHint(string variable) =>
+        $" Don't type the token after <code>export</code>, which keeps it in your shell history: <code>read -rs {variable} &amp;&amp; export {variable}</code> sets it for one terminal, and the Codex guide reads it from a file instead.";
+
+    /// <summary>The sentence that goes with a LAN address whose host is a placeholder: the listener binds every interface.</summary>
+    private static string LanPlaceholder(Settings s) =>
+        SetupChecks.LanUrl(s).Contains("<server-ip>", StringComparison.Ordinal)
+            ? "<p>Replace <code>&lt;server-ip&gt;</code> with the address of the machine that runs the server, and check that the port is the one you published.</p>"
+            : "";
+
+    /// <summary>The command that adds the server to Codex, naming the token's environment variable, never its value.</summary>
+    /// <remarks>An IPv6 address's brackets are quoted: zsh would read them as a filename pattern and not run the command.</remarks>
+    internal static string CodexAdd(string url, string? tokenVariable) =>
+        $"codex mcp add unifi --url {(url.Contains('[') ? $"'{url}'" : url)}"
+        + (tokenVariable is null ? "" : $" --bearer-token-env-var {tokenVariable}");
+
+    /// <summary>A TOML basic string: a login such as <c>DOMAIN\bob</c> keeps its backslash instead of becoming an escape.</summary>
+    internal static string TomlString(string value)
+    {
+        var sb = new StringBuilder("\"");
+        foreach (var c in value)
+            sb.Append(c switch
+            {
+                '"' => "\\\"",
+                '\\' => "\\\\",
+                < ' ' or '\u007F' => $"\\u{(int)c:X4}",
+                _ => c.ToString(),
+            });
+        return sb.Append('"').ToString();
     }
 
     private static string Code(string text) => $"<pre class=\"cmd\"><code>{E(text)}</code></pre>";

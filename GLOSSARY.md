@@ -1,6 +1,6 @@
 # unifi-mcp
 
-An MCP server that lets Claude read, and with the owner's leave change, one home UniFi Network console. The public side acts as an OAuth authorization server so Claude can connect as a custom connector.
+An MCP server that lets an MCP client, such as Claude or OpenAI's Codex, read one home UniFi Network console, and with the owner's leave change it. The public side acts as an OAuth authorization server so a client can connect as a custom connector. Codex reads only, for now: by default it connects on MCP 2025-06-18, and the server offers the write approval form only on 2026-07-28, so it refuses Codex's writes.
 
 ## Console
 
@@ -82,7 +82,7 @@ The decision that an identity is the owner under the current settings. It is mad
 _Avoid_: authorization, allow-listing
 
 **Client**:
-An application that asks for access on the owner's behalf, such as Claude. It is identified by a registration or by a published metadata document.
+An application that asks for access on the owner's behalf, such as Claude or Codex. It is identified by a registration or by a published metadata document.
 _Avoid_: app, connector (the connector is this server's public side)
 
 **Registration**:

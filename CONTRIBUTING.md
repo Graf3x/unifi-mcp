@@ -41,15 +41,16 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/ConsoleReads.cs` | The console's internal API: one named read per endpoint, cached and throttled |
 | `src/UnifiMcp/Listeners.cs`, `RouteTable.cs`, `Connector/PublicGate.cs` | Which listener a request came in on, which paths each listener serves, and the gate that refuses the rest |
 | `src/UnifiMcp/Connector/Clients.cs` | The Client module: resolving and registering a client, and its redirect rules |
-| `src/UnifiMcp/Connector/` | The Claude connector: OAuth, sign-in pages, token issuing |
-| `src/UnifiMcp/Setup/` | The setup page: its checks, its markup, script and styles, and the README guide it renders |
-| `tests/UnifiMcp.Tests/` | xUnit tests; `ToolContractTests` checks every tool against Claude's tool rules |
+| `src/UnifiMcp/Connector/` | The connector Claude and Codex sign in to: OAuth, sign-in pages, token issuing |
+| `src/UnifiMcp/Setup/` | The setup page: its checks, its markup (with a Connect Claude and a Connect Codex panel), script and styles, and the README guide it renders |
+| `tests/UnifiMcp.Tests/` | xUnit tests; `ToolContractTests` checks every tool against Claude's tool rules and our own 64-character limit on Codex's names |
 | `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
 | `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
 | `deploy/systemd/`, `tools/smoke-alert.sh` | The owner's scheduled smoke check: a timer every half hour on the Fleet host, against the bundle's loopback LAN listener, and a mail when it fails |
-| `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README |
+| `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared, client-neutral `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README. There is no Codex plugin yet |
+| `.mcp.json.example`, `codex.config.toml.example` | A project `.mcp.json` for Claude Code, and the `config.toml` blocks for Codex. `DistributionTests` parses the Codex one (with `MiniToml`, a strict reader for the TOML it uses) and allows only keys checked in Codex's source |
 | `unraid/` | The Unraid template and its icon; `tools/unraid-gate.sh` starts it in CI as Unraid would |
 | `docs/adr/` | Decisions worth knowing the reasons for, such as the no-domain route |
 | `deploy/` | The maintainer's own deployment bundle; you can ignore it |
@@ -129,7 +130,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   ecosystem moves cloudflared in both compose files, each in one pull request.
 - **Releases:** from a clean, current `main`, run `tools/release.sh X.Y.Z` in Git Bash. It turns the Unreleased
   section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
-  source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's `plugin.json`, regenerates `deploy/SHA256SUMS`, and commits
+  source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's two `plugin.json` files (Claude Code's and Codex's), regenerates `deploy/SHA256SUMS`, and commits
   `chore: vX.Y.Z` on `release/vX.Y.Z`. It pushes nothing. Push it, merge its pull request, then tag the merge commit
   `vX.Y.Z`: the tag builds, gates, tags and attests the image, makes the GitHub release from that CHANGELOG section and
   lists `server.json` in the MCP Registry. `ReleaseTests` fail when the versions disagree.

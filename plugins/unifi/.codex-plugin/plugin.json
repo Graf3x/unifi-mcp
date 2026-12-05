@@ -1,0 +1,14 @@
+{
+  "name": "unifi",
+  "version": "0.13.0",
+  "description": "The getting-started skill for your own unifi-mcp server, in Codex. Codex can't ask for your server's address, so this adds no server: add it with codex mcp add unifi --url <your address>.",
+  "keywords": ["unifi", "ubiquiti", "network", "mcp", "self-hosted"],
+  "mcpServers": {},
+  "interface": {
+    "displayName": "UniFi Network (sign-in or tailnet)",
+    "shortDescription": "The getting-started skill for unifi-mcp. Add the server itself with codex mcp add.",
+    "developerName": "Graf3x",
+    "category": "monitoring",
+    "websiteURL": "https://github.com/Graf3x/unifi-mcp#claude-code-from-a-form-the-plugins"
+  }
+}
