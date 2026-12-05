@@ -42,6 +42,8 @@ follow [Semantic Versioning](https://semver.org/).
   confirm fallback and refusals too, e.g. `(approved by form via elicit, client codex 0.174.0)`.
 - The form's input request is named `owner_approval` instead of `approve`; an answer given across the upgrade is asked
   again.
+- A form's answer opens only for the listener and caller it was shown to, and only on the way it went: an answer to a
+  form shown over MRTR is not taken on a session, nor on another listener for the same email.
 
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four

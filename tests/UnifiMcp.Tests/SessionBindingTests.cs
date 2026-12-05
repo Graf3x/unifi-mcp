@@ -1,7 +1,13 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp.Tests;
 
@@ -23,8 +29,8 @@ public sealed class SessionBindingTests
     };
 
     /// <summary>Every listener on, with every way in: the tailnet login, the LAN token, the public token and a connector token.</summary>
-    private static Task<PublicHarness> StartAsync() =>
-        PublicHarness.StartAsync(accessToken: PublicToken, listenerOf: ByHeader,
+    private static Task<PublicHarness> StartAsync(bool writes = false) =>
+        PublicHarness.StartAsync(accessToken: PublicToken, listenerOf: ByHeader, writes: writes,
             settings: s => s with { LanListen = "http://0.0.0.0:7420", LanAccessToken = LanToken });
 
     public static TheoryData<string> Callers => ["tailnet", "lan", "public token", "public oauth"];
@@ -131,6 +137,109 @@ public sealed class SessionBindingTests
         using var mine = ToolsList(sessionId);
         opener(mine);
         Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(mine)).StatusCode);
+    }
+
+    // ---- a form's answer belongs to the listener, caller and path it was shown on -----------------------------------------
+
+    private const string Tool = "create_dns_policy";
+    private static readonly string PostPath = $"/v1/sites/{Harness.SiteId}/dns/policies";
+    private static readonly string Arguments = """{"body":{"type":"A_RECORD","domain":"x.test"}}""";
+
+    private static int Posts(PublicHarness h) => h.Unifi.Requests.Count(r => r.Method == "POST");
+
+    /// <summary>Applies a caller's listener and credential to every request, and lets <paramref name="change"/> see the
+    /// call that carries the owner's answer: it may change it, or return false to stop it before it is sent.</summary>
+    private sealed class As(Action<HttpRequestMessage> caller, Func<JsonObject, bool> change, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            caller(request);
+            if (request.Content is not null && JsonNode.Parse(await request.Content.ReadAsStringAsync(ct)) is JsonObject json
+                && json["params"] is JsonObject p && p["inputResponses"] is not null)
+            {
+                if (!change(p)) throw new HttpRequestException("stopped before the answer was sent");
+                request.Content = new StringContent(json.ToJsonString(), Encoding.UTF8, "application/json");
+            }
+            return await base.SendAsync(request, ct);
+        }
+    }
+
+    /// <summary>A 2026-07-28 client (no session: the form comes back in the result) for <paramref name="caller"/> that ticks approve.</summary>
+    private static async Task<McpClient> MrtrClientAsync(PublicHarness h, string caller, Func<JsonObject, bool> change, Action? asked = null)
+    {
+        var http = new HttpClient(new As(await AsAsync(h, caller), change, h.App.GetTestServer().CreateHandler())) { BaseAddress = PublicHarness.BaseAddress };
+        var options = new McpClientOptions { ClientInfo = new Implementation { Name = "claude-like", Version = "1" } };
+        options.Handlers.ElicitationHandler = (_, _) => { asked?.Invoke(); return new ValueTask<ElicitResult>(Harness.Owner("accept")); };
+        var client = await McpClient.CreateAsync(new HttpClientTransport(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(PublicHarness.BaseAddress, "/mcp"),
+            TransportMode = HttpTransportMode.StreamableHttp,
+        }, http, loggerFactory: null, ownsHttpClient: true), options);
+        Assert.Equal("2026-07-28", client.NegotiatedProtocolVersion);
+        return client;
+    }
+
+    /// <summary>The sealed token of a form shown to <paramref name="caller"/> over MRTR, with the owner's answer never sent.</summary>
+    private static async Task<string> UnspentMrtrTokenAsync(PublicHarness h, string caller)
+    {
+        string? token = null;
+        await using var client = await MrtrClientAsync(h, caller, p => { token = p["requestState"]!.GetValue<string>(); return false; });
+        await Assert.ThrowsAnyAsync<Exception>(() => client.CallToolAsync(Tool, JsonSerializer.Deserialize<Dictionary<string, object?>>(Arguments)!).AsTask());
+        Assert.Equal(0, Posts(h));
+        return Assert.IsType<string>(token);
+    }
+
+    // claude.ai signs in on the public listener as the owner's Google email; the tailnet login can be the same email. A
+    // token shown over MRTR on the public side, carried with approve:true into a tools/call on a tailnet session, must not
+    // run the write: on a session the form goes out as elicitation/create, and that is the only answer it takes.
+    [Fact]
+    public async Task An_mrtr_answer_from_the_public_listener_sent_on_a_tailnet_session_with_the_same_email_sends_nothing()
+    {
+        await using var h = await StartAsync(writes: true);
+        h.Unifi.WithSite().Route("POST", PostPath, """{"id":"new"}""", 201);
+        Assert.Equal(PublicHarness.GoogleEmail, Harness.Login); // one person, two listeners
+        var token = await UnspentMrtrTokenAsync(h, "public oauth");
+
+        using var http = h.NewClient();
+        var tailnet = await AsAsync(h, "tailnet");
+        var sessionId = await Raw.InitializeAsync(http, login: null, tailnet);
+        using var call = Raw.Post($$$$"""
+            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"{{{{Tool}}}}","arguments":{{{{Arguments}}}},
+             "inputResponses":{"{{{{WriteApproval.InputKey}}}}":{"action":"accept","content":{"approve":true}}},"requestState":"{{{{token}}}}"}}
+            """, login: null, sessionId);
+        tailnet(call);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+
+        // The carried answer is not taken: the owner is asked on this session instead, and nothing was sent.
+        var form = await Raw.ReadElicitationAsync(response, cts.Token);
+        Assert.Contains($"POST {PostPath}", form.GetProperty("params").GetProperty("message").GetString());
+        Assert.Equal(0, Posts(h));
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("(approved by form", StringComparison.Ordinal));
+        await cts.CancelAsync();
+    }
+
+    // The same email over MRTR on both listeners: the public listener's token does not open on the tailnet.
+    [Fact]
+    public async Task An_mrtr_answer_from_the_public_listener_is_not_taken_on_the_tailnet_with_the_same_email()
+    {
+        await using var h = await StartAsync(writes: true);
+        h.Unifi.WithSite().Route("POST", PostPath, """{"id":"new"}""", 201);
+        var token = await UnspentMrtrTokenAsync(h, "public oauth");
+
+        var forms = 0;
+        var swapped = 0;
+        await using var client = await MrtrClientAsync(h, "tailnet", p =>
+        {
+            if (swapped++ == 0) p["requestState"] = token; // the first answer carries the public token
+            return true;
+        }, () => forms++);
+        var r = await client.CallToolAsync(Tool, JsonSerializer.Deserialize<Dictionary<string, object?>>(Arguments)!);
+
+        Assert.False(r.IsError == true);
+        Assert.Equal(2, forms); // the carried token did not open; the owner was asked again on the tailnet
+        Assert.Equal(1, Posts(h)); // for the tailnet's own form
+        Assert.Contains($"{Harness.Login} {Tool} answer did not match its form; asked again", h.Logs.Lines);
     }
 
     // ---- the rule itself ----------------------------------------------------------------------------------------------

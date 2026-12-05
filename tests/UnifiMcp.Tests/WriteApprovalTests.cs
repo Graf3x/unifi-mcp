@@ -522,37 +522,49 @@ public class WriteApprovalTests
 
     private static readonly IDataProtector Protector = new EphemeralDataProtectionProvider().CreateProtector("test");
 
+    /// <summary>The owner on the tailnet, shown the form over MRTR (no session).</summary>
+    private static readonly WriteApproval.Holder Me = new("mrtr", "", "tailnet:" + Harness.Login, Harness.Login);
+
     private static Dictionary<string, JsonElement> Json(string body) => new() { ["body"] = JsonDocument.Parse(body).RootElement };
 
     [Fact]
     public void A_token_opens_for_the_same_tool_request_arguments_and_owner_within_ten_minutes()
     {
         var time = new FakeTimeProvider();
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Me);
         time.Advance(TimeSpan.FromMinutes(9));
 
-        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Harness.Login));
+        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Me));
         // The confirm argument is not part of what was approved.
         var withConfirm = Json("""{"type":"A_RECORD"}""");
         withConfirm["confirm"] = JsonDocument.Parse("\"x\"").RootElement;
-        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, withConfirm, Harness.Login));
+        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, withConfirm, Me));
     }
 
     [Fact]
-    public void A_token_does_not_open_for_another_request_arguments_tool_or_owner_or_late()
+    public void A_token_does_not_open_for_another_request_arguments_tool_owner_listener_path_or_session_or_late()
     {
         var time = new FakeTimeProvider();
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
 
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"CNAME"}"""), Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath + "/other", args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, "delete_dns_policy", PostPath, args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, "someone@example.test"));
-        Assert.Null(WriteApproval.Open(Protector, time, "not-a-token", Tool, PostPath, args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, null, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"CNAME"}"""), Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath + "/other", args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, "delete_dns_policy", PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Login = "someone@example.test" }));
+        // The same email on another listener, the same caller on a session, or on another session.
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Binding = "public:google-subject" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Via = "elicit" }));
+        var onSession = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" });
+        Assert.NotNull(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me with { Via = "elicit", Session = "s2" }));
+        Assert.Null(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, "not-a-token", Tool, PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, null, Tool, PostPath, args, Me));
         time.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me));
     }
 
     [Fact]
@@ -560,13 +572,13 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider();
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
-        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
+        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
 
         Assert.True(WriteApproval.Spend(opened, time));
         Assert.False(WriteApproval.Spend(opened, time));
-        var again = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login),
-            Tool, PostPath, args, Harness.Login)!;
+        var again = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me),
+            Tool, PostPath, args, Me)!;
         Assert.NotEqual(opened, again);
         Assert.True(WriteApproval.Spend(again, time));
     }
@@ -576,14 +588,14 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
         time.Advance(WriteApproval.Lifetime);
-        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
         Assert.True(WriteApproval.Spend(opened, time));
         Assert.False(WriteApproval.Spend(opened, time));
 
         time.Advance(TimeSpan.FromTicks(1));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me));
     }
 
     /// <summary>A clock that notes whether the spent set was locked when it was read.</summary>
@@ -619,16 +631,16 @@ public class WriteApprovalTests
         var start = new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
         var clock = new SettableClock(start);
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login)!, clock));
+        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me)!, clock));
 
         // Well past expiry another call spends its own token, which cleans up; then the clock is set back.
         clock.Now = start + WriteApproval.Lifetime + TimeSpan.FromMinutes(5);
-        var later = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, later, Tool, PostPath, args, Harness.Login)!, clock));
+        var later = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, later, Tool, PostPath, args, Me)!, clock));
         clock.Now = start + TimeSpan.FromMinutes(1);
 
-        var reopened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login);
+        var reopened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me);
         if (reopened is not null) Assert.False(WriteApproval.Spend(reopened, clock));
     }
 
@@ -638,12 +650,12 @@ public class WriteApprovalTests
         var start = new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
         var clock = new SettableClock(start + TimeSpan.FromHours(1));
         var args = Json("""{"type":"A_RECORD"}""");
-        var ahead = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, ahead, Tool, PostPath, args, Harness.Login)!, clock));
+        var ahead = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, ahead, Tool, PostPath, args, Me)!, clock));
 
         clock.Now = start; // the clock is put right
-        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        var opened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        var opened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me);
 
         Assert.NotNull(opened);
         Assert.True(WriteApproval.Spend(opened, clock));
@@ -654,8 +666,8 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var opened = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login),
-            Tool, PostPath, args, Harness.Login)!;
+        var opened = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me),
+            Tool, PostPath, args, Me)!;
         var probe = new LockProbe(time);
 
         Assert.True(WriteApproval.Spend(opened, probe));
@@ -669,9 +681,9 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
-        var first = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
-        var delayed = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
+        var first = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
+        var delayed = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
         Assert.True(WriteApproval.Spend(first, time));
 
         time.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1)); // the second retry stalls until after expiry

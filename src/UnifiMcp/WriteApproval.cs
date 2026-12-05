@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -24,7 +25,9 @@ namespace UnifiMcp;
 /// A client that used the initialize handshake has a session ("elicit"): the MCP SDK sends the same form as
 /// <c>elicitation/create</c> on the held tools/call stream and calls the tool again with the answer, the token kept on the
 /// server. Either way the token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and
-/// this owner; it lapses after <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not
+/// whom it was shown to, and how (<see cref="Holder"/>): the way it went, the session if any, and the caller's binding (its
+/// listener and identity, <see cref="SessionBinding"/>) as well as the login, because one email can sign in on two
+/// listeners. It lapses after <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not
 /// open, or is spent, gets a fresh form. On a session the tool waits on the session, not on the request: if the
 /// tools/call request is gone by the time the owner answers (the client left, a proxy cut the stream), nothing is sent,
 /// because nobody would see the result. Tokens are sealed with a key that lives only as long as the process: they need no
@@ -61,6 +64,7 @@ public static class WriteApproval
     public static Decision Decide(ApiOperation op, string path, IDictionary<string, JsonElement> args, RequestContext<CallToolRequestParams> request)
     {
         var login = Audit.Login(request.User);
+        var holder = Holder.Of(request);
         var audit = Audit.Logger(request.Services);
         // Which way a form goes on this request, and who the client says it is, for every line below.
         var via = $"via {PathTaken(request.Server)}, client {Client(request.Server)}";
@@ -97,7 +101,7 @@ public static class WriteApproval
         var time = request.Services?.GetService<TimeProvider>() ?? TimeProvider.System;
         if (Answer(request.Params) is { } answer)
         {
-            if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, login) is { } token && Spend(token, time))
+            if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder) is { } token && Spend(token, time))
             {
                 if (Approves(answer))
                 {
@@ -122,7 +126,7 @@ public static class WriteApproval
             {
                 [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }),
             },
-            Seal(Protector, time, op.ToolName, path, args, login));
+            Seal(Protector, time, op.ToolName, path, args, holder));
     }
 
     /// <summary>
@@ -207,22 +211,42 @@ public static class WriteApproval
     private static string Shown(JsonElement value) =>
         value.ValueKind == JsonValueKind.String ? JsonSerializer.Serialize(value.GetString())[1..^1] : JsonSerializer.Serialize(value);
 
-    /// <summary>A token for this tool, request, arguments and owner, good once and for <see cref="Lifetime"/>.</summary>
-    internal static string Seal(IDataProtector protector, TimeProvider time, string tool, string path, IDictionary<string, JsonElement> args, string login) =>
-        protector.Protect(string.Join('\n', Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), tool, path, Digest(args), login,
-            (time.GetTimestamp() + (long)(Lifetime.TotalSeconds * time.TimestampFrequency)).ToString(CultureInfo.InvariantCulture)));
+    /// <summary>
+    /// Whom a form was shown to, and how: the way it went (<c>mrtr</c> or <c>elicit</c>), the session it went on (none on
+    /// mrtr), the caller's binding claim (its listener and identity, <see cref="SessionBinding"/>; none outside HTTP) and
+    /// the login. An answer opens only for the same four, so a token shown on one listener does not open on another for
+    /// the same email, and one shown over MRTR does not open on a session.
+    /// </summary>
+    internal sealed record Holder(string Via, string Session, string Binding, string Login)
+    {
+        internal static Holder Of(RequestContext<CallToolRequestParams> request) =>
+            new(PathTaken(request.Server), request.Server.SessionId ?? "",
+                request.User?.FindFirst(c => c.Type == ClaimTypes.NameIdentifier && c.Issuer == SessionBinding.Issuer)?.Value ?? "",
+                Audit.Login(request.User));
+    }
 
-    /// <summary>The token's id when it is ours, unexpired, and names exactly this tool, request, arguments and owner.</summary>
-    internal static string? Open(IDataProtector protector, TimeProvider time, string? token, string tool, string path, IDictionary<string, JsonElement> args, string login)
+    /// <summary>A token for this tool, request, arguments and holder, good once and for <see cref="Lifetime"/>.</summary>
+    internal static string Seal(IDataProtector protector, TimeProvider time, string tool, string path, IDictionary<string, JsonElement> args, Holder holder) =>
+        protector.Protect(JsonSerializer.Serialize<string[]>([Convert.ToHexString(RandomNumberGenerator.GetBytes(16)), tool, path, Digest(args),
+            holder.Via, holder.Session, holder.Binding, holder.Login,
+            (time.GetTimestamp() + (long)(Lifetime.TotalSeconds * time.TimestampFrequency)).ToString(CultureInfo.InvariantCulture)]));
+
+    /// <summary>
+    /// The token's id when it is ours, unexpired, and names exactly this tool, request, arguments and holder: the same way,
+    /// session, binding and login. Any difference refuses it.
+    /// </summary>
+    internal static string? Open(IDataProtector protector, TimeProvider time, string? token, string tool, string path, IDictionary<string, JsonElement> args, Holder holder)
     {
         if (string.IsNullOrEmpty(token)) return null;
-        string[] parts;
-        try { parts = protector.Unprotect(token).Split('\n'); }
-        catch (CryptographicException) { return null; }
-        return parts.Length == 6 && parts[1] == tool && parts[2] == path && parts[3] == Digest(args) && parts[4] == login
-               && long.TryParse(parts[5], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var expires)
+        string[]? parts;
+        try { parts = JsonSerializer.Deserialize<string[]>(protector.Unprotect(token)); }
+        catch (Exception e) when (e is CryptographicException or JsonException) { return null; }
+        return parts is [var id, var t, var p, var digest, var via, var session, var binding, var login, var expiry]
+               && t == tool && p == path && digest == Digest(args)
+               && via == holder.Via && session == holder.Session && binding == holder.Binding && login == holder.Login
+               && long.TryParse(expiry, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var expires)
                && time.GetTimestamp() <= expires
-            ? parts[0] + "\n" + parts[5]
+            ? id + "\n" + expiry
             : null;
     }
 

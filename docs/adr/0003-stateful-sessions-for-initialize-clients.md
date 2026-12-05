@@ -23,9 +23,14 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   `Stateful` was rejected: it refuses 2026-07-28 requests with -32022 and would push Claude off its revision.
 - **`WriteApproval` keeps one code path.** The tool still throws `InputRequiredException`. On a session the SDK turns
   it into `elicitation/create` on the held `tools/call` stream, then calls the tool again with the answer and the sealed
-  token, which it keeps on the server. `Seal`, `Open` and `Spend` run unchanged, so the answer is still bound to the
-  exact tool, request, arguments and login, is good once, and lapses after 10 minutes. The audit line says which path
-  the form took (`mrtr` or `elicit`) and the client's name and version.
+  token, which it keeps on the server. `Seal`, `Open` and `Spend` run on both paths, so the answer is bound to the
+  exact tool, request, arguments and login, is good once, and lapses after 10 minutes. The token also names the way the
+  form went (`mrtr` or `elicit`), the session it went on, and the caller's binding claim (its listener and identity,
+  below), and `Open` refuses it on any difference. Without that, a token shown over MRTR could be carried into a
+  `tools/call` on a session with `approve: true` in its own `inputResponses` (the SDK hands a session's tool call its
+  own `inputResponses` and `requestState`), and the write would run with no form shown on that session. The login alone
+  is not enough either: the owner's Google email on the public connector and their tailnet login can be the same
+  string. The audit line says which path the form took (`mrtr` or `elicit`) and the client's name and version.
 - **The form has one required boolean, `approve`, with no default.** Only an accept whose `approve` is the JSON `true`
   sends the change. An accept with no content or with `{}`, the string `"true"`, `false`, a decline and a cancel all
   send nothing. Under its Full access settings Codex answers a form with no fields by `accept, {}` on its own, so a form with
