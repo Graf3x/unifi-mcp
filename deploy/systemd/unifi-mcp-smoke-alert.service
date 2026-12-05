@@ -1,0 +1,16 @@
+# Mails the owner when unifi-mcp-smoke-check.service fails (its OnFailure=): tools/smoke-alert.sh, at most once in six
+# hours for one failure. Install: sudo install -D -m 755 tools/smoke-alert.sh /usr/local/lib/unifi-mcp/smoke-alert.sh,
+# and put SMOKE_ALERT_TO=<your address> in /etc/unifi-mcp/smoke-alert.env. It needs a working `mail` command on the
+# host (for example bsd-mailx with msmtp-mta relaying through your mail provider).
+# It runs as root and without NoNewPrivileges, because a sendmail-style mailer may need its setgid helper to deliver,
+# and it reads the check's journal.
+[Unit]
+Description=Mail the owner that the unifi-mcp smoke check failed
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/unifi-mcp/smoke-alert.env
+ExecStart=/usr/local/lib/unifi-mcp/smoke-alert.sh unifi-mcp-smoke-check.service
+StateDirectory=unifi-mcp-smoke
+ProtectHome=yes
+PrivateTmp=yes

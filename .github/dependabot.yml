@@ -1,4 +1,4 @@
-# Weekly version updates for the NuGet packages, the .NET base images and the workflows' actions.
+# Weekly version updates for the NuGet packages, the .NET base images, cloudflared and the workflows' actions.
 #
 # deploy/SHA256SUMS: a NuGet update changes src/UnifiMcp/UnifiMcp.csproj, which the sums hash. The Fleet deploy checks
 # them, but Fleet deploys only release commits, so CI checks the hashes only there (a "chore: vX.Y.Z" pull request, a
@@ -8,7 +8,12 @@
 #
 # The two Dockerfiles move together: Dockerfile (the published image) and deploy/Dockerfile (the Fleet build) must pin
 # the same sdk and aspnet versions (ReleaseTests). One docker entry covers both folders with one group, and Dependabot
-# raises a group's update across all its directories as a single pull request.
+# raises a group's update across all its directories as a single pull request. Both images are pinned as tag@digest;
+# Dependabot moves the tag and the digest together.
+# The docker ecosystem reads Dockerfiles only. cloudflared, pinned as tag@digest in docker-compose.yml and
+# deploy/compose.yaml, is the docker-compose ecosystem's: one group over both folders, so both files move together. Its
+# versions are dates, so a new year counts as a major and is not ignored. The server's own image there
+# (ghcr.io/graf3x/unifi-mcp, unifi-mcp) is moved by tools/release.sh, so Dependabot leaves it alone.
 # The aspnet image must also be at least the Microsoft.AspNetCore.* packages' version, so a dotnet-runtime pull request
 # fails ReleaseTests until the matching image update is in: merge the docker one first, then rebase the other.
 # New majors of .NET (the runtime packages and both images) are ignored: moving to one is a change of its own
@@ -75,6 +80,26 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: docker-compose
+    directories:
+      - "/"
+      - "/deploy"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      # cloudflared in both compose files, in one pull request.
+      compose-images:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "ghcr.io/graf3x/unifi-mcp"
+      - dependency-name: "graf3x/unifi-mcp"
+      - dependency-name: "unifi-mcp"
 
   - package-ecosystem: github-actions
     directory: "/"

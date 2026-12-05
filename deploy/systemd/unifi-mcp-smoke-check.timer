@@ -1,0 +1,14 @@
+# Runs unifi-mcp-smoke-check.service every half hour. Only on a host where no untrusted local user or process runs (see
+# the service, and the README's "The scheduled smoke check"): each run sends the LAN token to 127.0.0.1:20742. Enable with:
+#   sudo systemctl enable --now unifi-mcp-smoke-check.timer
+[Unit]
+Description=unifi-mcp smoke check, every half hour
+
+[Timer]
+OnCalendar=*:0/30
+RandomizedDelaySec=2min
+Persistent=true
+Unit=unifi-mcp-smoke-check.service
+
+[Install]
+WantedBy=timers.target

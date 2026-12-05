@@ -8,5 +8,8 @@ keys:
   - GOOGLE_CLIENT_ID
   - GOOGLE_CLIENT_SECRET
   - UNIFI_MCP_TUNNEL_TOKEN
+  - MCP_LAN_ACCESS_TOKEN
+# The LAN listener, published on the host's loopback only, for the scheduled smoke check (deploy/systemd).
+ports: [20742]
 secrets:
   - UNIFI_MCP_DATA_KEY

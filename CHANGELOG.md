@@ -29,6 +29,35 @@ follow [Semantic Versioning](https://semver.org/).
   to the caller and listener that opened it, ends after 30 idle minutes (200 idle sessions at most) and on a restart,
   after which the client gets 404 and starts a new one. `docs/adr/0003` records the decision.
 - `getting_started` says, when writes are on, whether the client asking can show the owner's form.
+- A daily check of the API documents (`.github/workflows/api-documents.yml`, 08:20 UTC or by hand). It compares the
+  manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
+  and keeps one issue labelled `api-documents` current, with a comment when the findings change. Only an issue carrying
+  the check's hidden marker is kept current, so another issue under the label is never overwritten. The body stays under
+  GitHub's limit (security findings first, then a count of the rest; the run's artifact has them all), and the script
+  refuses a body or comment that is too long or holds an `@`. `security` is added
+  only when a pinned file's blob changed or the history it is pinned in was rewritten. It never reads a document, opens a
+  pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails,
+  and then the issue is left alone: that includes Ubiquiti's version list not being read, since a partial list would drop
+  findings and make the issue flap.
+- `tools/ApiDocuments add` classifies what it takes in: against the nearest lower document (operations added or
+  removed, newly required request fields, enum values, fields newly marked secret, how much prose changed), against the
+  copy it replaces, and an official copy against the mirror's copy of the same version (a mirror copy that does not read
+  as a document is reported, and never stops the official one). Re-running it for a community copy the mirror has
+  changed takes the new bytes in for review, unless they change the contract of other versions that copy serves: then
+  it exits 1, changes nothing and names them.
+- `verify` refuses a removed enum value or a changed path parameter type between neighbouring documents, as it already
+  refused a removed operation, unless the manifest's new `removals` list gives the reason. `add` keeps the list as it is.
+  An enum is matched by what it belongs to (a parameter's by its operation, place and name), so a parameter added or
+  moved in a list is no removal.
+- `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
+  `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN` (or a file
+  named in `SMOKE_TOKEN_FILE`).
+- The owner's Fleet bundle runs it every half hour: `deploy/compose.yaml` turns on the LAN listener, published on the
+  host's loopback only (`127.0.0.1:20742`) with a new `MCP_LAN_ACCESS_TOKEN` owner key, and `deploy/systemd/` has the
+  timer, the service (the token as a systemd credential) and an alert that mails the owner when a run fails, at most
+  once in six hours per failure (`tools/smoke-alert.sh`). Set the key before deploying this release. Install the timer
+  only on a host where no untrusted local user or process runs: while the container is stopped, anything local can
+  listen on that port and receive the token from the next run.
 
 ### Changed
 
@@ -68,6 +97,17 @@ follow [Semantic Versioning](https://semver.org/).
   its own tool.
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
+- Both Dockerfiles pin the .NET base images by digest as well as tag (`sdk:10.0.404`, `aspnet:10.0.15`, still the
+  newest 10.0 patches, at the multi-arch digests the tags point to after Microsoft pushed them again in December), so a
+  tag pushed again cannot change a build. Dependabot moves tag and digest together.
+- cloudflared 2026.11.2 (from 2026.11.0), pinned by digest in `docker-compose.yml` and `deploy/compose.yaml`: dependency
+  and base image updates and a fix to how a tunnel stream's protocol version is read; nothing breaking. Dependabot now
+  watches the compose files too (the docker-compose ecosystem), so cloudflared moves in both in one pull request.
+- In `docker-compose.yml` and `deploy/compose.yaml` the `cloudflared` sidecar is on a network of its own (`tunnel`), so it
+  can no longer open the server's TCP ports (the LAN listener, which the Fleet bundle now turns on, and the setup page).
+  It shares only the public socket's folder with the server, as intended. `tests/compose/socket-isolation.sh` checks
+  that the tunnel container cannot reach the LAN listener by name or address while that listener answers on the
+  server's own network.
 - The README says the public listener trusts its ingress's forwarded and caller headers, so it must stay a unix socket
   only the tunnel container mounts, or a loopback TCP address, never one the LAN can reach; and that Funnel must be the
   HTTP form (`tailscale funnel --bg unix:...`), since a TCP forward passes a client's own headers through.
@@ -117,6 +157,11 @@ follow [Semantic Versioning](https://semver.org/).
   `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
   `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
   notes the console's own name. `search_operations` no longer lists those names as only in newer documents there.
+- A parameter an API document declares on a path item, not on the operation, is part of each operation under it, as
+  OpenAPI has it and as `tools/ApiDocuments verify` already read it. The server read only the operation's own, so such a
+  `siteId` gave a tool with no `siteId` and a URL with `{siteId}` left in it. An operation's own parameter of the same name
+  and place still wins, and a parameter given by a local `$ref` is read through it. A document with no
+  `components.schemas` or no `paths`, or a parameter reference that leads nowhere, is refused with that reason.
 - The public listener compares the port a request names with `MCP_PUBLIC_BASE_URL`'s: no port means 443, and a port
   that is there must be a number. A request with no port, or one like `:abc`, was taken for a base URL on another port
   such as 8443.

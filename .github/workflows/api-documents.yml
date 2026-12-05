@@ -1,0 +1,76 @@
+# The API documents' daily drift check (ADR 0002). It compares openapi/network/manifest.json with the community mirror
+# (file names, blob shas, and whether each pinned commit is still in the mirror's main history, through GitHub's
+# commits, contents and compare answers) and with Ubiquiti's list of official Network versions, and keeps one issue
+# labelled api-documents current.
+# It only detects. It never fetches or reads a document, never opens a pull request and never merges anything: intake
+# is always the owner's own reviewed pull request, started with `dotnet run --project tools/ApiDocuments -- add` and the
+# version, which classifies the document where no write token is (locally, or in that pull request's CI).
+# Two jobs: detect runs the tool with a read-only token; issue holds issues: write and runs only gh, on detect's output.
+# A finding never fails the run; only a check that cannot run does (a source that cannot be read, the version list
+# included: a partial list would drop findings). Then detect fails and the issue job, which needs it, does not run.
+# The mirror's nightly job commits around 05:00-06:00 UTC, so this runs at 08:20. A pull request that touches the check
+# runs detect, never the issue step.
+name: api documents
+
+on:
+  schedule:
+    - cron: "20 8 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/api-documents.yml"
+      - "tools/ApiDocuments/**"
+      - "tools/api-documents-issue.sh"
+      - "openapi/network/manifest.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-documents-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+      # GITHUB_TOKEN is read-only in this job; it only lifts GitHub's API rate limit.
+      - name: Compare the manifest with the mirror and the official list
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: dotnet run --project tools/ApiDocuments -c Release -- drift --out drift
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drift
+          path: drift/
+          retention-days: 7
+          if-no-files-found: error
+
+  issue:
+    needs: detect
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/api-documents-issue.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drift
+          path: drift
+      - name: Keep the api-documents issue current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash tools/api-documents-issue.sh drift

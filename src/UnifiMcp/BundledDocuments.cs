@@ -28,6 +28,12 @@ public sealed record DocumentManifest
     /// <summary>Fields a document marks secret that are not, each with the reason it was reviewed and let through.</summary>
     public IReadOnlyList<RedactionException> RedactionExceptions { get; init; } = [];
 
+    /// <summary>
+    /// What a newer document took away (an operation, an enum value, a path parameter's type), each with the reason it was
+    /// reviewed and let in. tools/ApiDocuments' verify fails on any such removal this list does not name.
+    /// </summary>
+    public IReadOnlyList<RemovalNote> Removals { get; init; } = [];
+
     public required GeneratedLists Generated { get; init; }
 }
 
@@ -59,6 +65,10 @@ public sealed record ManifestDocument(string Version, string Source, string Url,
 public sealed record OperationRename(string From, string To, string At);
 
 public sealed record RedactionException(string Schema, string Field, string Reason);
+
+/// <param name="Item">The removal as verify words it, e.g. "enum Network.purpose: VLAN_ONLY" or "operation GET /v1/x".</param>
+/// <param name="At">The document that no longer has it.</param>
+public sealed record RemovalNote(string Item, string At, string Reason);
 
 /// <summary>The lists tools/ApiDocuments generates from the documents; verify recomputes them.</summary>
 /// <param name="Operations">Every operation any bundled document has, by tool name.</param>

@@ -1,9 +1,14 @@
-# No published ports. The tailnet side listens on ./run/mcp.sock, reached through `tailscale serve` on the host; the public
+# One port, on the host's loopback only: the LAN listener (/mcp and /healthz, MCP_LAN_ACCESS_TOKEN only) for the
+# scheduled smoke check in deploy/systemd; nothing off the host reaches it. The tailnet side listens on ./run/mcp.sock,
+# reached through `tailscale serve` on the host; the public
 # side listens on ./run-public/public.sock, reached only by the cloudflared sidecar (route unifi.example.com ->
-# unix:/run/unifi-mcp-public/public.sock). The sidecar mounts ./run-public only, so it never sees the tailnet socket.
+# unix:/run/unifi-mcp-public/public.sock). The sidecar mounts ./run-public only, so it never sees the tailnet socket,
+# and it is on a network of its own (tunnel), so it cannot open the server's TCP port either: the two share the socket
+# folder and nothing else. Both networks keep their way out.
 # The public hostname below is a placeholder: set MCP_PUBLIC_BASE_URL to your real host when deploying.
 # Owner-supplied files live in ./config (see README). Write tools are on (UNIFI_ALLOW_WRITES); each still needs your approval.
-# Owner keys (fleet-key, declared in fleet.yaml): UNIFI_API_KEY, UNIFI_CERT_SHA256, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, UNIFI_MCP_TUNNEL_TOKEN.
+# Owner keys (fleet-key, declared in fleet.yaml): UNIFI_API_KEY, UNIFI_CERT_SHA256, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, UNIFI_MCP_TUNNEL_TOKEN,
+# MCP_LAN_ACCESS_TOKEN (the smoke check's token; the same value goes in /etc/unifi-mcp/smoke-token).
 # UNIFI_MCP_DATA_KEY is a Fleet-generated secret that wraps the OAuth keyring in ./data.
 services:
   unifi-mcp:
@@ -26,16 +31,22 @@ services:
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET}
       UNIFI_MCP_DATA_KEY: ${UNIFI_MCP_DATA_KEY}
+      MCP_LAN_LISTEN: http://0.0.0.0:7420
+      MCP_LAN_ACCESS_TOKEN: ${MCP_LAN_ACCESS_TOKEN}
       DOTNET_EnableDiagnostics: "0"
     volumes:
       - ./config:/config:ro
       - ./run:/run/unifi-mcp
       - ./run-public:/run/unifi-mcp-public
       - ./data:/data
+    ports:
+      - "127.0.0.1:20742:7420"
+    networks:
+      - default
 
   cloudflared:
-    # 2026.11.0 (multi-arch index digest).
-    image: cloudflare/cloudflared:2026.11.0@sha256:b94b96edf2c9c4360f8879c8580cfaa99077f19c849ec595ca2f711b27d4f344
+    # Tag and multi-arch index digest; Dependabot (docker-compose) moves both together.
+    image: cloudflare/cloudflared:2026.11.2@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     command: tunnel --no-autoupdate run
     restart: unless-stopped
     user: "${PUID}:${PGID}"
@@ -44,5 +55,11 @@ services:
       TUNNEL_TOKEN: ${UNIFI_MCP_TUNNEL_TOKEN}
     volumes:
       - ./run-public:/run/unifi-mcp-public
+    # Not the server's network: the LAN listener's port is out of its reach.
+    networks:
+      - tunnel
     depends_on:
       - unifi-mcp
+
+networks:
+  tunnel:

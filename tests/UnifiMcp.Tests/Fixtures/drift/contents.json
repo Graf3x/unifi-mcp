@@ -1,0 +1,12 @@
+[
+  { "name": "10.1.78.json", "path": "unifi-network/10.1.78.json", "sha": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1", "size": 101, "type": "file" },
+  { "name": "11.0.99.json", "path": "unifi-network/11.0.99.json", "sha": "b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9", "size": 102, "type": "file" },
+  { "name": "11.1.50.json", "path": "unifi-network/11.1.50.json", "sha": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", "size": 103, "type": "file" },
+  { "name": "11.1.58.json", "path": "unifi-network/11.1.58.json", "sha": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4", "size": 104, "type": "file" },
+  { "name": "11.1.61.json", "path": "unifi-network/11.1.61.json", "sha": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5", "size": 105, "type": "file" },
+  { "name": "9.5.21.json", "path": "unifi-network/9.5.21.json", "sha": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6", "size": 106, "type": "file" },
+  { "name": "README.md", "path": "unifi-network/README.md", "sha": "b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7", "size": 107, "type": "file" },
+  { "name": "@maintainer <img src=x onerror=alert(1)>.json", "path": "unifi-network/x.json", "sha": "not-a-sha", "size": 1, "type": "file" },
+  { "name": "12.0.1.json", "path": "unifi-network/12.0.1.json", "sha": "<script>", "size": 1, "type": "file" },
+  { "name": "old", "path": "unifi-network/old", "sha": "b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8", "size": 0, "type": "dir" }
+]
