@@ -1,5 +1,5 @@
 Saved answers for `DriftTests`: the community mirror's commits, contents and compare answers (GitHub's REST API) and
-Ubiquiti's version list and `llms.txt`, cut down to what the check reads. The shas are made up; the shapes are the real
+Ubiquiti's version list, cut down to what the check reads. The shas are made up; the shapes are the real
 ones as of 2026-12-01. One mirror file name holds an `@` mention and HTML, to check that no upstream text reaches the issue.
 
 - Mirror head `aaaa…`; its `unifi-network` folder has 10.1.78 and 11.1.50 as pinned, 11.1.58 with a new blob, 11.1.61

@@ -45,6 +45,17 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     }
 
     [Fact]
+    public void The_issue_job_runs_only_after_the_check_ran()
+    {
+        // A check that could not run fails detect; with no status function in its if, the issue job then never runs (GitHub
+        // adds success()), so the issue is never told the findings changed when only a source failed.
+        var issue = Assert.Single(Jobs(), j => j.Value.Contains("tools/api-documents-issue.sh")).Value;
+        var condition = Assert.Single(Regex.Matches(issue, @"(?m)^    if: (.*)$")).Groups[1].Value;
+        foreach (var status in new[] { "always()", "failure()", "cancelled()", "success() ||" })
+            Assert.DoesNotContain(status, condition);
+    }
+
+    [Fact]
     public void It_never_opens_a_pull_request_or_merges()
     {
         foreach (var text in new[] { Workflow, File.ReadAllText(Path.Combine(Root, "tools", "api-documents-issue.sh")) })

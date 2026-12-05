@@ -102,7 +102,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   blob shas and history and with Ubiquiti's version list, and keeps one issue labelled `api-documents` current (a
   comment when the findings change; `security` only for a pinned file whose blob changed, or rewritten history). It
   never reads a document, opens a pull request or merges: intake stays your own pull request, started with `add`. A
-  finding never fails the run; a source it cannot read does. `DriftTests` runs it against the saved answers in
+  finding never fails the run; a source it cannot read does, Ubiquiti's version list included (there is no fallback:
+  `llms.txt` names only the newest version, and a partial list would drop findings and make the issue flap). Then the
+  issue job does not run. `DriftTests` runs it against the saved answers in
   `tests/UnifiMcp.Tests/Fixtures/drift`, and `ApiDocumentsWorkflowTests` runs the issue script against a fake `gh`.
 - **Smoke check:** `SMOKE_TOKEN=... tools/smoke-check.sh <address> [listener]` checks a running server (see the
   README's Updating section). `SmokeCheckTests` runs it against the real server on a loopback LAN listener. The

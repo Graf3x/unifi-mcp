@@ -1,12 +1,13 @@
 # The API documents' daily drift check (ADR 0002). It compares openapi/network/manifest.json with the community mirror
 # (file names, blob shas, and whether each pinned commit is still in the mirror's main history, through GitHub's
-# commits, contents and compare answers) and with Ubiquiti's list of official Network versions (llms.txt when the list
-# cannot be read), and keeps one issue labelled api-documents current.
+# commits, contents and compare answers) and with Ubiquiti's list of official Network versions, and keeps one issue
+# labelled api-documents current.
 # It only detects. It never fetches or reads a document, never opens a pull request and never merges anything: intake
 # is always the owner's own reviewed pull request, started with `dotnet run --project tools/ApiDocuments -- add` and the
 # version, which classifies the document where no write token is (locally, or in that pull request's CI).
 # Two jobs: detect runs the tool with a read-only token; issue holds issues: write and runs only gh, on detect's output.
-# A finding never fails the run; only a check that cannot run does (a source that cannot be read).
+# A finding never fails the run; only a check that cannot run does (a source that cannot be read, the version list
+# included: a partial list would drop findings). Then detect fails and the issue job, which needs it, does not run.
 # The mirror's nightly job commits around 05:00-06:00 UTC, so this runs at 08:20. A pull request that touches the check
 # runs detect, never the issue step.
 name: api documents

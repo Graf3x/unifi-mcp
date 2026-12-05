@@ -30,8 +30,7 @@ public sealed record Finding(string Key, FindingKind Kind, string Text)
 
 /// <summary>One run of the check: its findings, and what it read.</summary>
 /// <param name="MirrorHead">The mirror's main commit the run compared against; null when the mirror is gone.</param>
-/// <param name="OfficialFrom">Which official list was read: the version list, or llms.txt.</param>
-public sealed partial record DriftReport(IReadOnlyList<Finding> Findings, string? MirrorHead, DateTimeOffset? MirrorDate, string OfficialFrom)
+public sealed partial record DriftReport(IReadOnlyList<Finding> Findings, string? MirrorHead, DateTimeOffset? MirrorDate)
 {
     private const string Add = "dotnet run --project tools/ApiDocuments -- add";
 
@@ -50,7 +49,6 @@ public sealed partial record DriftReport(IReadOnlyList<Finding> Findings, string
                      + $"`{Add}` and the version.");
         b.AppendLine();
         b.AppendLine(MirrorHead is null ? "Mirror: not found." : $"Mirror head: `{MirrorHead[..7]}`{(MirrorDate is { } d ? $", committed {d.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "")}.");
-        b.AppendLine($"Official versions read from {OfficialFrom}.");
         if (Findings.Count == 0)
         {
             b.AppendLine();
@@ -84,14 +82,14 @@ public sealed partial record DriftReport(IReadOnlyList<Finding> Findings, string
 /// <summary>
 /// <c>drift</c>: the daily check (.github/workflows/api-documents.yml). It compares the manifest with the community mirror,
 /// through GitHub's commits, contents and compare answers (file names, blob shas and history), and with Ubiquiti's list of
-/// official Network versions (llms.txt when the list cannot be read). It reads the manifest and nothing else of the bundle,
-/// and never fetches a document: classifying one is <c>add</c>'s job, which runs where no write token is. A source that
-/// cannot be read breaks the check (an exception); a mirror that answers 404 is a finding.
+/// official Network versions. It reads the manifest and nothing else of the bundle, and never fetches a document:
+/// classifying one is <c>add</c>'s job, which runs where no write token is. A source that cannot be read breaks the check
+/// (an exception), the version list included, since a partial list would drop findings; a mirror that answers 404 is a
+/// finding.
 /// </summary>
 public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
 {
     public const string OfficialVersions = "https://developer.ui.com/api/services/network/versions";
-    public const string OfficialIndex = "https://developer.ui.com/llms.txt";
     private const string Add = "dotnet run --project tools/ApiDocuments -- add";
 
     public async Task<DriftReport> RunAsync(CancellationToken ct = default)
@@ -102,7 +100,7 @@ public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
         var documents = manifest.Documents.ToDictionary(d => d.Version, StringComparer.Ordinal);
 
         var (head, date, mirror) = await MirrorAsync(ct);
-        var (official, officialFrom) = await OfficialAsync(ct);
+        var official = await OfficialAsync(ct);
 
         if (head is null)
             findings.Add(new("mirror-gone", FindingKind.Information,
@@ -139,7 +137,7 @@ public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
                 findings.Add(new($"official-only:{v}", FindingKind.Information,
                     $"`{v}`: Ubiquiti has an official copy and the mirror has none. For information; `{Add} {v}` would take the official copy."));
         }
-        return new DriftReport(findings.OrderBy(f => f.Key, StringComparer.Ordinal).ToList(), head, date, officialFrom);
+        return new DriftReport(findings.OrderBy(f => f.Key, StringComparer.Ordinal).ToList(), head, date);
     }
 
     /// <summary>The mirror's head commit and, at that commit, each version file's blob (null when it is no sha); no head when the mirror is gone.</summary>
@@ -187,28 +185,35 @@ public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
         };
     }
 
-    /// <summary>Ubiquiti's official Network versions: the version list, else the versions llms.txt links to.</summary>
-    private async Task<(HashSet<string> Versions, string From)> OfficialAsync(CancellationToken ct)
+    /// <summary>
+    /// Ubiquiti's official Network versions, from its version list. There is no fallback: llms.txt names only the newest
+    /// version, and a partial list would drop every other version's official findings, change the fingerprint, and comment
+    /// on, close or reopen the issue for nothing. A list that cannot be read, or names no version, stops the check.
+    /// </summary>
+    private async Task<HashSet<string>> OfficialAsync(CancellationToken ct)
     {
         var versions = new HashSet<string>(StringComparer.Ordinal);
+        string? why = null;
         try
         {
-            if (await GetAsync(OfficialVersions, ct) is { } list)
+            if (await GetAsync(OfficialVersions, ct) is not { } list) why = "it answered 403, 404 or 410";
+            else
             {
                 using var json = JsonDocument.Parse(list);
                 foreach (var item in json.RootElement.EnumerateArray())
                     if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.String)
                         AddVersion(versions, v.GetString()!.TrimStart('v'));
+                if (versions.Count == 0) why = "it names no Network version";
             }
         }
         catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException
-            || (e is OperationCanceledException && !ct.IsCancellationRequested)) { versions.Clear(); }
-        if (versions.Count > 0) return (versions, "the version list");
-
-        var index = await GetAsync(OfficialIndex, ct) ?? throw new HttpRequestException($"neither {OfficialVersions} nor {OfficialIndex} could be read");
-        foreach (Match m in OfficialLink().Matches(Encoding.UTF8.GetString(index))) AddVersion(versions, m.Groups[1].Value);
-        if (versions.Count == 0) throw new HttpRequestException($"{OfficialIndex} names no Network version");
-        return (versions, "llms.txt (it names only the newest official version)");
+            || (e is OperationCanceledException && !ct.IsCancellationRequested)) // a timeout, not the caller giving up
+        {
+            why = e is OperationCanceledException ? "it timed out" : e.Message;
+        }
+        return why is null ? versions
+            : throw new InvalidDataException($"Ubiquiti's version list ({OfficialVersions}) could not be read ({why}), and without the "
+                                             + "whole list the check cannot tell which versions are official.");
     }
 
     private static void AddVersion(HashSet<string> versions, string candidate)
@@ -241,7 +246,4 @@ public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
 
     [GeneratedRegex(@"^(\d+\.\d+\.\d+)\.json$")]
     private static partial Regex VersionFile();
-
-    [GeneratedRegex(@"https://developer\.ui\.com/network/v(\d+\.\d+\.\d+)/")]
-    private static partial Regex OfficialLink();
 }

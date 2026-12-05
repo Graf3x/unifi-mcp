@@ -35,7 +35,6 @@ public sealed class DriftTests
                 $"{Intake.GitHubApi}/commits?sha=main&per_page=1" => "commits.json",
                 $"{Intake.GitHubApi}/contents/unifi-network?ref={Head}" => "contents.json",
                 Drift.OfficialVersions => "versions.json",
-                Drift.OfficialIndex => "llms.txt",
                 _ when url.StartsWith($"{Intake.GitHubApi}/compare/", StringComparison.Ordinal) && url.EndsWith($"...{Head}", StringComparison.Ordinal)
                     => $"compare-{url[(Intake.GitHubApi.Length + "/compare/".Length)..url.IndexOf("...", StringComparison.Ordinal)]}.json",
                 _ => null,
@@ -135,24 +134,40 @@ public sealed class DriftTests
         Assert.True(history.Security);
     }
 
-    [Fact]
-    public async Task The_version_list_falls_back_to_llms_txt()
+    /// <summary>The version list answers <paramref name="code"/> with <paramref name="body"/>; the rest from the fixtures.</summary>
+    private sealed class VersionList(HttpStatusCode code, string body) : HttpMessageHandler
     {
-        var source = new Saved();
-        source.Failing.Add(Drift.OfficialVersions);
-        var (report, _) = await Run(Manifest(), source);
-        // llms.txt names only the newest official version: 11.0.104 is still found, and the Protect line is not Network.
-        Assert.Contains("official-only:11.0.104", Keys(report));
-        Assert.DoesNotContain(Keys(report), k => k.Contains("7.0.1"));
-        Assert.Contains("llms.txt", report.Markdown());
+        private readonly HttpMessageInvoker _saved = new(new Saved());
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            request.RequestUri!.ToString() == Drift.OfficialVersions
+                ? Task.FromResult(new HttpResponseMessage(code) { Content = new StringContent(body) })
+                : _saved.SendAsync(request, ct);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, "")]
+    [InlineData(HttpStatusCode.NotFound, "")]
+    [InlineData(HttpStatusCode.Forbidden, "")]
+    [InlineData(HttpStatusCode.OK, "<html>not json</html>")]
+    [InlineData(HttpStatusCode.OK, "[]")]
+    [InlineData(HttpStatusCode.OK, "{\"versions\":[]}")]
+    public async Task An_unreadable_version_list_stops_the_check_instead_of_dropping_findings(HttpStatusCode code, string body)
+    {
+        // A partial list (llms.txt names only the newest version) would drop every other version's official findings,
+        // change the fingerprint, and comment on, close or reopen the issue for nothing.
+        using var http = new HttpClient(new VersionList(code, body));
+        var e = await Assert.ThrowsAsync<InvalidDataException>(() => new Drift(Manifest(), http).RunAsync());
+        Assert.Contains("version list", e.Message);
+        Assert.Contains("cannot tell which versions are official", e.Message);
     }
 
     [Fact]
     public async Task A_source_that_cannot_be_read_breaks_the_check()
     {
         var source = new Saved();
-        source.Failing.UnionWith([Drift.OfficialVersions, Drift.OfficialIndex]);
-        await Assert.ThrowsAsync<HttpRequestException>(() => Run(Manifest(), source));
+        source.Failing.Add(Drift.OfficialVersions);
+        await Assert.ThrowsAsync<InvalidDataException>(() => Run(Manifest(), source));
 
         var github = new Saved();
         github.Failing.Add($"{Intake.GitHubApi}/contents/unifi-network?ref={Head}");

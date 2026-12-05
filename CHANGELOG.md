@@ -27,7 +27,9 @@ follow [Semantic Versioning](https://semver.org/).
   manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
   and keeps one issue labelled `api-documents` current, with a comment when the findings change. `security` is added
   only when a pinned file's blob changed or the history it is pinned in was rewritten. It never reads a document, opens a
-  pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails.
+  pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails,
+  and then the issue is left alone: that includes Ubiquiti's version list not being read, since a partial list would drop
+  findings and make the issue flap.
 - `tools/ApiDocuments add` classifies what it takes in: against the nearest lower document (operations added or
   removed, newly required request fields, enum values, fields newly marked secret, how much prose changed), against the
   copy it replaces, and an official copy against the mirror's copy of the same version (a mirror copy that does not read
