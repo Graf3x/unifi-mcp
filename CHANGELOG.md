@@ -25,7 +25,10 @@ follow [Semantic Versioning](https://semver.org/).
 - `docs/adr/0002` records the decision.
 - A daily check of the API documents (`.github/workflows/api-documents.yml`, 08:20 UTC or by hand). It compares the
   manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
-  and keeps one issue labelled `api-documents` current, with a comment when the findings change. `security` is added
+  and keeps one issue labelled `api-documents` current, with a comment when the findings change. Only an issue carrying
+  the check's hidden marker is kept current, so another issue under the label is never overwritten. The body stays under
+  GitHub's limit (security findings first, then a count of the rest; the run's artifact has them all), and the script
+  refuses a body or comment that is too long or holds an `@`. `security` is added
   only when a pinned file's blob changed or the history it is pinned in was rewritten. It never reads a document, opens a
   pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails,
   and then the issue is left alone: that includes Ubiquiti's version list not being read, since a partial list would drop

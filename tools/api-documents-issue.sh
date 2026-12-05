@@ -5,6 +5,8 @@
 #
 #   tools/api-documents-issue.sh <drift output folder>     needs gh, with GH_TOKEN and GH_REPO set
 #
+# - The issue is the newest labelled api-documents whose body carries the tool's hidden marker; another issue under the
+#   label is never adopted or written to.
 # - No issue yet: opens one when there are findings, labelled api-documents (and security when one is a security
 #   finding), and does nothing when there are none.
 # - An issue: its body is replaced every run; the security label follows the findings. When the set of findings changed
@@ -16,6 +18,9 @@ set -euo pipefail
 dir=${1:?usage: tools/api-documents-issue.sh <drift output folder>}
 label=api-documents
 title="API documents: the mirror or the official list moved"
+# Both must match tools/ApiDocuments (DriftReport.Marker and DriftReport.BodyLimit; ApiDocumentsWorkflowTests checks).
+marker='<!-- unifi-mcp:api-documents-drift -->'
+limit=60000
 
 fingerprint=$(tr -d '[:space:]' < "$dir/fingerprint")
 count=$(tr -d '[:space:]' < "$dir/count")
@@ -24,7 +29,15 @@ security=$(tr -d '[:space:]' < "$dir/security")
 [[ $fingerprint =~ ^([0-9a-f]{16}|none)$ ]] || { echo "issue: bad fingerprint" >&2; exit 2; }
 [[ $count =~ ^[0-9]+$ ]] || { echo "issue: bad count" >&2; exit 2; }
 [[ $security =~ ^(true|false)$ ]] || { echo "issue: bad security flag" >&2; exit 2; }
-for f in body.md comment.md; do [ -s "$dir/$f" ] || { echo "issue: $f is missing" >&2; exit 2; }; done
+for f in body.md comment.md; do
+  [ -s "$dir/$f" ] || { echo "issue: $f is missing" >&2; exit 2; }
+  # GitHub refuses a body or comment over 65,536 characters; the tool cuts its own to the limit.
+  size=$(( $(wc -c < "$dir/$f") ))
+  [ "$size" -le "$limit" ] || { echo "issue: $f is $size bytes, over $limit" >&2; exit 2; }
+  # The tool writes no @; one here would mention, and notify, someone.
+  if grep -q '@' "$dir/$f"; then echo "issue: $f holds an @, which would mention someone; refused" >&2; exit 2; fi
+done
+grep -qxF -- "$marker" "$dir/body.md" || { echo "issue: body.md lacks the check's marker" >&2; exit 2; }
 
 # Labels the first run needs; an existing one is left as the owner set it.
 gh label create "$label" --color 0e8a16 --description "The daily API document drift check" >/dev/null 2>&1 || true
@@ -32,7 +45,16 @@ if [ "$security" = true ]; then
   gh label create security --color b60205 --description "Needs a look for security reasons" >/dev/null 2>&1 || true
 fi
 
-number=$(gh issue list --label "$label" --state all --limit 1 --json number --jq '.[0].number // empty')
+# The newest labelled issue that is the check's own. Listed first, so a list that fails stops the run rather than open a
+# second issue.
+candidates=$(gh issue list --label "$label" --state all --limit 30 --json number --jq '.[].number')
+number=
+body=
+for candidate in $candidates; do
+  [[ $candidate =~ ^[0-9]+$ ]] || continue
+  body=$(gh issue view "$candidate" --json body --jq .body)
+  if grep -qxF -- "$marker" <<<"$body"; then number=$candidate; break; fi
+done
 if [ -z "$number" ]; then
   if [ "$count" -eq 0 ]; then echo "issue: no drift and no issue; nothing to do"; exit 0; fi
   labels=(--label "$label")
@@ -40,10 +62,9 @@ if [ -z "$number" ]; then
   gh issue create --title "$title" --body-file "$dir/body.md" "${labels[@]}"
   exit 0
 fi
-[[ $number =~ ^[0-9]+$ ]] || { echo "issue: gh gave no issue number" >&2; exit 1; }
 
 state=$(gh issue view "$number" --json state --jq .state)
-previous=$(gh issue view "$number" --json body --jq .body | sed -n 's/^Findings: `\([0-9a-fnoe]*\)`$/\1/p' | tail -n 1)
+previous=$(sed -n 's/^Findings: `\([0-9a-fnoe]*\)`$/\1/p' <<<"$body" | tail -n 1)
 
 if [ "$security" = true ]; then
   gh issue edit "$number" --add-label security

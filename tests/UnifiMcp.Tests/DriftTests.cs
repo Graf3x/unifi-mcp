@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using ApiDocumentsTool;
 
 namespace UnifiMcp.Tests;
@@ -204,7 +205,7 @@ public sealed class DriftTests
     public async Task No_upstream_text_reaches_the_issue()
     {
         var (report, _) = await Run(Manifest());
-        foreach (var text in new[] { report.Markdown(), report.Summary() })
+        foreach (var text in new[] { report.Markdown().Replace(DriftReport.Marker, ""), report.Summary() })
         {
             Assert.DoesNotContain("@", text);
             Assert.DoesNotContain("<", text);
@@ -243,5 +244,38 @@ public sealed class DriftTests
         Assert.Contains("`dotnet run --project tools/ApiDocuments -- add 11.1.61`", body);
         Assert.Contains($"Findings: `{report.Fingerprint}`", body);
         Assert.True(body.Length < 4000, $"the body is {body.Length} characters");
+    }
+
+    // ---- The issue's body: marked as the check's own, and never over GitHub's limit ---------------------------------
+
+    [Fact]
+    public async Task The_body_carries_the_check_s_marker()
+    {
+        var (report, _) = await Run(Manifest());
+        Assert.StartsWith(DriftReport.Marker + "\n", report.Body().ReplaceLineEndings("\n"));
+        Assert.Equal(report.Markdown(), report.Body());
+    }
+
+    [Fact]
+    public void A_body_with_too_many_findings_is_cut_security_first_and_says_how_many_more()
+    {
+        var info = Enumerable.Range(0, 3000).Select(i =>
+            new Finding($"a-info:{i:D4}", FindingKind.Information, $"`{i}`: an information finding, long enough to add up quickly over many lines of the body."));
+        var security = Enumerable.Range(0, 40).Select(i =>
+            new Finding($"z-security:{i:D2}", FindingKind.Security, $"`{i}`: a security finding the owner must see first."));
+        var report = new DriftReport(info.Concat(security).OrderBy(f => f.Key, StringComparer.Ordinal).ToList(), Head, null);
+
+        var body = report.Body();
+        var full = report.Markdown();
+
+        Assert.True(Encoding.UTF8.GetByteCount(body) <= DriftReport.BodyLimit, $"the body is {Encoding.UTF8.GetByteCount(body)} bytes");
+        Assert.True(Encoding.UTF8.GetByteCount(full) > DriftReport.BodyLimit);
+        Assert.All(security, f => Assert.Contains(f.Text, body));
+        var shown = info.Count(f => body.Contains(f.Text, StringComparison.Ordinal));
+        Assert.Contains($"and {3000 - shown} more; see the run's artifact", body);
+        // The fingerprint stays over every finding, and the full report keeps them all.
+        Assert.EndsWith($"Findings: `{report.Fingerprint}`\n", body.ReplaceLineEndings("\n"));
+        Assert.All(info, f => Assert.Contains(f.Text, full));
+        Assert.Equal(report.Fingerprint, new DriftReport(report.Findings.Reverse().ToList(), Head, null).Fingerprint);
     }
 }

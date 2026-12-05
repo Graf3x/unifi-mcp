@@ -75,7 +75,7 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     {
         var dir = Path.Combine(_dir, "drift");
         Directory.CreateDirectory(dir);
-        File.WriteAllText(Path.Combine(dir, "body.md"), $"Body.\n\nFindings: `{fingerprint}`\n");
+        File.WriteAllText(Path.Combine(dir, "body.md"), $"{ApiDocumentsTool.DriftReport.Marker}\nBody.\n\nFindings: `{fingerprint}`\n");
         File.WriteAllText(Path.Combine(dir, "comment.md"), "Comment.\n");
         File.WriteAllText(Path.Combine(dir, "fingerprint"), fingerprint + "\n");
         File.WriteAllText(Path.Combine(dir, "count"), count + "\n");
@@ -84,7 +84,10 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
     }
 
     /// <summary>Runs the script with a gh that logs each call and plays an issue (none when <paramref name="number"/> is empty).</summary>
-    private List<string> Issue(string output, string number = "", string state = "OPEN", string previous = "none", string fail = "")
+    /// <param name="marked">Whether that issue's body carries the check's marker, as one the check opened does.</param>
+    /// <param name="refused">Whether the script should refuse the output folder and exit non-zero.</param>
+    private List<string> Issue(string output, string number = "", string state = "OPEN", string previous = "none", string fail = "",
+        bool marked = true, bool refused = false)
     {
         var bash = Bash();
         var bin = Path.Combine(_dir, "bin");
@@ -98,7 +101,9 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
               "issue view")
                 case "$*" in
                   *state*) printf '%s\n' "$FAKE_STATE" ;;
-                  *body*) printf 'Old body.\n\nFindings: `%s`\n' "$FAKE_PREVIOUS" ;;
+                  *body*)
+                    if [ "$FAKE_MARKED" = true ]; then printf '%s\n' "$FAKE_MARKER"; fi
+                    printf 'Old body.\n\nFindings: `%s`\n' "$FAKE_PREVIOUS" ;;
                 esac ;;
             esac
             """.Replace("\r\n", "\n"));
@@ -121,11 +126,13 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         start.Environment["FAKE_STATE"] = state;
         start.Environment["FAKE_PREVIOUS"] = previous;
         start.Environment["FAKE_FAIL"] = fail;
+        start.Environment["FAKE_MARKED"] = marked ? "true" : "false";
+        start.Environment["FAKE_MARKER"] = ApiDocumentsTool.DriftReport.Marker;
         using var p = Process.Start(start)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
         var stderr = p.StandardError.ReadToEnd();
         p.WaitForExit();
-        Assert.True(fail.Length > 0 ? p.ExitCode != 0 : p.ExitCode == 0, stderr + stdout.Result);
+        Assert.True(fail.Length > 0 || refused ? p.ExitCode != 0 : p.ExitCode == 0, stderr + stdout.Result);
         return File.ReadAllLines(log).Where(l => l.Length > 0).Select(l => l.Replace(output.Replace('\\', '/'), "OUT")).ToList();
     }
 
@@ -218,5 +225,54 @@ public sealed class ApiDocumentsWorkflowTests : IDisposable
         var dir = Output("0123456789abcdef", 1, false);
         File.WriteAllText(Path.Combine(dir, "fingerprint"), "@everyone\n");
         Assert.Throws<Xunit.Sdk.TrueException>(() => Issue(dir));
+    }
+
+    // ---- Only the check's own issue, and only bodies GitHub takes ----------------------------------------------------
+
+    [Fact]
+    public void A_labelled_issue_without_the_marker_is_left_alone_and_a_new_one_opened()
+    {
+        // Someone else's issue under the same label, newest: never adopted, its body never overwritten.
+        var writes = Writes(Issue(Output("0123456789abcdef", 2, false), number: "7", previous: "0123456789abcdef", marked: false)).ToList();
+        var create = Assert.Single(writes);
+        Assert.StartsWith("issue create", create);
+        Assert.DoesNotContain(writes, c => c.Contains(" 7", StringComparison.Ordinal));
+
+        Assert.Empty(Writes(Issue(Output("none", 0, false), number: "7", previous: "0123456789abcdef", marked: false)));
+    }
+
+    [Fact]
+    public void A_labelled_issue_with_the_marker_is_the_one_kept_current()
+    {
+        var writes = Writes(Issue(Output("0123456789abcdef", 2, false), number: "7", previous: "0123456789abcdef")).ToList();
+        Assert.Equal(["issue edit 7 --remove-label security", "issue edit 7 --body-file OUT/body.md"], writes);
+    }
+
+    [Theory]
+    [InlineData("body.md")]
+    [InlineData("comment.md")]
+    public void A_body_or_comment_with_a_mention_is_refused_before_any_call(string file)
+    {
+        var dir = Output("0123456789abcdef", 1, false);
+        File.AppendAllText(Path.Combine(dir, file), "Thanks @someone.\n");
+        Assert.Empty(Issue(dir, number: "7", refused: true));
+    }
+
+    [Theory]
+    [InlineData("body.md")]
+    [InlineData("comment.md")]
+    public void A_body_or_comment_over_the_cap_is_refused_before_any_call(string file)
+    {
+        var dir = Output("0123456789abcdef", 1, false);
+        File.AppendAllText(Path.Combine(dir, file), new string('x', ApiDocumentsTool.DriftReport.BodyLimit));
+        Assert.Empty(Issue(dir, number: "7", refused: true));
+    }
+
+    [Fact]
+    public void The_script_and_the_tool_agree_on_the_cap_and_the_marker()
+    {
+        var script = File.ReadAllText(Path.Combine(Root, "tools", "api-documents-issue.sh"));
+        Assert.Contains($"limit={ApiDocumentsTool.DriftReport.BodyLimit}", script);
+        Assert.Contains($"marker='{ApiDocumentsTool.DriftReport.Marker}'", script);
     }
 }

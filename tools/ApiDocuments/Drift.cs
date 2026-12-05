@@ -40,32 +40,72 @@ public sealed partial record DriftReport(IReadOnlyList<Finding> Findings, string
     public string Fingerprint => Findings.Count == 0 ? "none"
         : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', Findings.Select(f => f.Key).Order(StringComparer.Ordinal)))))[..16];
 
-    /// <summary>The issue's body: short, and nothing in it comes from upstream unchecked.</summary>
-    public string Markdown()
+    /// <summary>
+    /// The first line of every body: a hidden mark that says the issue is this check's own. tools/api-documents-issue.sh
+    /// keeps only an issue whose body has it, so another issue under the same label is never overwritten.
+    /// </summary>
+    public const string Marker = "<!-- unifi-mcp:api-documents-drift -->";
+
+    /// <summary>
+    /// The most UTF-8 bytes the issue's body or comment may have. GitHub refuses one over 65,536 characters; bytes are
+    /// never fewer than characters, and the rest is room to spare. tools/api-documents-issue.sh refuses a longer one.
+    /// </summary>
+    public const int BodyLimit = 60_000;
+
+    /// <summary>The whole report, every finding listed: the run's artifact (report.md) and its log.</summary>
+    public string Markdown() => Render(int.MaxValue);
+
+    /// <summary>
+    /// The issue's body: the report, cut to <see cref="BodyLimit"/> with security findings first and a line saying how many
+    /// more the artifact has. The fingerprint on its last line is still over every finding. Nothing in it comes from
+    /// upstream unchecked.
+    /// </summary>
+    public string Body() => Render(BodyLimit);
+
+    private string Render(int limit)
     {
         var b = new StringBuilder();
-        b.AppendLine("The daily check compares `openapi/network/manifest.json` with the community mirror's file names, blob shas and history, "
-                     + "and with Ubiquiti's list of official versions. It only reports: intake is always your own pull request, started with "
-                     + $"`{Add}` and the version.");
-        b.AppendLine();
-        b.AppendLine(MirrorHead is null ? "Mirror: not found." : $"Mirror head: `{MirrorHead[..7]}`{(MirrorDate is { } d ? $", committed {d.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "")}.");
+        void Line(string text = "") => b.Append(text).Append('\n');
+        Line(Marker);
+        Line("The daily check compares `openapi/network/manifest.json` with the community mirror's file names, blob shas and history, "
+             + "and with Ubiquiti's list of official versions. It only reports: intake is always your own pull request, started with "
+             + $"`{Add}` and the version.");
+        Line();
+        Line(MirrorHead is null ? "Mirror: not found." : $"Mirror head: `{MirrorHead[..7]}`{(MirrorDate is { } d ? $", committed {d.UtcDateTime:yyyy-MM-dd HH:mm} UTC" : "")}.");
         if (Findings.Count == 0)
         {
-            b.AppendLine();
-            b.AppendLine("No drift: the mirror and the official list match the manifest.");
+            Line();
+            Line("No drift: the mirror and the official list match the manifest.");
         }
+        static string More(int count) => $"- \u2026and {count} more; see the run's artifact (report.md).\n";
+        var end = $"\nFindings: `{Fingerprint}`\n";
+        // Room kept for the last lines: how many findings were left out, and the fingerprint.
+        var reserve = Bytes(More(Findings.Count)) + Bytes(end);
+        var size = Bytes(b.ToString());
+        var shown = 0;
+        var full = false;
         foreach (var (kind, title) in new[] { (FindingKind.Security, "Security"), (FindingKind.Intake, "To take in"), (FindingKind.Information, "For information") })
         {
-            var group = Findings.Where(f => f.Kind == kind).ToList();
-            if (group.Count == 0) continue;
-            b.AppendLine();
-            b.AppendLine($"### {title}");
-            foreach (var finding in group) b.AppendLine($"- {finding.Text}");
+            var header = $"\n### {title}\n";
+            foreach (var finding in Findings.Where(f => f.Kind == kind))
+            {
+                var line = $"- {finding.Text}\n";
+                var more = Bytes(header) + Bytes(line);
+                // Once one does not fit, none after it is shown, so no later kind takes the place of a security finding.
+                if (size + more + reserve > limit) { full = true; break; }
+                b.Append(header).Append(line);
+                size += more;
+                header = "";
+                shown++;
+            }
+            if (full) break;
         }
-        b.AppendLine();
-        b.AppendLine($"Findings: `{Fingerprint}`");
+        if (shown < Findings.Count) b.Append(More(Findings.Count - shown));
+        b.Append(end);
         return b.ToString();
     }
+
+    private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
 
     /// <summary>The comment for a change in the findings: one line each, at most ten.</summary>
     public string Summary()

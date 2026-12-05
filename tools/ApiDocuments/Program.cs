@@ -7,7 +7,8 @@ using UnifiMcp;
 //   dotnet run --project tools/ApiDocuments -- regenerate      rewrites the contract hashes and generated lists from the files
 //   dotnet run --project tools/ApiDocuments -- readme          prints the README's write tools table
 //   dotnet run --project tools/ApiDocuments -- drift [--out d]  the daily check: names, blob shas and history only; reads no
-//                                                               document. --out writes body.md, comment.md, fingerprint,
+//                                                               document. --out writes body.md (cut to fit an issue),
+//                                                               report.md (every finding), comment.md, fingerprint,
 //                                                               count and security for the workflow's issue step
 // Options: --root <repository root> (default: the current directory).
 var root = Directory.GetCurrentDirectory();
@@ -56,7 +57,8 @@ switch (rest)
         if (options is [_, var outDirectory])
         {
             Directory.CreateDirectory(outDirectory);
-            File.WriteAllText(Path.Combine(outDirectory, "body.md"), report.Markdown());
+            File.WriteAllText(Path.Combine(outDirectory, "body.md"), report.Body());
+            File.WriteAllText(Path.Combine(outDirectory, "report.md"), report.Markdown());
             File.WriteAllText(Path.Combine(outDirectory, "comment.md"), report.Summary());
             File.WriteAllText(Path.Combine(outDirectory, "fingerprint"), report.Fingerprint + "\n");
             File.WriteAllText(Path.Combine(outDirectory, "count"), report.Findings.Count + "\n");
