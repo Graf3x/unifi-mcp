@@ -452,7 +452,7 @@ public sealed class IntakeTests : IDisposable
 
     /// <summary>Every file in the bundle folder, by name, with its bytes.</summary>
     private Dictionary<string, string> Snapshot() =>
-        Directory.GetFiles(Folder.Directory).ToDictionary(Path.GetFileName, f => Convert.ToHexString(File.ReadAllBytes(f)))!;
+        Directory.GetFiles(Folder.Directory).ToDictionary(f => Path.GetFileName(f), f => Convert.ToHexString(File.ReadAllBytes(f)));
 
     [Fact]
     public async Task A_refresh_that_changes_the_contract_of_aliased_versions_is_refused_and_changes_nothing()
