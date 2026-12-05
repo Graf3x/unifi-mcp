@@ -565,7 +565,9 @@ started with `--strict-config`). If a setting below seems to have no effect, com
 approval form only to clients on revision 2026-07-28, so with writes on it refuses every write from Codex. A change that
 lets Codex show the form is in progress and will be reviewed before it lands. Until then, don't turn on
 `UNIFI_ALLOW_CONFIRM_FALLBACK` to get writes in Codex: it would let the model approve its own writes, on every client
-that can't show the form.
+that can't show the form. Codex's `approvals_reviewer = "auto_review"` would take away the last person in that
+loop: it hands Codex's own prompt before a tool that changes something to an AI reviewer instead of you. It doesn't
+touch the server's approval form, which Codex still shows you.
 
 **Don't turn on Codex's `mcp_2026_07_28` feature for this server.** It is under development and off by default. With
 `[features] mcp_2026_07_28 = true`, Codex connects on 2026-07-28 and reaches the approval form. In Full access

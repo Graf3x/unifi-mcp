@@ -60,7 +60,8 @@ follow [Semantic Versioning](https://semver.org/).
   models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says plainly that Codex reads
   only for now: by default it connects on MCP 2025-06-18, and the server offers the approval form only on 2026-07-28,
   so it refuses Codex's writes. It warns not to turn on Codex's under-development `mcp_2026_07_28` feature, under
-  which Codex in Full access accepts the form without showing it. It says this repository's marketplace brings
+  which Codex in Full access accepts the form without showing it, and that with the confirm fallback on, Codex's
+  `approvals_reviewer = "auto_review"` leaves no person in the loop. It says this repository's marketplace brings
   Codex the skill and not the server. `codex.config.toml.example` has the same blocks, and the README's guide table
   has a row for Codex.
 - The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
