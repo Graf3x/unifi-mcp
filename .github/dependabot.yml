@@ -98,6 +98,7 @@ updates:
           - "*"
     ignore:
       - dependency-name: "ghcr.io/graf3x/unifi-mcp"
+      - dependency-name: "graf3x/unifi-mcp"
       - dependency-name: "unifi-mcp"
 
   - package-ecosystem: github-actions

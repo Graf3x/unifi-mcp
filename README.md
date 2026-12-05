@@ -623,8 +623,9 @@ read -rs SMOKE_TOKEN && export SMOKE_TOKEN
 tools/smoke-check.sh http://192.168.1.20:7420 lan
 ```
 
-The second argument is optional: the listener `/healthz` must name (`public`, `lan` or `tailnet`). A server that takes
-neither token (sign-in only) can be checked this way only as far as `/healthz`.
+The second argument is optional: the listener `/healthz` must name (`public`, `lan` or `tailnet`). The script needs a token,
+so a server that takes neither (sign-in only) can be checked only as far as `/healthz`, with
+`curl -fsS <address>/healthz`.
 
 To check a release image before you run it, with the GitHub CLI: the first command checks it was built and signed by
 this repository's release workflow for the tag `v<version>`, the second checks its SBOM (what it contains) was signed
