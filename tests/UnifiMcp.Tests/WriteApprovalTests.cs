@@ -375,6 +375,25 @@ public class WriteApprovalTests
     }
 
     [Theory]
+    [InlineData("form, mrtr", false, "This client can show the owner's confirmation form")]
+    [InlineData("form, elicit", false, "This client can show the owner's confirmation form")]
+    [InlineData("no form, mrtr", false, "so every write is refused here")]
+    [InlineData("no form, elicit", false, "so every write is refused here")]
+    [InlineData("no form, elicit", true, "The owner turned on the confirm fallback")]
+    public async Task Getting_started_says_whether_this_client_can_show_the_form(string client, bool confirmFallback, string said)
+    {
+        await using var h = await StartAsync(confirmFallback: confirmFallback);
+        var path = client.EndsWith("elicit", StringComparison.Ordinal) ? "elicit" : "mrtr";
+        await using var mcp = client.StartsWith("form", StringComparison.Ordinal)
+            ? await ConnectOnAsync(h, path, _ => Harness.Owner("decline"))
+            : await h.ConnectAsync(protocolVersion: path == "elicit" ? "2025-06-18" : null);
+
+        var (text, _) = await CallAsync(mcp, [], tool: "getting_started");
+
+        Assert.Contains(said, text);
+    }
+
+    [Theory]
     [InlineData("no answer")]
     [InlineData("cancelled")]
     public async Task An_approved_write_that_got_no_answer_keeps_its_approval_on_record(string status)
