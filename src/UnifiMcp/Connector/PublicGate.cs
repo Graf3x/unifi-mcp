@@ -106,12 +106,13 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
     /// requests carry, gates nothing: a tailnet caller reaches only the public routes, and loses its login header on the
     /// way in like anyone else. tailscaled passes CF-Connecting-IP through untouched, so under Funnel that header is the
     /// client's own. Cloudflare sets CF-Connecting-IP and passes a client's X-Forwarded-* through, so on that route those
-    /// mean nothing.
+    /// mean nothing. On either route the caller is one address, written canonically; anything else (a repeated header,
+    /// which arrives comma-joined, or garbage) is <see cref="Unverified"/>, never a bucket of its own.
     /// </summary>
     private (HostString Host, string Caller) Ingress(HttpRequest request)
     {
         if (!settings.PublicViaFunnel)
-            return (request.Host, request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 and <= 64 } ip ? LogText.Clean(ip) : Unverified);
+            return (request.Host, Address(request.Headers["CF-Connecting-IP"].ToString()));
         return (new HostString(request.Headers["X-Forwarded-Host"].ToString()), Address(request.Headers["X-Forwarded-For"].ToString()));
     }
 
