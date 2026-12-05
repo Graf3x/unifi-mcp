@@ -51,8 +51,9 @@ public sealed class UnifiClient(Settings settings, ConsoleTransport transport)
     /// <summary>The Integration API's path for the console's version, from its root.</summary>
     public const string InfoPath = "/v1/info";
 
-    /// <param name="untilSent">Stops the request while it waits for its turn, up to the moment it goes to the console
-    /// (<see cref="UnifiNotSent"/>); once sent it has no effect. See <see cref="ConsoleTransport.SendAsync"/>.</param>
+    /// <param name="untilSent">Stops the request while it waits for its turn, up to the moment it is handed to the HTTP
+    /// client (<see cref="UnifiNotSent"/>); from then on, the connection to the console included, it has no effect. See
+    /// <see cref="ConsoleTransport.SendAsync"/>.</param>
     public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, CancellationToken untilSent = default)
     {
         if (method != HttpMethod.Get && !settings.AllowWrites)

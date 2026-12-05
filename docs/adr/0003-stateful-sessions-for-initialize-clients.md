@@ -89,9 +89,12 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   request's flow). If it has ended or been aborted, nothing is sent, and the audit log says
   `not sent: approved by form after its request was gone`. An approved write can still wait up to 30 seconds for a turn
   at the console (`ConsoleTransport.MaxInFlight` requests at once, from every call), so the request's `RequestAborted`
-  is linked into that wait and checked once more just before the write goes out. A request that ends in that time sends
-  nothing, and the audit line says `-> not sent: its request had ended`. Once the console has the write, a later cut
-  cannot take it back: the write stands, and the audit line has the console's status.
+  is linked into that wait and checked once more just before the write is handed to the HTTP client. A request that
+  ends in that time sends nothing, and the audit line says `-> not sent: its request had ended`. After that check the
+  write goes out: if no connection to the console is open, the client opens one first (a TCP connect and the TLS
+  handshake), and a request that ends during it no longer stops the write. Nor can a cut once the console has the
+  write take it back: the write stands, and the audit line has the console's status. Either way it is the write the
+  owner approved, sent once; the client only misses its result.
 
 ## What it costs
 

@@ -75,9 +75,11 @@ public sealed class ConsoleTransport : IDisposable
     /// <see cref="UpstreamBudget"/> has left, whether or not the console declared a length; its bytes are charged to that
     /// budget as they arrive.
     /// </summary>
-    /// <param name="untilSent">Cancelled, it stops the request while it waits for its turn and just before it is sent,
-    /// with <see cref="UnifiNotSent"/>. Once the request has gone to the console it is ignored: cancelling then could not
-    /// take the request back, only lose its answer.</param>
+    /// <param name="untilSent">Cancelled, it stops the request while it waits for its turn and once more just before it
+    /// is handed to the HTTP client, with <see cref="UnifiNotSent"/>. From then on it is ignored, while a connection to
+    /// the console is opened too: the client has no point between connecting and writing where a request could still be
+    /// held back, and cancelling after the write could not take it back, only lose its answer. A write that goes out
+    /// this way is one the owner approved, the same as one cut off after it was sent.</param>
     public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, CancellationToken untilSent = default)
     {
         var missing = _settings.Missing();
