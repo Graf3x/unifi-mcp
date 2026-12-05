@@ -371,10 +371,13 @@ public sealed partial class ReleaseTests
         return named;
     }
 
-    /// <summary>Each Claude Code plugin's manifest, plugins/&lt;name&gt;/.claude-plugin/plugin.json.</summary>
+    /// <summary>
+    /// Each plugin's two manifests, plugins/&lt;name&gt;/.claude-plugin/plugin.json for Claude Code and
+    /// plugins/&lt;name&gt;/.codex-plugin/plugin.json for Codex.
+    /// </summary>
     internal static IEnumerable<string> PluginManifests(string root) =>
         Directory.GetDirectories(Path.Combine(root, "plugins")).Order(StringComparer.Ordinal)
-            .Select(d => Path.Combine(d, ".claude-plugin", "plugin.json"));
+            .SelectMany(d => new[] { Path.Combine(d, ".claude-plugin", "plugin.json"), Path.Combine(d, ".codex-plugin", "plugin.json") });
 
     [Fact]
     public void Every_place_that_names_the_release_version_agrees()
