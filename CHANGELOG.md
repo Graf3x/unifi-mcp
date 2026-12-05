@@ -74,8 +74,10 @@ follow [Semantic Versioning](https://semver.org/).
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
-  `redaction:` line naming the field and the copy that marked it. A marking under the operation's new name from the
-  manifest's renames does not count, as a document that serves the old name still needs the old name's list.
+  `redaction:` line naming the field and the copy that marked it, and leaves the bundle as it was: the documents and
+  `manifest.json` are untouched, so a re-run is refused the same way instead of finding the version served and saying
+  there is nothing to do. A marking under the operation's new name from the manifest's renames does not count, as a
+  document that serves the old name still needs the old name's list.
 - When the console's version was read at startup and the console later fits a document from before the DPI rename,
   `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
   `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
