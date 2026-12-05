@@ -51,7 +51,7 @@ follow [Semantic Versioning](https://semver.org/).
   moved in a list is no removal.
 - `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
   `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN` (or a file
-  named in `SMOKE_TOKEN_FILE`).
+  named in `SMOKE_TOKEN_FILE`). It carries the session its `initialize` opens and ends it with DELETE.
 - The owner's Fleet bundle runs it every half hour: `deploy/compose.yaml` turns on the LAN listener, published on the
   host's loopback only (`127.0.0.1:20742`) with a new `MCP_LAN_ACCESS_TOKEN` owner key, and `deploy/systemd/` has the
   timer, the service (the token as a systemd credential) and an alert that mails the owner when a run fails, at most
