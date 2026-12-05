@@ -17,7 +17,9 @@ public sealed class FakeUnifi : HttpMessageHandler
     public sealed record Seen(string Method, string Path, string? Body, string? ApiKey, string Scheme, string Host);
 
     private readonly Dictionary<string, (int Status, string Json)> _routes = new(StringComparer.Ordinal);
-    public List<Seen> Requests { get; } = [];
+    private readonly List<Seen> _requests = [];
+    /// <summary>The requests seen so far, as a snapshot: safe to read while others are still arriving.</summary>
+    public IReadOnlyList<Seen> Requests { get { lock (_requests) return [.. _requests]; } }
     public Exception? Throw { get; set; }
     /// <summary>Only requests with this method throw <see cref="Throw"/>; any method when null.</summary>
     public string? ThrowOn { get; set; }
@@ -42,7 +44,7 @@ public sealed class FakeUnifi : HttpMessageHandler
         var uri = req.RequestUri!;
         var full = uri.PathAndQuery.StartsWith(Prefix, StringComparison.Ordinal) ? uri.PathAndQuery[Prefix.Length..] : uri.PathAndQuery;
         var seen = new Seen(req.Method.Method, full, body, key, uri.Scheme, uri.Host);
-        lock (Requests) Requests.Add(seen);
+        lock (_requests) _requests.Add(seen);
         if (Hold?.Invoke(seen) is { } hold) await hold.WaitAsync(ct);
         if (Throw is not null && (ThrowOn is null || ThrowOn == req.Method.Method)) throw Throw;
         var path = full.Split('?')[0];
