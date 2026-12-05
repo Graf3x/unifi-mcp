@@ -30,8 +30,10 @@ follow [Semantic Versioning](https://semver.org/).
   pull request or merges; intake stays the owner's pull request, started with `add`. Only a check that cannot run fails.
 - `tools/ApiDocuments add` classifies what it takes in: against the nearest lower document (operations added or
   removed, newly required request fields, enum values, fields newly marked secret, how much prose changed), against the
-  copy it replaces, and an official copy against the mirror's copy of the same version. Re-running it for a community
-  copy the mirror has changed takes the new bytes in for review.
+  copy it replaces, and an official copy against the mirror's copy of the same version (a mirror copy that does not read
+  as a document is reported, and never stops the official one). Re-running it for a community copy the mirror has
+  changed takes the new bytes in for review, unless they change the contract of other versions that copy serves: then
+  it exits 1, changes nothing and names them.
 - `verify` refuses a removed enum value or a changed path parameter type between neighbouring documents, as it already
   refused a removed operation, unless the manifest's new `removals` list gives the reason. `add` keeps the list as it is.
 - `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP

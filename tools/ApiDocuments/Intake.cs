@@ -70,7 +70,20 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
                     : $"{version} is already served by its own community copy, and the mirror's copy is unchanged; nothing to do.");
                 return 0;
             }
-            output.WriteLine($"{version}: the mirror's copy changed since it was pinned (blob {serving.Blob} is now {again.File.Blob}); taking it again.");
+            output.WriteLine($"{version}: the mirror's copy changed since it was pinned (blob {serving.Blob} is now {again.File.Blob}).");
+            // Other versions this copy serves would take a new contract with it, never checked against their consoles.
+            var aliases = versions.Where(v => v.Value == version && v.Key != version).Select(v => v.Key).ToList();
+            if (aliases.Count > 0 && DocumentComparison.Compare(folder.Read(version), again.File) is { SameContract: false } change)
+            {
+                output.WriteLine($"Refused: the new copy has a different contract, and {version}.json also serves {string.Join(", ", aliases)}, "
+                                 + "whose consoles would get it unchecked. Nothing was changed.");
+                foreach (var line in change.Lines()) output.WriteLine("  " + line);
+                output.WriteLine($"To go on, give {(aliases.Count == 1 ? "that version" : "each of those versions")} a document of its own first: "
+                                 + "take it out of manifest.json's versions and run add for it, which takes its own copy in (or maps it to "
+                                 + $"the copy with its contract) and runs verify. Then run add {version} again.");
+                return 1;
+            }
+            output.WriteLine("Taking it again.");
             fetched = again;
         }
         fetched ??= await FetchMirrorAsync(version, ct);
@@ -182,15 +195,22 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             result.Add(("Compared with the copy it replaces:", DocumentComparison.Compare(folder.Read(version), fetched.File)));
         if (fetched.Source == ManifestDocument.Official)
         {
-            try
-            {
-                if (await FetchMirrorAsync(version, ct) is { } mirror)
-                    result.Add(($"The official copy compared with the mirror's copy of {version}:", DocumentComparison.Compare(mirror.File, fetched.File)));
-            }
+            Fetched? mirror = null;
+            try { mirror = await FetchMirrorAsync(version, ct); }
             catch (Exception e) when (e is HttpRequestException or InvalidDataException or JsonException
                 || (e is OperationCanceledException && !ct.IsCancellationRequested))
             {
                 output.WriteLine($"Could not compare with the mirror's copy of {version}: {e.Message}");
+            }
+            // The mirror's copy is only compared, never taken in: nothing wrong with it may stop the official copy coming in.
+            // The server's reading (missing components or paths, say) is what fails on a copy that is no usable document.
+            if (mirror is not null)
+            {
+                try { result.Add(($"The official copy compared with the mirror's copy of {version}:", DocumentComparison.Compare(mirror.File, fetched.File))); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    output.WriteLine($"Could not compare with the mirror's copy of {version}: it does not read as an API document ({e.Message}).");
+                }
             }
         }
         return result;

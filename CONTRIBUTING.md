@@ -88,8 +88,10 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   lists, runs `verify` and prints a draft CHANGELOG line and the README's write tools table. It also classifies the
   document against the nearest lower one (operations added or removed, newly required request fields, enum changes,
   fields newly marked secret, how much prose changed), against the copy of the same version it replaces, and, for an
-  official copy, against the mirror's copy of that version. Re-running it for a community copy the mirror changed takes
-  the new bytes and shows what changed. Review the document's prose before it reaches the model: descriptions go to
+  official copy, against the mirror's copy of that version (a mirror copy it cannot read is only reported). Re-running
+  it for a community copy the mirror changed takes the new bytes and shows what changed; when the contract changed and
+  the copy also serves other versions, it refuses and changes nothing, naming them, since their consoles were never
+  checked against the new contract: give each a document of its own first. Review the document's prose before it reaches the model: descriptions go to
   Claude through `describe_operation` and `search_operations`. The server never fetches a document itself; nothing
   under `src/` may name a source (`DocumentBundleTests`). `verify` fails when a newer document drops an operation or an
   enum value, or changes a path parameter's type, unless the manifest's `removals` list names it (`item` as verify

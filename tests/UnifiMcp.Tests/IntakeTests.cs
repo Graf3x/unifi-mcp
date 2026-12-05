@@ -331,7 +331,8 @@ public sealed class IntakeTests : IDisposable
     /// One community copy, 10.0.5, pinned at the mirror's commit, above an official 10.0.3 (the default) that lacks the
     /// network create.
     /// </summary>
-    private void OneCommunityDocument(byte[] bytes)
+    /// <param name="aliases">Versions the community copy serves besides its own, as 10.0.2 is served by 10.0.3.</param>
+    private void OneCommunityDocument(byte[] bytes, params string[] aliases)
     {
         Directory.CreateDirectory(Folder.Directory);
         var oldest = Put("10.0.3", Rich("10.0.3", d => d["paths"]!.AsObject().Remove("/v1/sites/{siteId}/networks")), official: true);
@@ -343,7 +344,8 @@ public sealed class IntakeTests : IDisposable
         {
             Default = "10.0.3",
             Documents = [oldest, entry],
-            Versions = new Dictionary<string, string> { ["10.0.3"] = "10.0.3", ["10.0.5"] = "10.0.5" },
+            Versions = new Dictionary<string, string> { ["10.0.3"] = "10.0.3", ["10.0.5"] = "10.0.5" }
+                .Concat(aliases.Select(a => KeyValuePair.Create(a, "10.0.5"))).ToDictionary(),
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         };
         Folder.WriteManifest(manifest with { Generated = Generator.Lists(manifest, Folder) });
@@ -444,5 +446,62 @@ public sealed class IntakeTests : IDisposable
         Assert.True(code == 0, output);
         Assert.Equal([note], Folder.ReadManifest()!.Removals);
         Assert.Empty(Verifier.Run(Folder));
+    }
+
+    // ---- A mirror refresh and the versions the copy serves besides its own -------------------------------------------
+
+    /// <summary>Every file in the bundle folder, by name, with its bytes.</summary>
+    private Dictionary<string, string> Snapshot() =>
+        Directory.GetFiles(Folder.Directory).ToDictionary(Path.GetFileName, f => Convert.ToHexString(File.ReadAllBytes(f)))!;
+
+    [Fact]
+    public async Task A_refresh_that_changes_the_contract_of_aliased_versions_is_refused_and_changes_nothing()
+    {
+        // 10.0.4 is served by 10.0.5's copy; the mirror's 10.0.5 now has an operation more, which 10.0.4's consoles were
+        // never checked for.
+        OneCommunityDocument(Rich("10.0.5"), "10.0.4");
+        var before = Snapshot();
+        var output = new StringWriter();
+        using var http = new HttpClient(new Source([], mirror: new() { ["10.0.5"] = Rich("10.0.5", AddInfo) }));
+
+        var code = await new Intake(Folder, http, output).AddAsync("10.0.5");
+
+        var text = output.ToString();
+        Assert.True(code == 1, text);
+        Assert.Contains("10.0.4", text);
+        Assert.Contains("Operations added: GET /v1/info (get_info)", text);
+        Assert.Contains("Nothing was changed", text);
+        Assert.Equal(before, Snapshot());
+    }
+
+    [Fact]
+    public async Task A_prose_only_refresh_with_aliased_versions_is_taken()
+    {
+        OneCommunityDocument(Rich("10.0.5"), "10.0.4");
+        var output = new StringWriter();
+        var changed = Rich("10.0.5", d => d["paths"]!["/v1/sites/{siteId}"]!["get"]!["summary"] = "Get one site");
+        using var http = new HttpClient(new Source([], mirror: new() { ["10.0.5"] = changed }));
+
+        Assert.True(await new Intake(Folder, http, output).AddAsync("10.0.5") == 0, output.ToString());
+        Assert.Equal(new DocumentFile(changed).Blob, Folder.ReadManifest()!.Documents.Single(d => d.Version == "10.0.5").Blob);
+        Assert.Equal("10.0.5", Folder.ReadManifest()!.Versions["10.0.4"]);
+    }
+
+    // ---- The mirror's copy is only compared ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task A_mirror_copy_that_cannot_be_read_does_not_stop_official_intake()
+    {
+        OneCommunityDocument(Rich("10.0.5"));
+        var output = new StringWriter();
+        var broken = Rich("10.0.7", d => { AddInfo(d); d.Remove("components"); });
+        using var http = new HttpClient(new Source(new() { ["10.0.7"] = Rich("10.0.7", AddInfo) }, mirror: new() { ["10.0.7"] = broken }));
+
+        var code = await new Intake(Folder, http, output).AddAsync("10.0.7");
+
+        var text = output.ToString();
+        Assert.True(code == 0, text);
+        Assert.Contains("Could not compare with the mirror's copy of 10.0.7", text);
+        Assert.Contains("10.0.7", Folder.ReadManifest()!.Versions.Keys);
     }
 }
