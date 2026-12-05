@@ -129,6 +129,8 @@ public sealed class BundleFolder(string directory)
 
     public DocumentFile Read(string version) => new(File.ReadAllBytes(Path.Combine(Directory, version + ".json")));
 
+    /// <summary>The folder's document files by name, in ordinal order: the file system's own order differs by platform.</summary>
     public IEnumerable<string> JsonFiles() =>
-        System.IO.Directory.EnumerateFiles(Directory, "*.json").Select(Path.GetFileName).Where(n => n != "manifest.json").Select(n => n!);
+        System.IO.Directory.EnumerateFiles(Directory, "*.json").Select(Path.GetFileName).Where(n => n != "manifest.json")
+            .Select(n => n!).Order(StringComparer.Ordinal);
 }
