@@ -1,6 +1,11 @@
 # unifi-mcp for Codex: the CLI, the IDE extension and the Codex app all read ~/.codex/config.toml.
 # Copy the [mcp_servers.unifi] table into it and keep the one url line for your route. Checked against Codex 0.174.0.
-# Codex reads only, for now: the server refuses its writes (see the README's Codex section).
+# Codex reads only, for now: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form
+# only on 2026-07-28, so it refuses Codex's writes (see the README's Codex section).
+# Don't turn on Codex's under-development `[features] mcp_2026_07_28` for this server. With it on, Codex reaches the
+# approval form, and under Full access (approval `never` with full disk access, or no sandbox) it accepts the form
+# without showing it, so writes run unseen.
+# Each `codex mcp add unifi` replaces this table: keep one route.
 
 [mcp_servers.unifi]
 # The connector (guides 2 and 3). Codex opens the sign-in page; `codex mcp login unifi` signs in again.
@@ -13,16 +18,23 @@ url = "https://unifi.example.com/mcp"
 # url = "http://127.0.0.1:5199/mcp"
 # http_headers = { "Tailscale-User-Login" = "me" }
 
-# Or a token (guide 4's LAN listener, or MCP_ACCESS_TOKEN on the connector's address), read from the environment
-# variable UNIFI_MCP_TOKEN. Codex then doesn't try to sign in.
+# Or a token, read from an environment variable. Codex then doesn't try to sign in. Keep the two tokens in separate
+# variables: the LAN listener is plain HTTP, so never put MCP_ACCESS_TOKEN in UNIFI_MCP_LAN_TOKEN. Set the variable
+# without typing the token after export (the README's Codex section shows how).
+# Guide 4's LAN listener, with MCP_LAN_ACCESS_TOKEN:
 # url = "http://192.168.1.20:7420/mcp"
+# bearer_token_env_var = "UNIFI_MCP_LAN_TOKEN"
+# Or the connector's address with MCP_ACCESS_TOKEN:
+# url = "https://unifi.example.com/mcp"
 # bearer_token_env_var = "UNIFI_MCP_TOKEN"
 
 # Or, where the IDE extension or the app can't see that variable, a command that prints the header from a file only you
 # can read (chmod 600). Leave bearer_token_env_var out with it. macOS and Linux; on Windows, point it at a script.
 # http_headers_helper = '''printf '{"Authorization":"Bearer %s"}' "$(cat "$HOME/.config/unifi-mcp/token")"'''
 
-# Codex cuts each tool's answer to a budget its model sets. The server sends at most 40,000 characters, about 10,000
-# tokens; this lets call_read_operation's longest answers through whole.
+# A guard. Codex cuts each tool's answer to a budget. With OpenAI's models in Codex 0.174.0 the default (10,000 tokens
+# plus a 20% allowance) already fits the server's longest answer, 40,000 characters; a model outside Codex's catalog
+# gets 10,000 bytes, and a lowered tool_output_token_limit shrinks every tool's. This holds call_read_operation's
+# budget whatever the model or that setting is.
 [mcp_servers.unifi.tools.call_read_operation]
 output_token_limit = 10000

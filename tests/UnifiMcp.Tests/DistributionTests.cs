@@ -103,13 +103,57 @@ public sealed partial class DistributionTests
 
     // ---- Codex ----------------------------------------------------------------------------------------------------------
 
+    // Every config.toml key the README and the example give Codex, by the table Codex reads it in. Each was checked against
+    // openai/codex at tag rust-v0.174.0: codex-rs/config/src/mcp_types.rs (RawMcpServerConfig for a server's keys,
+    // McpServerToolConfig for a tool's). Codex ignores a key it doesn't know, or one in the wrong table, without a
+    // message, so a key that is not here for its table fails a test rather than do nothing.
+    private const string CodexServerTable = "mcp_servers.unifi";
+
+    private static readonly HashSet<string> CodexServerKeys =
+        new(["url", "bearer_token_env_var", "http_headers", "http_headers_helper"], StringComparer.Ordinal);
+
+    private static readonly HashSet<string> CodexToolKeys = new(["output_token_limit"], StringComparer.Ordinal);
+
+    [GeneratedRegex(@"^mcp_servers\.unifi\.tools\.([a-z0-9_]+)$")]
+    private static partial Regex CodexToolTable();
+
     /// <summary>
-    /// Every config.toml key the README and the example give Codex. Each was checked against openai/codex at tag
-    /// rust-v0.174.0: <c>codex-rs/config/src/mcp_types.rs</c> (RawMcpServerConfig for a server's keys, McpServerToolConfig
-    /// for a tool's). A key that is not here was never checked, so a test fails rather than let it in.
+    /// One table against the keys and value types Codex reads in it. Returns the tool a
+    /// <c>[mcp_servers.unifi.tools.&lt;tool&gt;]</c> table names, or null for the server's own table.
     /// </summary>
-    private static readonly HashSet<string> CodexKeys =
-        new(["url", "bearer_token_env_var", "http_headers", "http_headers_helper", "output_token_limit"], StringComparer.Ordinal);
+    private static string? CheckCodexTable(string name, Dictionary<string, object> keys)
+    {
+        if (name == CodexServerTable)
+        {
+            foreach (var (key, value) in keys) CheckCodexServerKey(key, value);
+            return null;
+        }
+        var tool = CodexToolTable().Match(name);
+        Assert.True(tool.Success, $"[{name}] is not a table Codex reads for this server.");
+        foreach (var (key, value) in keys)
+        {
+            Assert.True(CodexToolKeys.Contains(key), $"{key} is not a key of [{name}].");
+            Assert.True(value is long n && n > 0, $"{key} in [{name}] must be a positive integer.");
+        }
+        return tool.Groups[1].Value;
+    }
+
+    /// <summary>One key of <c>[mcp_servers.unifi]</c>: a string, or for http_headers an inline table of strings.</summary>
+    private static void CheckCodexServerKey(string key, object value)
+    {
+        Assert.True(CodexServerKeys.Contains(key), $"{key} is not a key of [{CodexServerTable}].");
+        if (key == "http_headers")
+            Assert.All(Assert.IsType<Dictionary<string, object>>(value).Values, v => Assert.IsType<string>(v));
+        else
+            Assert.IsType<string>(value);
+    }
+
+    /// <summary>The tool names this server lists, writes included, so a per-tool table can only name a real tool.</summary>
+    private static async Task<HashSet<string>> ListedToolsAsync()
+    {
+        await using var h = await Harness.StartAsync(writes: true);
+        return (await h.Client.ListToolsAsync()).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+    }
 
     /// <summary>The README's Codex section, from its heading to the next.</summary>
     private static string CodexSection()
@@ -121,62 +165,79 @@ public sealed partial class DistributionTests
         return readme[start..end];
     }
 
-    /// <summary>Every key a table or an inline table sets, dotted names split, and the tool names under <c>tools</c> left out.</summary>
-    private static IEnumerable<string> KeysOf(Dictionary<string, Dictionary<string, object>> tables) =>
-        tables.SelectMany(t => t.Value.SelectMany(kv => kv.Value is Dictionary<string, object> inline && kv.Key != "http_headers"
-            ? inline.Keys.Prepend(kv.Key)
-            : [kv.Key]));
-
     [Fact]
-    public void The_readme_adds_the_server_to_codex_and_names_every_key_it_documents()
+    public async Task The_readme_adds_the_server_to_codex_and_names_every_key_it_documents()
     {
         var section = CodexSection();
         Assert.Contains("codex mcp add unifi --url https://unifi.example.com/mcp\n", section);
-        Assert.Contains(SetupHtml.CodexAdd("http://192.168.1.20:7420/mcp", token: true), section); // as the setup page writes it
-        Assert.Contains("--bearer-token-env-var UNIFI_MCP_TOKEN", section);
+        // As the setup page writes them: a separate variable for each token.
+        Assert.Contains(SetupHtml.CodexAdd("http://192.168.1.20:7420/mcp", SetupHtml.CodexLanTokenVariable) + "\n", section);
+        Assert.Contains(SetupHtml.CodexAdd("https://unifi.example.com/mcp", SetupHtml.CodexTokenVariable) + "\n", section);
         Assert.Contains("codex mcp login unifi", section);
         Assert.Contains("Codex 0.174.0", section);
         Assert.Contains("**Codex reads only, for now.**", section);
+        Assert.Contains("**Don't turn on Codex's `mcp_2026_07_28` feature for this server.**", section);
         Assert.Contains("**Don't add this repository as a Codex plugin marketplace.**", section);
+        Assert.Contains("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock\n", section);
+        Assert.Contains("(umask 077; read -rs t && printf '%s' \"$t\" > ~/.config/unifi-mcp/token)", section);
         Assert.Contains("codex.config.toml.example", section);
 
-        // Each config.toml block in the section parses on its own, and uses only checked keys.
+        // Each config.toml block in the section parses on its own, and sets only checked keys, each in its own table.
         var blocks = Regex.Matches(section, "```toml\n(.*?)```", RegexOptions.Singleline).Select(m => m.Groups[1].Value).ToList();
         Assert.True(blocks.Count >= 4, $"{blocks.Count} toml blocks");
         var used = new HashSet<string>(StringComparer.Ordinal);
+        var tools = new List<string>();
         foreach (var block in blocks)
-        {
-            var tables = MiniToml.Parse(block);
-            Assert.All(tables.Keys, t => Assert.StartsWith("mcp_servers.unifi", t));
-            used.UnionWith(KeysOf(tables));
-        }
-        Assert.All(used, k => Assert.Contains(k, CodexKeys));
+            foreach (var (name, keys) in MiniToml.Parse(block))
+            {
+                if (CheckCodexTable(name, keys) is { } tool) tools.Add(tool);
+                used.UnionWith(keys.Keys);
+            }
+        Assert.NotEmpty(tools);
+        var listed = await ListedToolsAsync();
+        Assert.All(tools, t => Assert.Contains(t, listed));
         // And the section names every checked key, in a block or in the text.
-        Assert.All(CodexKeys, k => Assert.True(used.Contains(k) || section.Contains($"`{k}`") || section.Contains($"`{k} = "),
+        Assert.All(CodexServerKeys.Concat(CodexToolKeys), k => Assert.True(used.Contains(k) || section.Contains($"`{k}`") || section.Contains($"`{k} = "),
             $"The README's Codex section never names {k}."));
     }
 
     [Fact]
-    public void The_codex_example_parses_as_toml_and_sets_only_checked_keys()
+    public async Task The_codex_example_parses_as_toml_and_sets_only_checked_keys()
     {
         var text = File.ReadAllText(Path.Combine(Root, "codex.config.toml.example"));
         var tables = MiniToml.Parse(text);
-        Assert.Equal(["mcp_servers.unifi", "mcp_servers.unifi.tools.call_read_operation"], tables.Keys);
-        Assert.Equal("https://unifi.example.com/mcp", tables["mcp_servers.unifi"]["url"]);
+        Assert.Equal([CodexServerTable, "mcp_servers.unifi.tools.call_read_operation"], tables.Keys);
+        Assert.Equal("https://unifi.example.com/mcp", tables[CodexServerTable]["url"]);
         Assert.Equal(10000L, tables["mcp_servers.unifi.tools.call_read_operation"]["output_token_limit"]);
+        var tools = tables.Select(t => CheckCodexTable(t.Key, t.Value)).OfType<string>().ToList();
+        var listed = await ListedToolsAsync();
+        Assert.All(tools, t => Assert.Contains(t, listed)); // the tool it sets the budget for exists
 
-        // The other routes are commented out, one line each: every one of them parses too.
+        // The other routes are commented out, one line each, all in [mcp_servers.unifi]: every one of them parses too.
         var alternatives = Regex.Matches(text, @"(?m)^# ([a-z_]+ = .*)$").Select(m => MiniToml.ParseLine(m.Groups[1].Value)).ToList();
-        Assert.Contains(alternatives, a => a.Key == "bearer_token_env_var" && (string)a.Value == SetupHtml.CodexTokenVariable);
+        Assert.All(alternatives, a => CheckCodexServerKey(a.Key, a.Value));
+        var variables = alternatives.Where(a => a.Key == "bearer_token_env_var").Select(a => (string)a.Value).ToList();
+        Assert.Equal([SetupHtml.CodexLanTokenVariable, SetupHtml.CodexTokenVariable], variables);
         Assert.Contains(alternatives, a => a.Key == "http_headers"
             && ((Dictionary<string, object>)a.Value).ContainsKey(CallerPolicy.LoginHeader));
         Assert.Contains(alternatives, a => a.Key == "http_headers_helper");
-        Assert.All(alternatives.Select(a => a.Key).Concat(KeysOf(tables)), k => Assert.Contains(k, CodexKeys));
-
-        // The tool it raises the limit for exists.
-        Assert.Contains("call_read_operation", tables.Keys.Single(k => k.Contains(".tools.")));
-        Assert.Contains("call_read_operation", File.ReadAllText(Path.Combine(Root, "README.md")));
     }
+
+    [Theory]
+    [InlineData("[mcp_servers.unifi]\noutput_token_limit = 10000")]                          // a tool's key on the server
+    [InlineData("[mcp_servers.unifi.tools.call_read_operation]\nurl = \"http://x/mcp\"")]     // a server's key on a tool
+    [InlineData("[mcp_servers.unifi.tool.call_read_operation]\noutput_token_limit = 10000")]  // a misspelled table
+    [InlineData("[mcp_servers.unifix]\nurl = \"http://x/mcp\"")]
+    [InlineData("[mcp_servers.unifi]\ntools.call_read_operation.output_token_limit = 10000")] // a dotted key
+    [InlineData("[mcp_servers.unifi]\nurl = 1")]
+    [InlineData("[mcp_servers.unifi]\nhttp_headers = { \"A\" = 1 }")]
+    [InlineData("[mcp_servers.unifi.tools.call_read_operation]\noutput_token_limit = 0")]
+    [InlineData("[mcp_servers.unifi.tools.call_read_operation]\noutput_token_limit = \"10000\"")]
+    public void The_codex_check_refuses_a_key_codex_would_ignore_or_refuse(string text) =>
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() =>
+        {
+            foreach (var (name, keys) in MiniToml.Parse(text)) CheckCodexTable(name, keys);
+        });
 
     [Theory]
     [InlineData("url = \"unterminated")]

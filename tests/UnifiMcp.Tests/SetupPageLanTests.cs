@@ -36,7 +36,23 @@ public sealed partial class SetupPageTests
         Assert.Contains("/plugin install unifi-token@unifi-mcp", page); // a form keeps the token out of shell history
         Assert.DoesNotContain(LanToken, lan.GetRawText());
         // Codex names the variable that holds the token, never the token.
-        Assert.Contains("codex mcp add unifi --url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", page);
+        Assert.Contains("codex mcp add unifi --url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN", page);
+        Assert.Contains("<code>read -rs UNIFI_MCP_LAN_TOKEN &amp;&amp; export UNIFI_MCP_LAN_TOKEN</code>", Codex(page));
+        // The address has a placeholder, and the panel says so.
+        Assert.Contains(ServerIpSentence, Codex(page));
+    }
+
+    private const string ServerIpSentence =
+        "Replace <code>&lt;server-ip&gt;</code> with the address of the machine that runs the server, and check that the port is the one you published.";
+
+    [Fact]
+    public async Task A_lan_listener_on_one_address_needs_no_placeholder_sentence()
+    {
+        await using var s = await StartAsync(configured: false, tweak: x => Lan(x, "http://192.168.1.20:7420"));
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("--url http://192.168.1.20:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN", codex);
+        Assert.DoesNotContain("&lt;server-ip&gt;", codex);
     }
 
     [Fact]
@@ -61,7 +77,8 @@ public sealed partial class SetupPageTests
         Assert.Contains("bank-ports wide", page);
         Assert.Contains("Claude Code over the LAN", page);
         Assert.Contains("<h3>Over the LAN</h3>", Codex(page));
-        Assert.Contains("--url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", Codex(page));
+        Assert.Contains("--url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN", Codex(page));
+        Assert.Contains(ServerIpSentence, Codex(page));
     }
 
     [Fact]

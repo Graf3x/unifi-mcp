@@ -484,6 +484,9 @@ public sealed partial class SetupPageTests
         var check = await s.CheckAsync("tunnel");
         Assert.Equal("Fail", check.GetProperty("status").GetString());
         Assert.Contains(expected, check.GetProperty("summary").GetString());
+        // The detail names no one client.
+        Assert.DoesNotContain("Claude's", check.GetRawText());
+        Assert.DoesNotContain("Claude Code", check.GetRawText());
     }
 
     private static HttpResponseMessage Healthy(string? listener)
@@ -620,7 +623,9 @@ public sealed partial class SetupPageTests
         Assert.DoesNotContain("--bearer-token-env-var", codex); // no token set: Codex signs in instead
         Assert.Contains("codex mcp login unifi", codex);
         Assert.Contains("the code appears at the top of this page", codex);
-        Assert.Contains("so the server refuses its writes", codex);
+        Assert.Contains("<p class=\"aside\">Codex reads only: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so it refuses Codex's writes.</p>", codex);
+        Assert.Contains("Don't turn on Codex's under-development <code>[features] mcp_2026_07_28</code> for this server.", codex);
+        Assert.Contains("it accepts the form without showing it, so writes run unseen.", codex);
         Assert.Contains($"href=\"#{SetupHtml.CodexSection}\"", codex); // into this page's guide, not out to GitHub
         Assert.Contains("Connect Claude", page);
     }
@@ -635,7 +640,47 @@ public sealed partial class SetupPageTests
         var codex = Codex(page);
         Assert.Contains("<h3>With the access token</h3>", codex);
         Assert.Contains("codex mcp add unifi --url https://unifi.example.com/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", codex);
+        // How to set the variable without typing the token where the shell keeps it.
+        Assert.Contains("<code>read -rs UNIFI_MCP_TOKEN &amp;&amp; export UNIFI_MCP_TOKEN</code>", codex);
         Assert.DoesNotContain(token, page);
+    }
+
+    [Fact]
+    public async Task With_the_access_token_and_the_lan_listener_codex_keeps_the_two_tokens_in_different_variables()
+    {
+        await using var s = await StartAsync(tweak: x => Lan(x with { AccessToken = "token-0123456789-0123456789-0123456789" }));
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("--url https://unifi.example.com/mcp --bearer-token-env-var UNIFI_MCP_TOKEN</code>", codex);
+        Assert.Contains("--url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN</code>", codex);
+        Assert.DoesNotContain("7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN<", codex);
+        Assert.NotEqual(SetupHtml.CodexTokenVariable, SetupHtml.CodexLanTokenVariable);
+        Assert.Contains("Never put <code>MCP_ACCESS_TOKEN</code> in it: the listener is plain HTTP.", codex);
+        // Every command adds the server as unifi, so the second replaces the first.
+        Assert.Contains("Run one of these: each adds the server as <code>unifi</code> and replaces the one added before.", codex);
+    }
+
+    [Fact]
+    public async Task Over_tailscale_the_codex_panel_publishes_the_socket_first()
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("<h3>Over Tailscale</h3>", codex);
+        var serve = codex.IndexOf("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock", StringComparison.Ordinal);
+        Assert.True(serve >= 0, "The Codex panel doesn't publish the socket.");
+        Assert.True(serve < codex.IndexOf("codex mcp add unifi --url https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net:7420/mcp", StringComparison.Ordinal));
+        Assert.DoesNotContain("isn't ready yet", codex);
+    }
+
+    [Fact]
+    public async Task When_the_connector_isnt_ready_the_codex_panel_says_so()
+    {
+        await using var s = await StartAsync();
+        s.Host.App.Services.GetRequiredService<ConnectorState>().Broken("a test");
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("<p class=\"aside warn\">The connector isn't ready yet; the Connector check says why.</p>", codex);
     }
 
     [Fact]
@@ -668,8 +713,27 @@ public sealed partial class SetupPageTests
         await using var s = await StartAsync(tweak: x => x with { AllowConfirmFallback = true });
         await s.UnlockAsync();
         var codex = Codex(await s.Http.GetStringAsync("/setup"));
-        Assert.Contains("<p class=\"aside warn\">Codex can't show the owner's approval form yet. With the confirm fallback on, the model approves its own writes there.</p>", codex);
-        Assert.DoesNotContain("refuses its writes", codex);
+        Assert.Contains("<p class=\"aside warn\">By default Codex connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28. With the confirm fallback on, the model approves its own writes there.</p>", codex);
+        Assert.DoesNotContain("refuses Codex's writes", codex);
+        Assert.Contains("[features] mcp_2026_07_28", codex);
+    }
+
+    [Theory]
+    [InlineData(false, "me")]
+    [InlineData(true, null)]
+    public async Task The_failing_local_callers_check_names_no_one_client(bool loopback, string? logins)
+    {
+        await using var s = await StartAsync(configured: false, tweak: x => x with
+        {
+            AllowLoopbackTcp = loopback,
+            AllowedLoginsValue = logins,
+            AllowedLoginsFile = Path.Combine(Path.GetTempPath(), "unifi-mcp-no-such-file"),
+        });
+        await s.UnlockAsync();
+        var check = await s.CheckAsync("callers");
+        Assert.Equal("Fail", check.GetProperty("status").GetString());
+        Assert.DoesNotContain("Claude's", check.GetRawText());
+        Assert.DoesNotContain("Claude Code", check.GetRawText());
     }
 
     [Fact]

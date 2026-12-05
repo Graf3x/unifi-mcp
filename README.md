@@ -552,18 +552,27 @@ version, so `/plugin update` picks up a new skill.
 ### Codex: CLI, IDE extension and app
 
 OpenAI's Codex reads from this server on every route above. The CLI, the IDE extension and the Codex app share one
-file, `~/.codex/config.toml`, so a server you add once is there in all three. This was checked against Codex 0.174.0;
-Codex changes quickly, so if a key below is refused, compare it with that version's.
+file, `~/.codex/config.toml`, so a server you add once is there in all three. This was checked against Codex 0.174.0.
+Codex changes quickly, and it ignores a key it doesn't know, or one in the wrong table, without a message (unless
+started with `--strict-config`). If a setting below seems to have no effect, compare it with that version's keys.
 
-**Codex reads only, for now.** Codex speaks MCP revision 2025-06-18, and the server offers the owner's approval form only
-to clients on revision 2026-07-28, so with writes on it refuses every write from Codex. A change that lets Codex show
-the form is in progress and will be reviewed before it lands. Until then, don't turn on
+**Codex reads only, for now.** By default Codex connects on MCP revision 2025-06-18, and the server offers the owner's
+approval form only to clients on revision 2026-07-28, so with writes on it refuses every write from Codex. A change that
+lets Codex show the form is in progress and will be reviewed before it lands. Until then, don't turn on
 `UNIFI_ALLOW_CONFIRM_FALLBACK` to get writes in Codex: it would let the model approve its own writes, on every client
 that can't show the form.
+
+**Don't turn on Codex's `mcp_2026_07_28` feature for this server.** It is under development and off by default. With
+`[features] mcp_2026_07_28 = true`, Codex connects on 2026-07-28 and reaches the approval form. In Full access
+(approval `never` with full disk access, or no sandbox) Codex then accepts the form without showing it, so writes run
+unseen.
 
 **Don't add this repository as a Codex plugin marketplace.** It is a Claude Code marketplace only. Codex falls back to
 the Claude plugin files and adds a server whose address is the literal text `${user_config.url}`, which reaches
 nothing. Add the server with one of the routes below instead.
+
+Each route adds the server as `unifi`, and `codex mcp add` replaces a server of the same name, so use the one for how
+you reach the server.
 
 **The connector (guides 2 and 3).** In a terminal:
 
@@ -572,17 +581,20 @@ codex mcp add unifi --url https://unifi.example.com/mcp
 ```
 
 Codex finds the sign-in page and opens it in your browser: enter the code from the setup page (guide 2) or sign in with
-Google (guide 3), and approve. `codex mcp login unifi` signs in again later, and the connection shows on `/connections`
-like Claude's. The same in `config.toml`:
+Google (guide 3), and approve. The consent page names Codex as an application published by chatgpt.com, where OpenAI
+hosts Codex's client document, and `/connections` lists it the same way. `codex mcp login unifi` signs in again later.
+The same in `config.toml`:
 
 ```toml
 [mcp_servers.unifi]
 url = "https://unifi.example.com/mcp"
 ```
 
-**The tailnet (guide 3, step 4).** `tailscale serve` names the caller, so no sign-in or token is needed:
+**The tailnet (guide 3, step 4).** `tailscale serve` names the caller, so no sign-in or token is needed. Publish the
+socket on the host once, as for Claude Code, then add the server:
 
 ```sh
+sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock
 codex mcp add unifi --url https://<machine>.<tailnet>.ts.net:7420/mcp
 ```
 
@@ -596,21 +608,40 @@ http_headers = { "Tailscale-User-Login" = "me" }
 ```
 
 **A token (guide 4's LAN listener, or `MCP_ACCESS_TOKEN`).** Codex reads the token from an environment variable you
-name, so the token itself stays out of `config.toml` and your shell history:
+name, so the token itself stays out of `config.toml`. Use a different variable for each token: the LAN listener is
+plain HTTP, so never put `MCP_ACCESS_TOKEN` in the LAN's variable. For the LAN listener:
 
 ```sh
-codex mcp add unifi --url http://192.168.1.20:7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN
+codex mcp add unifi --url http://192.168.1.20:7420/mcp --bearer-token-env-var UNIFI_MCP_LAN_TOKEN
 ```
 
-That writes `bearer_token_env_var = "UNIFI_MCP_TOKEN"` under `[mcp_servers.unifi]`. Set `UNIFI_MCP_TOKEN` where Codex
-starts, for example in your shell profile, read from a file only you can read. For the connector's address with
-`MCP_ACCESS_TOKEN`, use `https://unifi.example.com/mcp` instead; with a token variable named, Codex doesn't try to sign
-in.
+That writes `bearer_token_env_var = "UNIFI_MCP_LAN_TOKEN"` under `[mcp_servers.unifi]`. For the connector's address
+with `MCP_ACCESS_TOKEN`:
+
+```sh
+codex mcp add unifi --url https://unifi.example.com/mcp --bearer-token-env-var UNIFI_MCP_TOKEN
+```
+
+With a token variable named, Codex doesn't try to sign in. The variable must be set where Codex starts. Typing the
+token after `export` keeps it in your shell history; instead, write it once to a file only you can read, and have your
+shell profile read the file:
+
+```sh
+mkdir -p ~/.config/unifi-mcp
+(umask 077; read -rs t && printf '%s' "$t" > ~/.config/unifi-mcp/token); echo   # not shown, not kept in your history
+# then in ~/.profile or ~/.zshrc:
+export UNIFI_MCP_LAN_TOKEN="$(cat ~/.config/unifi-mcp/token)"
+```
+
+For one terminal only, `read -rs UNIFI_MCP_LAN_TOKEN && export UNIFI_MCP_LAN_TOKEN` does the same. On Windows, don't
+pass the token to `setx` or type it after `$env:`: both are kept in your history. In PowerShell,
+`[Environment]::SetEnvironmentVariable('UNIFI_MCP_LAN_TOKEN', (Read-Host -MaskInput 'Token'), 'User')` asks for it
+without showing it, and programs started afterwards see it.
 
 **When the IDE extension or the app can't see the variable.** An editor or the Codex app started from the desktop
 doesn't get the variables your terminal sets. Give Codex a command that prints the header instead. Keep the token in a
-file only you can read (`chmod 600`), and leave `bearer_token_env_var` out: the command's `Authorization` header is
-used only when no other credential is set.
+file only you can read, as above, and leave `bearer_token_env_var` out: the command's `Authorization` header is used
+only when no other credential is set.
 
 ```toml
 [mcp_servers.unifi]
@@ -623,9 +654,11 @@ Codex runs `http_headers_helper` through `sh` (`cmd.exe` on Windows) with most o
 Linux; on Windows, point it at a script that prints the same line. Don't write the token into the command itself:
 other programs on the machine can see a command line.
 
-**Long answers.** Codex cuts each tool's answer to a budget its model sets, which can be well under the 40,000
-characters (about 10,000 tokens) the server sends at most. `output_token_limit` sets the budget for one tool, and
-`call_read_operation` is the one most likely to need it:
+**Long answers.** Codex cuts each tool's answer to a budget. With OpenAI's models in Codex 0.174.0, the default budget
+(10,000 tokens plus Codex's 20% allowance) already fits the server's longest answer, 40,000 characters. A model outside
+Codex's catalog gets 10,000 bytes, and a lowered `tool_output_token_limit` shrinks every tool's budget.
+`output_token_limit` sets `call_read_operation`'s budget whatever the model or that setting is, so this block is a
+guard:
 
 ```toml
 [mcp_servers.unifi.tools.call_read_operation]
@@ -848,7 +881,7 @@ change: the request and every field of its body. You click Accept or Decline; th
 too big for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it in smaller steps.
 
 The form needs a client on MCP revision 2026-07-28 that declares form elicitation. A client without it is refused every
-write; Codex is one, for now ([Codex](#codex-cli-ide-extension-and-app)). If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
+write. Codex is refused for now: by default it connects on revision 2025-06-18 ([Codex](#codex-cli-ide-extension-and-app)). If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
 that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page

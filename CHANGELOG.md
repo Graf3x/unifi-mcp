@@ -55,20 +55,27 @@ follow [Semantic Versioning](https://semver.org/).
 - A Codex section in the README, for the CLI, the IDE extension and the app, checked against Codex 0.174.0: `codex mcp
   add` for the connector (then `codex mcp login unifi` to sign in again), the tailnet and a token
   (`--bearer-token-env-var`), `http_headers` in `config.toml` for guide 1, `http_headers_helper` for an editor or app
-  that can't see the token's variable, and `output_token_limit` so Codex doesn't cut `call_read_operation`'s longest
-  answers. It says plainly that Codex reads only for now, since it can't show the approval form, and not to add this
-  repository as a Codex plugin marketplace. `codex.config.toml.example` has the same blocks, and the README's guide
+  that can't see the token's variable (with a way to store the token that keeps it out of shell history), and
+  `output_token_limit` as a guard on `call_read_operation`'s budget: the default already fits with OpenAI's catalog
+  models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says plainly that Codex reads
+  only for now: by default it connects on MCP 2025-06-18, and the server offers the approval form only on 2026-07-28,
+  so it refuses Codex's writes. It warns not to turn on Codex's under-development `mcp_2026_07_28` feature, under
+  which Codex in Full access accepts the form without showing it, and not to add this repository as a Codex plugin
+  marketplace. `codex.config.toml.example` has the same blocks, and the README's guide
   table has a row for Codex.
 - The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
-  server's own settings. It names the token's environment variable, never the token, and says what happens to Codex's
-  writes (refused, or approved by the model itself when the confirm fallback is on).
+  server's own settings. It names the token's environment variable, never the token, with separate variables for
+  `MCP_ACCESS_TOKEN` (`UNIFI_MCP_TOKEN`) and the plain-HTTP LAN listener's token (`UNIFI_MCP_LAN_TOKEN`), and says
+  what happens to Codex's writes (refused, or approved by the model itself when the confirm fallback is on), with the
+  same warning about `mcp_2026_07_28`.
 
 ### Changed
 
 - The setup page and the sign-in pages no longer assume the client is Claude: the ports are "To clients", the checks
   say "a client", and a failed Google sign-in says to go back to the application. The `getting-started` skill (the
-  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that a client that
-  can't show the approval form, Codex today, is refused writes.
+  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that Codex today
+  can't reach the approval form (it connects on MCP 2025-06-18 by default), so its writes are refused unless the owner
+  turned on the confirm fallback.
 - `ToolContractTests` holds every tool's Codex name, `mcp__unifi__<tool>`, to 64 characters of `[A-Za-z0-9_]`. That is
   our own limit, tighter than Codex's 128, so no name is ever rewritten on its way to the model.
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name

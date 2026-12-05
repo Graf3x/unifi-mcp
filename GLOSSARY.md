@@ -1,6 +1,6 @@
 # unifi-mcp
 
-An MCP server that lets an MCP client, such as Claude or OpenAI's Codex, read one home UniFi Network console, and with the owner's leave change it. The public side acts as an OAuth authorization server so a client can connect as a custom connector. Codex reads only, for now: it cannot show the write approval form.
+An MCP server that lets an MCP client, such as Claude or OpenAI's Codex, read one home UniFi Network console, and with the owner's leave change it. The public side acts as an OAuth authorization server so a client can connect as a custom connector. Codex reads only, for now: by default it connects on MCP 2025-06-18, and the server offers the write approval form only on 2026-07-28, so it refuses Codex's writes.
 
 ## Console
 
