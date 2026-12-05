@@ -706,7 +706,9 @@ every backup made under that key, and set a new key: every client signs in again
   every 30 seconds with `dotnet unifi-mcp.dll --healthcheck`; it tells whether the server is up, not whether it is
   configured (the setup page says that).
 - 421: the request reached the server under another hostname. `MCP_PUBLIC_BASE_URL` must match the tunnel's public
-  hostname exactly.
+  hostname exactly. With Funnel, a request from your tailnet (`tailscale serve`, or this machine reaching its own
+  ts.net name) also gets 421: only a request Funnel marks as coming from the internet is let in, so test from off
+  Tailscale.
 - The tunnel never connects: the host may be blocked from Cloudflare on outbound port 7844.
 - Funnel: `sudo tailscale funnel status` shows what is published. The tunnel check fails with "reaches this server's
   tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at
@@ -728,9 +730,10 @@ too big for the form (over 10,000 characters) is refused and nothing is sent, so
 
 The form needs a client on MCP revision 2026-07-28 that declares form elicitation. A client without it is refused every
 write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
-client gets a preview, and the write is sent when the model calls the tool again with `confirm` set to the tool's own name.
-Know what that means: the model sets `confirm` itself, so on that client the model approves its own writes. Nothing
-checks that you saw the preview or said yes. Turn it on only if you trust the model, and what it reads, with your network.
+client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
+call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
+that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page
+says so when the fallback is on. Turn it on only if you trust the model, and what it reads, with your network.
 Clients that can show the form still get it, and ignore `confirm`.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example
@@ -883,10 +886,11 @@ on the console. A console newer than every document gets the newest, and one old
 a warning. When the version can't be read (the console is still booting, say), it uses the newest official one,
 11.0.97, and says why. The tool list is fixed for the life of the server, since Claude caches it; any later read of
 the console's version (`unifi_status`, `get_info`, the setup page) moves `describe_operation`, `search_operations` and
-`call_read_operation` onto the matching document, and a restart picks up new write tools. `unifi_status`,
-`getting_started` and the setup page show the server's version, the document with where it came from and how it fits
-the console (its own version, the same contract as it, or the nearest lower), and the console's version as it reports
-it.
+`call_read_operation` onto the matching document, and a restart rebuilds the tool list for it (new write tools after
+an upgrade). Until then, a read renamed since that document goes by whichever of its names `call_read_operation`
+accepts. `unifi_status`, `getting_started` and the setup page show the server's version, the document with where it
+came from and how it fits the console (its own version, the same contract as it, or the nearest lower), and the
+console's version as it reports it.
 
 **Where do the documents come from?** Ubiquiti publishes some versions at developer.ui.com, the official copies. Other
 versions, early-access ones included, come from [beezly/unifi-apis](https://github.com/beezly/unifi-apis), a community

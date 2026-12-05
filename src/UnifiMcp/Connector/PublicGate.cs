@@ -3,7 +3,8 @@ namespace UnifiMcp;
 /// <summary>
 /// Keeps the listeners apart. Runs before authentication: an unknown listener is refused outright, a public
 /// request never carries the Tailscale header on to the tailnet handler, and each listener only reaches the paths
-/// <see cref="RouteTable"/> gives it; anything else is a 404.
+/// <see cref="RouteTable"/> gives it; anything else is a 404. On the public listener it also settles, once, which host the
+/// caller asked for and who the caller is, from the headers only the configured ingress can set.
 /// </summary>
 public sealed class PublicGate(RequestDelegate next, Settings settings, ConnectorState state)
 {
@@ -16,10 +17,13 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                 return;
 
             case Listener.Public:
+            {
+                var (host, caller) = Ingress(ctx.Request);
+                ctx.Items[CallerKey] = caller;
                 // With no PublicBaseUrl there is nothing to compare against; the 503 below answers instead.
                 if (settings.PublicBaseUrl is { } baseUrl)
                 {
-                    if (!HostMatches(ctx.Request.Host, baseUrl))
+                    if (!HostMatches(host, baseUrl))
                     {
                         ctx.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
                         return;
@@ -29,8 +33,8 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                     ctx.Request.Host = baseUrl.IsDefaultPort ? new HostString(baseUrl.Host) : new HostString(baseUrl.Host, baseUrl.Port);
                 }
                 ctx.Request.Headers.Remove(CallerPolicy.LoginHeader);
-                // cloudflared terminates TLS and reaches the socket over plain http; every URL this side builds (the
-                // resource_metadata challenge, redirects) must name the public https address.
+                // cloudflared and tailscaled terminate TLS and reach the socket over plain http; every URL this side builds
+                // (the resource_metadata challenge, redirects) must name the public https address.
                 ctx.Request.Scheme = Uri.UriSchemeHttps;
                 if (!state.Ready)
                 {
@@ -45,6 +49,7 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                     return;
                 }
                 break;
+            }
 
             case Listener.Setup:
                 // The setup listener serves the setup page and nothing else: no MCP, no OAuth, no sign-in pages.
@@ -83,6 +88,31 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                 break;
         }
         await next(ctx);
+    }
+
+    /// <summary>Where <see cref="OAuthEndpoints.ClientIp"/> finds the public caller's address, set once per request here.</summary>
+    internal const string CallerKey = "UnifiMcp.PublicCaller";
+
+    /// <summary>The caller's label when the ingress vouches for no address: one shared rate-limit bucket, and named so in the log.</summary>
+    internal const string Unverified = "unverified";
+
+    /// <summary>
+    /// The host the caller asked for and the caller's address, from the headers the configured ingress sets and the client
+    /// can't. tailscaled sends Host: localhost to a unix: target and the real name in X-Forwarded-Host; it overwrites
+    /// X-Forwarded-For with the internet source and replaces any Tailscale-Funnel-Request a client sent with its own "?1"
+    /// (ipn/ipnlocal/serve.go). It passes CF-Connecting-IP through untouched, so under Funnel that header is the client's
+    /// own. Without the Funnel header (tailscale serve from the tailnet, an older tailscaled) nothing is vouched for: Host
+    /// stays localhost and the request gets 421. Cloudflare sets CF-Connecting-IP and passes a client's X-Forwarded-*
+    /// through, so on that route those mean nothing.
+    /// </summary>
+    private (HostString Host, string Caller) Ingress(HttpRequest request)
+    {
+        if (!settings.PublicViaFunnel)
+            return (request.Host, request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 and <= 64 } ip ? LogText.Clean(ip) : Unverified);
+        if (request.Headers["Tailscale-Funnel-Request"].ToString() != "?1")
+            return (request.Host, Unverified);
+        return (new HostString(request.Headers["X-Forwarded-Host"].ToString()),
+            System.Net.IPAddress.TryParse(request.Headers["X-Forwarded-For"].ToString(), out var address) ? address.ToString() : Unverified);
     }
 
     private static bool HostMatches(HostString host, Uri baseUrl) =>

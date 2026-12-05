@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -321,9 +323,29 @@ public static class OAuthEndpoints
         return parts.All(p => AllowedScopes.Contains(p, StringComparer.Ordinal)) ? string.Join(' ', parts.Distinct()) : null;
     }
 
-    /// <summary>The caller's address as Cloudflare saw it; only the public listener serves these routes. Logged, so cleaned.</summary>
+    /// <summary>
+    /// The caller's address as the ingress saw it (CF-Connecting-IP from Cloudflare, X-Forwarded-For from Tailscale Funnel),
+    /// or "unverified" when the ingress vouched for none. <see cref="PublicGate"/> settles it, already cleaned, on the public
+    /// listener, the only one that serves these routes.
+    /// </summary>
     internal static string ClientIp(HttpContext http) =>
-        http.Request.Headers["CF-Connecting-IP"].ToString() is { Length: > 0 and <= 64 } ip ? LogText.Clean(ip) : "unknown";
+        http.Items[PublicGate.CallerKey] as string ?? PublicGate.Unverified;
+
+    /// <summary>
+    /// The rate-limit bucket for <see cref="ClientIp"/>: an IPv6 caller's /64, as one subscriber usually holds a whole one
+    /// and could otherwise take a fresh address per request; an IPv4-mapped address as its IPv4 form; any other value
+    /// (an IPv4 address, "unverified") as it is. The log keeps the full address.
+    /// </summary>
+    internal static string ClientBucket(HttpContext http)
+    {
+        var caller = ClientIp(http);
+        if (!IPAddress.TryParse(caller, out var address)) return caller;
+        if (address.IsIPv4MappedToIPv6) return address.MapToIPv4().ToString();
+        if (address.AddressFamily != AddressFamily.InterNetworkV6) return caller;
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new IPAddress(bytes) + "/64";
+    }
 
     /// <summary>The caller's user agent, for the registration's record: trimmed and capped.</summary>
     private static string? Trim(string? value, int max) =>
@@ -389,9 +411,18 @@ public static class OAuthEndpoints
         var who = client.FromMetadataDocument
             ? $"An application published by <b>{Pages.Encode(client.DisplayName)}</b>"
             : $"<b>{Pages.Encode(client.DisplayName)}</b>";
-        var can = settings.AllowWrites
-            ? "Read your UniFi network's devices, clients and settings, and change them. Each change shows a preview and needs a separate confirmation."
-            : "Read your UniFi network's devices, clients and settings. It cannot change anything.";
+        // Whether this client can show the form is known only per MCP session, so the writes copy covers both kinds.
+        // With the confirm fallback on, a client without the form writes on its first call: say so, not that a yes waits.
+        var can = (settings.AllowWrites, settings.AllowConfirmFallback) switch
+        {
+            (false, _) => "Read your UniFi network's devices, clients and settings. It cannot change anything.",
+            (true, false) => "Read your UniFi network's devices, clients and settings, and change them. "
+                + "You approve each change yourself, on a confirmation form that shows the whole change. "
+                + "An application that cannot show the form cannot change anything.",
+            (true, true) => "Read your UniFi network's devices, clients and settings, and change them. "
+                + "If it can show a confirmation form, you approve each change there. "
+                + "If it cannot, the confirm fallback is on, and the application approves its own changes: nothing waits for your yes.",
+        };
         var connections = settings.PublicBaseUrl is { } b ? new Uri(b, "/connections").ToString() : "/connections";
         var body = $"""
             <h1>Connect to UniFi Network</h1>

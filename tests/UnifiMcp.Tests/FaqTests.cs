@@ -354,6 +354,130 @@ public class FaqTests
         Assert.DoesNotContain(h.Unifi.Requests, r => r.Path.StartsWith($"{Site}/networks/dddddddd", StringComparison.Ordinal));
     }
 
+    // --- a network's additional subnets are part of it -----------------------------------------------------------------
+
+    private const string Office = "eeeeeeee-0000-0000-0000-000000000001";
+
+    /// <summary>
+    /// One network, Office: primary 192.0.2.1/24 with a DHCP pool, plus the additional subnets given. The printer is on
+    /// 198.51.100.0/24, the desk on the primary subnet and the camera on 10.0.0.0/24, which is no network's.
+    /// </summary>
+    private static void SeedOffice(FakeUnifi f, params string[] additional)
+    {
+        f.WithSite();
+        f.Route("GET", $"{Site}/networks", FakeUnifi.Page($$"""{"id":"{{Office}}","name":"Office","vlanId":10}"""));
+        var subnets = string.Join(",", additional.Select(s => $"\"{s}\""));
+        f.Route("GET", $"{Site}/networks/{Office}", $$"""{"ipv4Configuration":{"hostIpAddress":"192.0.2.1","prefixLength":24,"additionalHostIpSubnets":[{{subnets}}],"dhcpConfiguration":{"mode":"SERVER","ipAddressRange":{"start":"192.0.2.100","stop":"192.0.2.200"} } } }""");
+        f.Route("GET", $"{Site}/clients", FakeUnifi.Page(
+            """{"id":"p1","name":"Printer","type":"WIRED","ipAddress":"198.51.100.42","macAddress":"aa:bb:cc:00:01:01"}""",
+            """{"id":"d1","name":"Desk","type":"WIRED","ipAddress":"192.0.2.50","macAddress":"aa:bb:cc:00:01:02"}""",
+            """{"id":"k1","name":"Camera","type":"WIRED","ipAddress":"10.0.0.5","macAddress":"aa:bb:cc:00:01:03"}"""));
+        f.Route("GET", $"{Site}/devices", FakeUnifi.Page());
+    }
+
+    [Fact]
+    public async Task Who_is_on_a_network_includes_clients_on_its_additional_subnets()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq", new() { ["network"] = "Office" });
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
+        Assert.Single(text.Split('\n'), l => l.Contains("Printer", StringComparison.Ordinal));
+        Assert.Contains("Desk", text);
+        Assert.DoesNotContain("Camera", text);
+    }
+
+    [Fact]
+    public async Task Who_is_on_every_network_does_not_call_an_additional_subnet_client_unmatched()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq");
+        Assert.False(isError, text);
+        var unmatched = text.IndexOf("## No matching network", StringComparison.Ordinal);
+        Assert.True(unmatched > 0, text);
+        Assert.Contains("Printer", text[..unmatched]);
+        Assert.DoesNotContain("Printer", text[unmatched..]);
+        Assert.Contains("Camera", text[unmatched..]); // outside every range: still unmatched
+    }
+
+    [Fact]
+    public async Task Dhcp_reservation_names_the_network_of_a_client_on_an_additional_subnet()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("dhcp_reservation_faq", new() { ["client"] = "Printer" });
+        Assert.False(isError, text);
+        Assert.Contains("Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24)", text);
+        Assert.Contains("on an additional subnet of Office", text);
+        Assert.Contains("pool 192.0.2.100 to 192.0.2.200 serves its primary subnet", text);
+        Assert.DoesNotContain("no known subnet", text);
+        Assert.DoesNotContain("outside the pool", text);
+    }
+
+    [Fact]
+    public async Task Dhcp_reservation_for_an_address_outside_every_range_still_says_no_known_subnet()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("dhcp_reservation_faq", new() { ["client"] = "Camera" });
+        Assert.False(isError, text);
+        Assert.Contains("The client's address is in no known subnet.", text);
+    }
+
+    [Fact]
+    public async Task Dhcp_reservation_on_the_primary_subnet_of_a_network_with_additional_ones_checks_the_pool()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        var (text, _) = await h.CallAsync("dhcp_reservation_faq", new() { ["client"] = "Desk" });
+        Assert.Contains("DHCP server pool 192.0.2.100 to 192.0.2.200. The client's address is outside the pool.", text);
+        Assert.DoesNotContain("additional subnet", text);
+    }
+
+    [Fact]
+    public async Task Dhcp_reservation_prefers_the_network_whose_primary_subnet_holds_the_address()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        // Lab, listed after Office, has the printer's range as its primary subnet: its pool is the one to check.
+        const string Lab = "eeeeeeee-0000-0000-0000-000000000002";
+        h.Unifi.Route("GET", $"{Site}/networks", FakeUnifi.Page(
+            $$"""{"id":"{{Office}}","name":"Office","vlanId":10}""",
+            $$"""{"id":"{{Lab}}","name":"Lab","vlanId":30}"""));
+        h.Unifi.Route("GET", $"{Site}/networks/{Lab}", """{"ipv4Configuration":{"hostIpAddress":"198.51.100.1","prefixLength":24,"dhcpConfiguration":{"mode":"SERVER","ipAddressRange":{"start":"198.51.100.10","stop":"198.51.100.99"} } } }""");
+        var (text, isError) = await h.CallAsync("dhcp_reservation_faq", new() { ["client"] = "Printer" });
+        Assert.False(isError, text);
+        Assert.Contains("Lab (VLAN 30, 198.51.100.1/24). DHCP server pool 198.51.100.10 to 198.51.100.99. The client's address is inside the pool.", text);
+        Assert.DoesNotContain("additional subnet", text);
+    }
+
+    [Fact]
+    public async Task A_malformed_additional_subnet_is_ignored_and_the_rest_still_match()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "garbage", "10.0.0.0", "10.0.0.0/40", "10.0.0.0/0", "10.0.0.0/255.0.255.0", "10.0.0.0/0.0.0.0", "fe80::1/64", "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq");
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
+        var unmatched = text.IndexOf("## No matching network", StringComparison.Ordinal);
+        Assert.True(unmatched > 0, text);
+        Assert.Contains("Camera", text[unmatched..]);
+        Assert.DoesNotContain("Desk", text[unmatched..]);
+    }
+
+    [Fact]
+    public async Task An_additional_subnet_written_with_a_dotted_mask_counts_too()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/255.255.255.0");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq", new() { ["network"] = "Office" });
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
+        Assert.Contains("Printer", text);
+    }
+
     [Fact]
     public async Task Faq_while_not_configured_says_so_as_a_tool_error()
     {

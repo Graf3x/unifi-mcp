@@ -17,6 +17,9 @@ public sealed class PublicHarness : IAsyncDisposable
     public const string DataKey = "0123456789abcdef0123456789abcdef";
 
     public static readonly Uri BaseAddress = new("https://" + Host);
+    /// <summary>A Tailscale Funnel address, for <c>publicBaseUrl</c>.</summary>
+    public const string FunnelHost = "box.tail1234.ts.net";
+    public static readonly Uri FunnelAddress = new("https://" + FunnelHost);
 
     public FakeUnifi Unifi { get; } = new();
     public FakeGoogle Google { get; } = new();
@@ -42,9 +45,12 @@ public sealed class PublicHarness : IAsyncDisposable
     /// <param name="signIn">MCP_SIGNIN. In code mode no Google value or allow-list is set at all.</param>
     /// <param name="accessToken">MCP_ACCESS_TOKEN, or none.</param>
     /// <param name="settings">Last changes to the settings before the host is built (e.g. turning the setup page on).</param>
+    /// <param name="publicBaseUrl">MCP_PUBLIC_BASE_URL when configured; null means <see cref="BaseAddress"/>. The clients still
+    /// send <see cref="Host"/>; a Funnel-shaped request sets its own headers (<see cref="ThroughFunnel"/>).</param>
     public static async Task<PublicHarness> StartAsync(bool configured = true, string? dataDir = null, string? dataKey = null,
         Func<HttpContext, Listener>? listenerOf = null, bool writes = false, Action<WebApplicationBuilder>? configure = null,
-        SignInMode signIn = SignInMode.Google, string? accessToken = null, Func<Settings, Settings>? settings = null)
+        SignInMode signIn = SignInMode.Google, string? accessToken = null, Func<Settings, Settings>? settings = null,
+        Uri? publicBaseUrl = null)
     {
         var h = new PublicHarness();
         var s = Harness.NewSettings(h.Dir, writes);
@@ -53,7 +59,7 @@ public sealed class PublicHarness : IAsyncDisposable
         {
             s = s with
             {
-                PublicBaseUrl = BaseAddress,
+                PublicBaseUrl = publicBaseUrl ?? BaseAddress,
                 DataKey = dataKey ?? DataKey,
                 DataDir = dataDir ?? Path.Combine(h.Dir, "data"),
             };
@@ -137,6 +143,22 @@ public sealed class PublicHarness : IAsyncDisposable
         post.Headers.Add("Origin", BaseAddress.GetLeftPart(UriPartial.Authority));
         if (ip is not null) post.Headers.Add("CF-Connecting-IP", ip);
         return await Http.SendAsync(post);
+    }
+
+    /// <summary>
+    /// Shapes <paramref name="request"/> as tailscaled sends a Funnel request to a unix: target: Host is "localhost", the
+    /// name the caller used is in X-Forwarded-Host, X-Forwarded-For is the internet source, and Tailscale-Funnel-Request
+    /// is "?1" (ipn/ipnlocal/serve.go). <paramref name="funnelHeader"/> false leaves that last one out, as tailscale serve
+    /// does for a request from the tailnet.
+    /// </summary>
+    public static HttpRequestMessage ThroughFunnel(HttpRequestMessage request, string from, string forwardedHost = FunnelHost, bool funnelHeader = true)
+    {
+        request.Headers.Host = "localhost";
+        request.Headers.Add("X-Forwarded-Host", forwardedHost);
+        request.Headers.Add("X-Forwarded-Proto", "https");
+        request.Headers.Add("X-Forwarded-For", from);
+        if (funnelHeader) request.Headers.Add("Tailscale-Funnel-Request", "?1");
+        return request;
     }
 
     /// <summary>A client of this host with no cookies: what Claude's servers use for /mcp and the token endpoint.</summary>

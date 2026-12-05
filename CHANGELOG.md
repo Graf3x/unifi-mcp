@@ -47,6 +47,43 @@ follow [Semantic Versioning](https://semver.org/).
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
 
+### Fixed
+
+- The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
+  real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
+  now takes the host from `X-Forwarded-Host`, but only on requests carrying Tailscale's `Tailscale-Funnel-Request: ?1`.
+  Anything else, such as a request over the tailnet, still gets 421, and the setup page's hint says so.
+- Under Funnel, the OAuth rate limits apply per caller. They keyed only on `CF-Connecting-IP`, which Funnel never sets and
+  passes through from the client, so callers either shared one bucket a stranger could drain or could forge a fresh one
+  per request. Under Funnel the address now comes from the `X-Forwarded-For` tailscaled sets; on the Cloudflare route it
+  still comes from `CF-Connecting-IP`. Callers neither ingress vouches for share one bucket, named "unverified" in the log.
+- The OAuth consent page no longer promises a preview and a separate confirmation for every change. With writes on, it
+  says you approve each change on a confirmation form; with `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, it says an application
+  that can't show the form approves its own changes, so nothing waits for your yes. Consents already granted keep the
+  page they were granted under.
+- When the console's version couldn't be read at startup, `call_read_operation` also accepts the old names of the renamed
+  reads (`get_categories`, `get_applications`), so a client that enforces the schema can run them if the console turns
+  out to fit an older document. On a document from before the rename, the new names run the old operation, which has the
+  same route, instead of being refused as coming in later.
+- When the console fits an older API document than the startup one, `unifi_status`, `getting_started` and the setup page
+  say a restart rebuilds the tool list, not that it picks up new write tools.
+- `who_is_on_network_faq` and `dhcp_reservation_faq` count a network's additional IPv4 subnets as part of it. A client on
+  one used to be left out of its network's roster or said to be in no known subnet. For such a client the DHCP answer
+  says the network's pool serves its primary subnet, and a network whose primary subnet holds the address wins. An
+  additional subnet can be written with a prefix length or a dotted mask.
+- `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
+  (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
+  the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
+  `redaction:` line naming the field and the copy that marked it. A marking under the operation's new name from the
+  manifest's renames does not count, as a document that serves the old name still needs the old name's list.
+- When the console's version was read at startup and the console later fits a document from before the DPI rename,
+  `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
+  `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`
+  notes the console's own name. `search_operations` no longer lists those names as only in newer documents there.
+- The public listener's rate limits count an IPv6 caller by its /64, so moving within one prefix no longer gives a fresh
+  limit; an IPv4-mapped address counts as its IPv4 address. This holds on both the Cloudflare and Funnel routes, and the
+  log still names the full address.
+
 ## 0.13.0
 
 ### Changed

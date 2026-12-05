@@ -292,9 +292,12 @@ public class GuideToolTests
         await using var h = await Harness.StartAsync(writes: true);
         var tool = (await h.Client.ListToolsAsync()).Single(t => t.Name == "call_read_operation").ProtocolTool;
         var names = tool.InputSchema.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToList();
-        Assert.Equal(43, names.Count); // the default document's 41, and the 2 hotspot guest reads 11.1.56 adds
+        // The default document's 41, the 2 hotspot guest reads 11.1.56 adds, and, since this host read no version at
+        // startup, the 2 old names of the DPI reads an older console may still have.
+        Assert.Equal(45, names.Count);
         Assert.Contains("get_info", names);
         Assert.Contains("get_guests", names);
+        Assert.Contains("get_categories", names);
         Assert.DoesNotContain("create_dns_policy", names);
         Assert.True(tool.Annotations?.ReadOnlyHint);
         Assert.NotEqual(true, tool.Annotations?.DestructiveHint);

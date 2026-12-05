@@ -74,7 +74,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `Redaction` first. It hides every field any bundled document marks secret (the manifest lists them per operation).
   A new credential field the name rule misses fails `RedactionTests` when a document marks it; add it to the rule
   there. A field a document marks only because its description mentions a password goes in the manifest's
-  `redactionExceptions`, with the reason, after review. `verify` fails when a newer document drops a marking.
+  `redactionExceptions`, with the reason, after review. `verify` fails when a newer document drops a marking, and `add`
+  fails when the copy it keeps out or replaces marked a field that nothing now hides: extend the name rule, or review
+  the document.
 - **API documents:** a new UniFi Network version comes in through a pull request, never automatically. From the repo
   root, with a GitHub token for the API's rate limit, run
   `GITHUB_TOKEN=$(gh auth token) dotnet run --project tools/ApiDocuments -- add <version>`. It prefers an official copy

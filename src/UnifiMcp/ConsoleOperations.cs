@@ -38,23 +38,32 @@ public sealed class ConsoleOperation
 {
     private readonly OpenApiCatalog _document;
 
-    internal ConsoleOperation(OpenApiCatalog document, ApiOperation api, WriteState state, string? disabled)
+    internal ConsoleOperation(OpenApiCatalog document, ApiOperation api, string name, WriteState state, string? disabled)
     {
         _document = document;
         Api = api;
+        Name = name;
         State = state;
         Disabled = disabled;
     }
 
+    /// <summary>The operation as the document for the console now has it, under the console's own name.</summary>
     public ApiOperation Api { get; }
+
+    /// <summary>
+    /// The name to give the client: the console's own, unless call_read_operation's schema lacks it and has the name a
+    /// rename gave it (the console fits an older document than the version read at startup), and then that one, which
+    /// runs it.
+    /// </summary>
+    public string Name { get; }
 
     public WriteState State { get; }
 
     /// <summary>Why a write has no tool, as one phrase every tool uses; null for a read or an enabled write.</summary>
     public string? Disabled { get; }
 
-    /// <summary>Its parameters, request body and, for a read, response schema, from the document it came from.</summary>
-    public string Describe() => _document.Describe(Api);
+    /// <summary>Its parameters, request body and, for a read, response schema, from the document it came from, under <see cref="Name"/>.</summary>
+    public string Describe() => _document.Describe(Api, Name);
 }
 
 /// <summary>The answer to a name: the operation in the document for the console now, or why that document has none.</summary>
@@ -94,6 +103,7 @@ public sealed class ConsoleOperations
     private readonly IReadOnlySet<string> _communityOnly;
     private readonly IReadOnlySet<string> _named;
     private readonly IReadOnlyList<OperationEntry> _missing;
+    private readonly IReadOnlySet<string> _accepted;
 
     /// <summary>
     /// Checks the names in UNIFI_WRITE_TOOLS against every write of every bundled document, even with writes off, so a typo
@@ -139,11 +149,17 @@ public sealed class ConsoleOperations
         _named = (settings.WriteTools ?? []).ToHashSet(StringComparer.Ordinal);
         _missing = missing;
 
+        // With no version read, the startup document is a guess: the console may fit an older one, whose old names (the
+        // renamed reads) the startup document lacks.
+        var others = boot.Kind is MatchKind.NotRead or MatchKind.Unreadable
+            ? union.Where(o => _startup.Find(o.Tool) is null)
+            : Later(_startup);
         AcceptedReads =
         [
             .. _startup.Operations.Where(o => !o.IsWrite).Select(o => o.ToolName),
-            .. Later(_startup).Where(o => !o.IsWrite).Select(o => o.Tool),
+            .. others.Where(o => !o.IsWrite).Select(o => o.Tool),
         ];
+        _accepted = AcceptedReads.ToHashSet(StringComparer.Ordinal);
         ReadCategories = _startup.Operations.Where(o => !o.IsWrite).Select(o => o.Tag).Distinct().Order(StringComparer.Ordinal).ToList();
     }
 
@@ -157,6 +173,9 @@ public sealed class ConsoleOperations
     {
         var document = Now();
         if (document.Find(name) is { } op) return new(Of(document, op), null, null);
+        // A new name on a document from before the rename runs as the old one: a rename keeps its route.
+        if (_documents.Manifest.Renames.FirstOrDefault(r => r.To == name && document.Find(r.From) is not null) is { } older)
+            return new(Of(document, document.Find(older.From)!), null, null);
         if (_documents.Manifest.Renames.FirstOrDefault(r => r.From == name && document.Find(r.To) is not null) is { } rename)
             return new(null, Absence.Renamed, $"{name} was renamed {rename.To} in UniFi Network {rename.At}: use {rename.To}.");
         if (_documents.Manifest.Generated.Operations.FirstOrDefault(o => o.Tool == name) is not { } entry)
@@ -169,17 +188,19 @@ public sealed class ConsoleOperations
     // ---- 2. Search by words --------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The operations of the document for the console now whose name, category and summary hold every word, and the names
-    /// that hold every word which only newer documents have.
+    /// The operations of the document for the console now whose name (its own or the one it goes by), category and summary
+    /// hold every word, and the names that hold every word which only newer documents have. A newer name the document
+    /// runs through a rename is not one of those.
     /// </summary>
     public OperationSearch Search(IReadOnlyCollection<string> words)
     {
         var document = Now();
         var matches = document.Operations
-            .Where(o => words.All(w => $"{o.ToolName} {o.Tag} {o.Summary}".Contains(w, StringComparison.OrdinalIgnoreCase)))
             .Select(o => Of(document, o))
+            .Where(o => words.All(w => $"{o.Api.ToolName} {o.Name} {o.Api.Tag} {o.Api.Summary}".Contains(w, StringComparison.OrdinalIgnoreCase)))
             .ToList();
         var later = Later(document)
+            .Where(o => !_documents.Manifest.Renames.Any(r => r.To == o.Tool && document.Find(r.From) is not null))
             .Where(o => words.All(w => o.Tool.Contains(w, StringComparison.OrdinalIgnoreCase)))
             .Select(o => new LaterOperation(o.Tool, o.Since))
             .ToList();
@@ -191,7 +212,10 @@ public sealed class ConsoleOperations
     /// <summary>
     /// The names call_read_operation's schema accepts: the startup document's reads, then those a newer bundled document
     /// adds, so a client that enforces the schema can still run a read the console gains by an upgrade. Names a newer
-    /// document dropped (the renamed ones) are left out; every call is still looked up in the document for the console now.
+    /// document dropped (the renamed ones) are left out, unless no version was read at startup: then the console may turn
+    /// out to fit an older document, and they are in too. Every call is still looked up in the document for the console
+    /// now, where a new name also finds its old one, and an old name this list lacks goes by the new one
+    /// (<see cref="ConsoleOperation.Name"/>).
     /// </summary>
     public IReadOnlyList<string> AcceptedReads { get; }
 
@@ -245,7 +269,7 @@ public sealed class ConsoleOperations
 
     /// <summary>
     /// The API document the tool list was built on, for the setup page; when the console has moved on, also the one that
-    /// fits it now, and that a restart picks up its write tools.
+    /// fits it now, and that a restart picks up its write tools (or, for an older one, rebuilds the tool list for it).
     /// </summary>
     public string DocumentsInUse()
     {
@@ -253,8 +277,10 @@ public sealed class ConsoleOperations
         var now = Current();
         // Only a version that was read moves the document, as in ConsoleVersion: an unreadable one falls back to the
         // default, which is no upgrade.
-        return now.Document == _boot.Document || now.Kind is MatchKind.Unreadable or MatchKind.NotRead ? startup
-            : $"{startup}; the console now fits {now.Document.Version}, so restart the server to pick up the write tools";
+        if (now.Document == _boot.Document || now.Kind is MatchKind.Unreadable or MatchKind.NotRead) return startup;
+        return NetworkVersion.Parse(now.Document.Version) > NetworkVersion.Parse(_boot.Document.Version)
+            ? $"{startup}; the console now fits {now.Document.Version}, so restart the server to pick up the write tools"
+            : $"{startup}; the console now fits {now.Document.Version}, so restart the server to rebuild the tool list for it";
     }
 
     /// <summary>
@@ -271,8 +297,16 @@ public sealed class ConsoleOperations
     private ConsoleOperation Of(OpenApiCatalog document, ApiOperation op)
     {
         var state = StateOf(op);
-        return new(document, op, state, Phrase(state));
+        return new(document, op, NameOf(op), state, Phrase(state));
     }
+
+    /// <summary>
+    /// A read whose name call_read_operation's schema lacks goes by the newer name a rename gave it, when the schema has
+    /// that one: the console fits an older document than the version read at startup, and Lookup runs the newer name as it.
+    /// </summary>
+    private string NameOf(ApiOperation op) =>
+        op.IsWrite || _accepted.Contains(op.ToolName) ? op.ToolName
+        : _documents.Manifest.Renames.FirstOrDefault(r => r.From == op.ToolName && _accepted.Contains(r.To))?.To ?? op.ToolName;
 
     private WriteState StateOf(ApiOperation op) =>
         !op.IsWrite ? WriteState.Read

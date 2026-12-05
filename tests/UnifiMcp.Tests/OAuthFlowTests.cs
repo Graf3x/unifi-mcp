@@ -415,6 +415,43 @@ public sealed partial class OAuthFlowTests
         Assert.Contains("form-action 'self' https://claude.ai", csp);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Consent_page_says_who_approves_each_change(bool writes, bool fallback)
+    {
+        await using var h = await PublicHarness.StartAsync(writes: writes,
+            settings: s => s with { AllowConfirmFallback = fallback });
+        var url = AuthorizeUrl(await RegisterAsync(h));
+        await h.SignInAsync(PublicHarness.GoogleEmail, start: url);
+
+        var page = await h.Http.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var html = await page.Content.ReadAsStringAsync();
+        // A preview is not a yes: no copy may promise one comes before every change.
+        Assert.DoesNotContain("preview", html);
+        if (!writes)
+        {
+            // The fallback means nothing without writes.
+            Assert.Contains("It cannot change anything.", html);
+            Assert.DoesNotContain("approves its own changes", html);
+        }
+        else if (!fallback)
+        {
+            Assert.Contains("You approve each change yourself, on a confirmation form that shows the whole change.", html);
+            Assert.Contains("An application that cannot show the form cannot change anything.", html);
+            Assert.DoesNotContain("approves its own changes", html);
+        }
+        else
+        {
+            Assert.Contains("If it can show a confirmation form, you approve each change there.", html);
+            Assert.Contains("the application approves its own changes: nothing waits for your yes.", html);
+            Assert.DoesNotContain("cannot change anything", html);
+        }
+    }
+
     [Fact]
     public async Task A_redirect_uri_with_its_own_query_keeps_it_and_gets_only_our_answer()
     {
@@ -676,6 +713,106 @@ public sealed partial class OAuthFlowTests
         Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
 
         await RegisterAsync(h, ip: "203.0.113.8");
+    }
+
+    private static HttpRequestMessage Registration() => new(HttpMethod.Post, "/oauth/register")
+    {
+        Content = JsonContent.Create(new { redirect_uris = new[] { Callback } }),
+    };
+
+    [Fact]
+    public async Task Under_funnel_register_is_rate_limited_per_forwarded_address()
+    {
+        // tailscaled overwrites X-Forwarded-For with the internet source; CF-Connecting-IP is the client's own, so it
+        // must not pick the bucket.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), "203.0.113.7");
+            request.Headers.Add("CF-Connecting-IP", $"198.51.100.{i}");
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "203.0.113.7");
+        eleventh.Headers.Add("CF-Connecting-IP", "198.51.100.99");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/register", StringComparison.Ordinal));
+
+        using var other = PublicHarness.ThroughFunnel(Registration(), "203.0.113.8");
+        Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(other)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Under_funnel_an_unreadable_forwarded_address_shares_the_unverified_bucket()
+    {
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), $"not-an-address-{i}");
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "still-not-one");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for unverified on /oauth/register", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task On_the_cloudflare_route_forwarding_headers_do_not_pick_the_bucket()
+    {
+        await using var h = await PublicHarness.StartAsync();
+        using var client = h.NewClient();
+        for (var i = 0; i < 11; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), $"198.51.100.{i}", forwardedHost: PublicHarness.Host);
+            request.Headers.Host = PublicHarness.Host;
+            request.Headers.Add("CF-Connecting-IP", "203.0.113.7");
+            Assert.Equal(i < 10 ? HttpStatusCode.Created : HttpStatusCode.TooManyRequests, (await client.SendAsync(request)).StatusCode);
+        }
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/register", StringComparison.Ordinal));
+    }
+
+    /// <summary>A registration from <paramref name="ip"/>, as Cloudflare or (with <paramref name="funnel"/>) Funnel delivers it.</summary>
+    private static async Task<HttpStatusCode> RegisterFromAsync(HttpClient client, string ip, bool funnel)
+    {
+        using var request = funnel ? PublicHarness.ThroughFunnel(Registration(), ip) : Registration();
+        if (!funnel) request.Headers.Add("CF-Connecting-IP", ip);
+        return (await client.SendAsync(request)).StatusCode;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ipv6_caller_is_limited_by_its_slash_64(bool funnel)
+    {
+        // A caller usually holds a whole /64, so a fresh address per request must not buy a fresh bucket; the log still
+        // names the address it came from.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: funnel ? PublicHarness.FunnelAddress : null);
+        using var client = h.NewClient();
+        for (var i = 1; i <= 10; i++)
+            Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, $"2001:db8:1:2::{i:x}", funnel));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await RegisterFromAsync(client, "2001:db8:1:2:ffff:ffff:ffff:ffff", funnel));
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 2001:db8:1:2:ffff:ffff:ffff:ffff on /oauth/register", StringComparison.Ordinal));
+
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "2001:db8:1:3::1", funnel));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_ipv4_mapped_caller_shares_its_ipv4_address_s_limit(bool funnel)
+    {
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: funnel ? PublicHarness.FunnelAddress : null);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+            Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "203.0.113.7", funnel));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await RegisterFromAsync(client, "::ffff:203.0.113.7", funnel));
+        // IPv4 stays per address, not per prefix: the next address over has its own bucket.
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "203.0.113.8", funnel));
+        Assert.Equal(HttpStatusCode.Created, await RegisterFromAsync(client, "::ffff:203.0.113.9", funnel));
     }
 
     /// <summary>The rules are the Client module's (OAuthClientsTests); this is how each kind of refusal is answered.</summary>

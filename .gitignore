@@ -10,3 +10,6 @@ config/
 /deploy/data/
 /deploy/run/
 /deploy/run-public/
+
+# Local review notes and their reproduction fixtures
+/docs/reviews/

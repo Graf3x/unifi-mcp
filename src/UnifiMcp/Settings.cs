@@ -64,6 +64,11 @@ public sealed partial record Settings
     // A folder of its own, so the tunnel container that mounts it never sees the tailnet socket.
     public string PublicListen { get; init; } = "unix:/run/unifi-mcp-public/public.sock";
     public Uri? PublicBaseUrl { get; init; }
+    /// <summary>
+    /// A ts.net public address is Tailscale Funnel's; anything else is taken to be the Cloudflare tunnel's. It decides which
+    /// forwarding headers the public listener believes (<see cref="PublicGate"/>).
+    /// </summary>
+    public bool PublicViaFunnel => PublicBaseUrl?.Host.EndsWith(".ts.net", StringComparison.OrdinalIgnoreCase) == true;
     public string? GoogleClientId { get; init; }
     public string? GoogleClientSecret { get; init; }
     public Uri GoogleAuthority { get; init; } = new("https://accounts.google.com"); // never from the environment

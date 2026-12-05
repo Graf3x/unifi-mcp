@@ -34,8 +34,10 @@ operations and their shapes) changes inside patch series as well as between mino
   changed, so there is no `list_changed` and no swap. After startup, every answer to `/v1/info` (from `unifi_status`,
   the setup page, or `get_info` through `call_read_operation`) updates the server's reading. `describe_operation`,
   `search_operations` and the checks on `call_read_operation` then use the document that fits it, parsed when first
-  needed and kept. The write tools stay as chosen at startup, and `unifi_status` says to restart when the console now
-  maps to another document. This also covers a console that was still booting when the server started.
+  needed and kept. They name a read as `call_read_operation`'s fixed enum has it: on a document from before a rename,
+  a read whose old name the enum lacks goes by its new name, which runs it. The write tools stay as chosen at
+  startup, and `unifi_status` says to restart when the console now maps to another document. This also covers a
+  console that was still booting when the server started.
 - **Writes.** `UNIFI_WRITE_TOOLS` is checked against the writes of every bundled document: a name in none stops the
   server, and a name only a newer document has is a warning. A write that so far only community copies have stays
   off until the owner names it; it joins the default set once an official document has it. Today that is the four
@@ -43,7 +45,12 @@ operations and their shapes) changes inside patch series as well as between mino
 - **Redaction** hides the fields any bundled document marks secret, per operation, from a list the manifest keeps. Two
   fields 11.1.56 marks only because their descriptions mention a password (`ssid` and `chosenByGuest` in "Hotspot
   guest personal WiFi password") are exceptions, each recorded with its reason. The check fails if a newer document
-  drops a marking.
+  drops a marking. The contract leaves descriptions out, so `add` can keep one copy of a contract and drop another
+  that differs only in a description that marks a field; it then fails, naming the field and the copy that marked it,
+  when a field the list hid before, or one the incoming copy marks, would no longer be hidden in that operation's
+  answers (the list has it under no other schema, and the name rule does not cover it). The list is found by
+  operation ID across the bundle, so a marking under the name a listed rename gives the operation does not stand in:
+  verify wants a document that still serves the old name.
 - **Never fetched at run time.** The server talks to the console and nothing else. Documents come in only through
   `dotnet run --project tools/ApiDocuments -- add <version>` in a pull request the owner reviews, and `verify` runs offline in CI. It checks the
   pins, the sources, safe paths and methods, that tool names and paths hold still across documents (apart from the two
