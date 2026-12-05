@@ -1,7 +1,7 @@
 namespace UnifiMcp;
 
 /// <summary>
-/// SPIKE: keeps a held <c>/mcp</c> POST response alive. The MCP SDK (2.4.0) writes nothing on a tools/call stream while
+/// Keeps a held <c>/mcp</c> POST response alive (<see cref="McpHost.KeepAlive"/>). The MCP SDK (2.4.0) writes nothing on a tools/call stream while
 /// it waits for the client's answer to an <c>elicitation/create</c>, so a proxy with an idle cut (Cloudflare's ~100 s)
 /// drops the stream while the owner reads the form. This wraps the response body and, once the response has started and
 /// nothing has been written for <c>interval</c>, writes an SSE comment line, which every SSE parser ignores.
@@ -10,7 +10,8 @@ namespace UnifiMcp;
 /// The SDK writes each SSE event with one <see cref="Stream.WriteAsync(ReadOnlyMemory{byte}, CancellationToken)"/> and a
 /// flush (SseEventWriter), so serialising writes here puts a comment only between events, never inside one. Nothing is
 /// written before the response has started: on 2026-07-28 requests the SDK holds the status line back until the first
-/// message, and an early write would commit it.
+/// message, and an early write would commit it. The standalone GET stream of a session is left alone: a proxy that cuts
+/// it only makes the client open it again.
 /// </remarks>
 internal sealed class SseKeepAliveStream : Stream
 {

@@ -94,6 +94,8 @@ public sealed class Harness : IAsyncDisposable
     /// <param name="writeTools">UNIFI_WRITE_TOOLS: the only write tools to register; null registers them all.</param>
     /// <param name="console">The console's version as the startup read saw it; null builds as if that read failed.</param>
     /// <param name="apiDocument">UNIFI_API_DOCUMENT.</param>
+    /// <param name="sessionMode">How the transport keeps sessions; null is the host's own (sessions for initialize clients).</param>
+    /// <param name="sseKeepAlive">The keep-alive on held /mcp streams; null is the host's own, <see cref="TimeSpan.Zero"/> none.</param>
     public static async Task<Harness> StartAsync(bool writes = false, bool key = true, bool pin = true, string? login = Login,
         Func<HttpContext, Listener>? listenerOf = null, Action<WebApplicationBuilder>? configure = null, bool confirmFallback = false,
         IReadOnlyList<string>? writeTools = null, string? console = null, string apiDocument = BundledDocuments.Auto,
@@ -115,17 +117,22 @@ public sealed class Harness : IAsyncDisposable
         return h;
     }
 
-    /// <param name="elicit">Answers a form the server asks for, with "accept", "decline" or "cancel"; without it the client
-    /// declares no forms.</param>
+    /// <param name="elicit">Answers a form the server asks for, with "accept" (the owner ticks approve and accepts),
+    /// "decline" or "cancel"; without it (and without <paramref name="answer"/>) the client declares no forms.</param>
     /// <param name="protocolVersion">Pins a revision, e.g. "2025-11-25"; by default the client negotiates the newest.</param>
     /// <param name="through">Wraps the test server's handler, to see or change what the client sends.</param>
     /// <param name="capabilities">What the client declares, beyond what its handlers imply.</param>
+    /// <param name="answer">Answers a form with exactly this result, content and all, in place of <paramref name="elicit"/>.</param>
+    /// <param name="name">The client's name in its clientInfo.</param>
     public Task<McpClient> ConnectAsync(Func<ElicitRequestParams, string>? elicit = null, string? protocolVersion = null,
-        Func<HttpMessageHandler, HttpMessageHandler>? through = null, ClientCapabilities? capabilities = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? through = null, ClientCapabilities? capabilities = null,
+        Func<ElicitRequestParams, ElicitResult>? answer = null, string? name = null)
     {
         var options = new McpClientOptions { ProtocolVersion = protocolVersion, Capabilities = capabilities };
-        if (elicit is not null)
-            options.Handlers.ElicitationHandler = (p, _) => new ValueTask<ElicitResult>(new ElicitResult { Action = elicit(p!) });
+        if (name is not null) options.ClientInfo = new Implementation { Name = name, Version = "9.9.9" };
+        answer ??= elicit is null ? null : p => Owner(elicit(p));
+        if (answer is not null)
+            options.Handlers.ElicitationHandler = (p, _) => new ValueTask<ElicitResult>(answer(p!));
         var http = Http;
         if (through is not null)
         {
@@ -139,6 +146,11 @@ public sealed class Harness : IAsyncDisposable
             Name = "unifi-mcp-tests",
         }, http, loggerFactory: null, ownsHttpClient: through is not null), options);
     }
+
+    /// <summary>The owner's answer on the form: "accept" ticks approve, anything else is sent as it is, with no content.</summary>
+    public static ElicitResult Owner(string action) => action == "accept"
+        ? new ElicitResult { Action = action, Content = new Dictionary<string, System.Text.Json.JsonElement> { ["approve"] = System.Text.Json.JsonSerializer.SerializeToElement(true) } }
+        : new ElicitResult { Action = action };
 
     public async Task<(string Text, bool IsError)> CallAsync(string tool, Dictionary<string, object?>? args = null)
     {

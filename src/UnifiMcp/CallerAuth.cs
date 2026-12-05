@@ -77,6 +77,43 @@ public static class RequestGuard
 }
 
 /// <summary>
+/// Whom an MCP session belongs to. A client that opens one with the initialize handshake (ADR 0003) gets a session id,
+/// and the MCP SDK binds the session to the first <see cref="ClaimTypes.NameIdentifier"/> of the principal that opened it,
+/// compared on type, value and issuer: a later request with another principal gets 403, and one with an id the process
+/// does not know gets 404. Every scheme that authenticates <c>/mcp</c> gives its principal exactly one such claim, made
+/// here, that names the listener it holds on: the tailnet login, the public connector's subject or access token, or the
+/// LAN token. <see cref="Check"/> refuses a principal whose claim names another listener than the request's. So a session
+/// opened on one listener, or by one caller, is refused on every other. The LAN token is one caller: everyone who holds it
+/// shares its sessions.
+/// </summary>
+public static class SessionBinding
+{
+    public const string Issuer = "unifi-mcp";
+
+    /// <summary>The binding claim for <paramref name="subject"/> on <paramref name="listener"/>.</summary>
+    public static Claim Claim(Listener listener, string subject) =>
+        new(ClaimTypes.NameIdentifier, Prefix(listener) + subject, ClaimValueTypes.String, Issuer);
+
+    /// <summary>
+    /// 403 for an authenticated caller of <c>/mcp</c> whose principal does not carry exactly one binding claim, for the
+    /// listener the request came in on; null otherwise. An unauthenticated caller is left to authorization.
+    /// </summary>
+    public static int? Check(Listener listener, PathString path, ClaimsPrincipal user)
+    {
+        if (!IsMcp(path) || !user.Identities.Any(i => i.IsAuthenticated)) return null;
+        var bindings = user.FindAll(ClaimTypes.NameIdentifier).ToList();
+        return bindings is [{ Issuer: Issuer } only] && only.Value.StartsWith(Prefix(listener), StringComparison.Ordinal) && only.Value.Length > Prefix(listener).Length
+            ? null
+            : StatusCodes.Status403Forbidden;
+    }
+
+    private static string Prefix(Listener listener) => listener.ToString().ToLowerInvariant() + ":";
+
+    private static bool IsMcp(PathString path) =>
+        path.Equals("/mcp", StringComparison.OrdinalIgnoreCase) || path.Equals("/mcp/", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
 /// The bearer scheme of a connector that is not configured (no JWT scheme is registered then): never authenticates,
 /// challenges 401. The public listener answers 503 before authentication in that state anyway.
 /// </summary>
@@ -124,10 +161,9 @@ public sealed class TailscaleServeAuthHandler(
         if (decision == CallerDecision.DenyNoIdentity) return Task.FromResult(AuthenticateResult.NoResult());
         if (decision != CallerDecision.Allow) return Task.FromResult(AuthenticateResult.Fail(decision.ToString()));
 
-        // SPIKE: stateful MCP sessions bind to the first of NameIdentifier, sub or Upn (type, value and issuer), and refuse
-        // a principal with none (403). The issuer names the listener, so a session minted here never matches another one's.
+        // The login is matched ignoring case, so the session it opens is bound to it in one case (SessionBinding).
         var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, login.Trim()),
-            new Claim(ClaimTypes.NameIdentifier, login.Trim(), ClaimValueTypes.String, "tailnet")], SchemeName);
+            SessionBinding.Claim(Listener.Tailnet, login.Trim().ToLowerInvariant())], SchemeName);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }
 

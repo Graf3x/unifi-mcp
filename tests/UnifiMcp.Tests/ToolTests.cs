@@ -105,7 +105,7 @@ public class ToolTests
         var audit = h.Logs.Entries.Where(e => e.Line.StartsWith($"{Harness.Login} create_dns_policy ", StringComparison.Ordinal)).ToList();
         Assert.All(audit, e => Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, e.Level));
         // The request the tool sent (method, path, status) and the call's outcome.
-        Assert.Single(audit, e => e.Line == $"{Harness.Login} create_dns_policy POST /v1/sites/{Harness.SiteId}/dns/policies -> 201 (approved by confirm argument)");
+        Assert.Single(audit, e => e.Line.StartsWith($"{Harness.Login} create_dns_policy POST /v1/sites/{Harness.SiteId}/dns/policies -> 201 (approved by confirm argument via mrtr, client ", StringComparison.Ordinal));
         Assert.Single(audit, e => e.Line == $"{Harness.Login} create_dns_policy -> ok");
         Assert.DoesNotContain(h.Logs.Lines, l => l.Contains(Secret, StringComparison.Ordinal));
     }

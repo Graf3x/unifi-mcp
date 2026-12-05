@@ -7,7 +7,11 @@ using ModelContextProtocol.Server;
 
 namespace UnifiMcp;
 
-/// <summary>Builds the server: Unix socket or dev listener, Tailscale-User-Login caller identity, stateless MCP over HTTP.</summary>
+/// <summary>
+/// Builds the server: Unix socket or dev listener, Tailscale-User-Login caller identity, MCP over HTTP. A 2026-07-28
+/// request is served statelessly; a client that uses the initialize handshake gets a session, so the owner's form can
+/// reach it (docs/adr/0003).
+/// </summary>
 public static class McpHost
 {
     /// <summary>The header on /healthz that names the listener the request came in on: public, tailnet, lan or setup.</summary>
@@ -27,7 +31,7 @@ public static class McpHost
         - siteId is optional and takes a UUID or a name; it defaults to the configured site.
         - Tool descriptions are prefixed with their category, e.g. [Firewall]. Lists take offset, limit (max 200) and filter.
         - call_read_operation returns the console's JSON. Answers may be truncated; narrow with filter rather than paging blindly.
-        - Writes are off unless the owner enabled them. A write tool is marked destructive and asks the owner on a confirmation form that shows the whole change; it ignores confirm. If the owner declines, do not retry unless asked. A change too big for the form is refused: make smaller changes. A client that cannot show the form is refused every write, unless the owner turned on the confirm fallback (getting_started says); only then does confirm set to the tool's own name run it, and you should show the owner the preview and wait for their yes first.
+        - Writes are off unless the owner enabled them. A write tool is marked destructive and asks the owner on a confirmation form that shows the whole change, where only the owner's ticked approve sends it; it ignores confirm. If the owner declines, do not retry unless asked. A change too big for the form is refused: make smaller changes. A client that cannot show the form is refused every write, unless the owner turned on the confirm fallback (getting_started says); only then does confirm set to the tool's own name run it, and you should show the owner the preview and wait for their yes first.
         """;
 
     /// <param name="listenerOf">Tests only: replaces <see cref="Listeners.Of"/>, because a TestServer has no endpoint.</param>
@@ -36,9 +40,9 @@ public static class McpHost
     /// the host has started. Null logs none.</param>
     /// <param name="startup">The console's version as read once at startup (<see cref="ConsoleVersion.ReadAtStartupAsync"/>),
     /// which chooses the API document; null builds on the default document, as when the console could not be read.</param>
-    /// <param name="sessionMode">SPIKE: how the HTTP transport tracks sessions. Null takes <see cref="SpikeDefaultSessionMode"/>.</param>
-    /// <param name="sseKeepAlive">SPIKE: write an SSE comment on a held /mcp POST stream idle this long. Null takes
-    /// <see cref="SpikeDefaultKeepAlive"/>; <see cref="TimeSpan.Zero"/> turns it off.</param>
+    /// <param name="sessionMode">Tests only: how the HTTP transport keeps sessions. Null is <see cref="SessionMode"/>.</param>
+    /// <param name="sseKeepAlive">Tests only: write an SSE comment on a held /mcp POST stream idle this long. Null is
+    /// <see cref="KeepAlive"/>; <see cref="TimeSpan.Zero"/> turns it off.</param>
     public static WebApplication Build(Settings settings, HttpMessageHandler? unifi = null, Action<WebApplicationBuilder>? configure = null,
         Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null,
         ConsoleReading? startup = null, HttpServerSessionMode? sessionMode = null, TimeSpan? sseKeepAlive = null)
@@ -58,6 +62,8 @@ public static class McpHost
         // One clock for the host (tests register a fake one first): the console's throttle and cache, the system-log
         // window and the connector's expiry checks all read it.
         builder.Services.TryAddSingleton(TimeProvider.System);
+        // WriteApproval asks it whether the tools/call request that showed the owner's form is still there.
+        builder.Services.AddHttpContextAccessor();
 
         builder.Services.AddSingleton(settings);
         builder.Services.AddSingleton(new UnifiClient(settings, new ConsoleTransport(settings, unifi)));
@@ -118,11 +124,11 @@ public static class McpHost
             })
             .WithHttpTransport(o =>
             {
-                o.SessionMode = sessionMode ?? SpikeDefaultSessionMode;
-                // Stateful sessions only (initialize-handshake clients); a 2026-07-28 request never has one.
-#pragma warning disable MCP9006 // The stateful options are marked as a back-compat escape hatch, which is what they are here.
-                o.IdleTimeout = SpikeIdleTimeout;
-                o.MaxIdleSessionCount = SpikeMaxIdleSessions;
+                o.SessionMode = sessionMode ?? SessionMode;
+                // These apply to sessions only (initialize-handshake clients); a 2026-07-28 request never has one.
+#pragma warning disable MCP9006 // The SDK marks the session options as a back-compat escape hatch, which is what they are here.
+                o.IdleTimeout = IdleTimeout;
+                o.MaxIdleSessionCount = MaxIdleSessions;
 #pragma warning restore MCP9006
             })
             // Who ran which tool, for every tool; arguments are never logged.
@@ -153,6 +159,15 @@ public static class McpHost
         });
         ConnectorHosting.UseConnector(app);
         app.UseAuthentication();
+        app.Use(async (ctx, next) =>
+        {
+            if (SessionBinding.Check(ctx.ListenerOf(), ctx.Request.Path, ctx.User) is { } refused)
+            {
+                ctx.Response.StatusCode = refused;
+                return;
+            }
+            await next();
+        });
         app.UseAuthorization();
         // Names the listener it came in on, so the setup page can tell a public address that reaches the tailnet socket
         // (Funnel pointed at mcp.sock, which trusts a login header) from one that reaches the public socket.
@@ -161,7 +176,7 @@ public static class McpHost
             ctx.Response.Headers[HealthListenerHeader] = ctx.ListenerOf().ToString().ToLowerInvariant();
             return "ok";
         }).AllowAnonymous();
-        if ((sseKeepAlive ?? SpikeDefaultKeepAlive) is { } keepAlive && keepAlive > TimeSpan.Zero)
+        if ((sseKeepAlive ?? KeepAlive) is var keepAlive && keepAlive > TimeSpan.Zero)
             SseKeepAliveStream.Use(app, keepAlive);
         app.MapMcp("/mcp").RequireAuthorization("unifi");
         ConnectorHosting.MapConnector(app);
@@ -255,21 +270,26 @@ public static class McpHost
     private const string UnifiCallerScheme = "UnifiCaller";
 
     /// <summary>
-    /// SPIKE: the session mode when <see cref="Build"/> is given none. SPIKE_MCP_SESSION_MODE (Stateless, Stateful or
-    /// StatefulForInitializeClients) overrides it, so the whole test suite can run under another mode.
+    /// Stateless for a 2026-07-28 request (Claude: the form rides in the result), a session for a client that uses the
+    /// initialize handshake (Codex: the form goes out as <c>elicitation/create</c>). Not plain Stateful, which refuses
+    /// 2026-07-28 requests and would push Claude off its revision. docs/adr/0003.
     /// </summary>
-    internal static HttpServerSessionMode SpikeDefaultSessionMode { get; } =
-        Enum.TryParse<HttpServerSessionMode>(Environment.GetEnvironmentVariable("SPIKE_MCP_SESSION_MODE"), out var mode) ? mode : HttpServerSessionMode.Stateless;
+    internal const HttpServerSessionMode SessionMode = HttpServerSessionMode.StatefulForInitializeClients;
 
-    /// <summary>SPIKE: the keep-alive when <see cref="Build"/> is given none; SPIKE_MCP_SSE_KEEPALIVE_SECONDS sets it. Off by default.</summary>
-    internal static TimeSpan? SpikeDefaultKeepAlive { get; } =
-        int.TryParse(Environment.GetEnvironmentVariable("SPIKE_MCP_SSE_KEEPALIVE_SECONDS"), out var seconds) && seconds > 0 ? TimeSpan.FromSeconds(seconds) : null;
+    /// <summary>A session nobody has used for this long is dropped (the SDK's default is 2 hours); its client opens another.</summary>
+    internal static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
 
-    /// <summary>SPIKE: a session nobody has used for this long is dropped (SDK default 2 hours).</summary>
-    internal static readonly TimeSpan SpikeIdleTimeout = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// The most idle sessions kept (the SDK's default is 10,000); past it the oldest idle ones are dropped. One owner's
+    /// clients hold a handful; this only bounds a client that opens sessions and leaves them.
+    /// </summary>
+    internal const int MaxIdleSessions = 200;
 
-    /// <summary>SPIKE: the most idle sessions kept (SDK default 10,000); past it the oldest idle ones are dropped.</summary>
-    internal const int SpikeMaxIdleSessions = 100;
+    /// <summary>
+    /// A held /mcp POST stream with nothing written for this long gets an SSE comment, so a proxy's idle cut (Cloudflare
+    /// closes a quiet response at about 100 seconds) does not drop it while the owner reads the form.
+    /// </summary>
+    internal static readonly TimeSpan KeepAlive = TimeSpan.FromSeconds(25);
 
     /// <summary>Both sockets in production. A TCP Listen is the development setup: only URLs are bound then, never a unix socket.</summary>
     private static void ConfigureListener(WebApplicationBuilder builder, Settings settings, UnixConnections unixConnections)

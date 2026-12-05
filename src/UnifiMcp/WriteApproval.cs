@@ -10,22 +10,27 @@ using ModelContextProtocol.Server;
 namespace UnifiMcp;
 
 /// <summary>
-/// Whether a write may run, and how the owner approved it. A client that can show a form (one on the 2026-07-28 revision
-/// that declares form elicitation) gets one: the whole change with Accept or Decline, and <c>confirm</c> is ignored, so
-/// the model cannot approve its own write. A change too big to show whole on the form is refused. Any other client is
-/// refused every write, unless the owner set UNIFI_ALLOW_CONFIRM_FALLBACK=true
-/// (<see cref="Settings.AllowConfirmFallback"/>): then <c>confirm</c> set to the tool's own name runs it, which means the
-/// model approves its own writes on that client.
+/// Whether a write may run, and how the owner approved it. A client that can show a form (one that declares form
+/// elicitation) gets one: the whole change, with one field, <c>approve</c>, that the owner must tick. Only an accept whose
+/// <c>approve</c> is the JSON <c>true</c> sends the change; an accept without it (as a client sends when it answers a form
+/// by itself), a decline and a cancel send nothing. <c>confirm</c> is ignored, so the model cannot approve its own write.
+/// A change too big to show whole on the form is refused. Any other client is refused every write, unless the owner set
+/// UNIFI_ALLOW_CONFIRM_FALLBACK=true (<see cref="Settings.AllowConfirmFallback"/>): then <c>confirm</c> set to the tool's
+/// own name runs it, which means the model approves its own writes on that client.
 /// </summary>
 /// <remarks>
-/// The server is stateless, so the form travels as a multi round-trip request: the first call answers "input required"
-/// with the form and a sealed token, and the client calls again with the owner's answer and the token. The token names
-/// this tool, the request it will send, these exact arguments (less <c>confirm</c>) and this owner; it lapses after
-/// <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not open, or is spent, gets a
-/// fresh form. Tokens are sealed with a key that lives only as long as the process: they need no more, and the
-/// connector's keyring (which may be broken or absent) cannot then take writes down with it. Because a token cannot
-/// outlive the process, its lifetime is kept on the process's monotonic clock, so setting the system clock (either way)
-/// neither revives a token nor stops new ones from opening.
+/// The form travels one of two ways (docs/adr/0003). A 2026-07-28 request has no session ("mrtr"): the first call answers
+/// "input required" with the form and a sealed token, and the client calls again with the owner's answer and the token.
+/// A client that used the initialize handshake has a session ("elicit"): the MCP SDK sends the same form as
+/// <c>elicitation/create</c> on the held tools/call stream and calls the tool again with the answer, the token kept on the
+/// server. Either way the token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and
+/// this owner; it lapses after <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not
+/// open, or is spent, gets a fresh form. On a session the tool waits on the session, not on the request: if the
+/// tools/call request is gone by the time the owner answers (the client left, a proxy cut the stream), nothing is sent,
+/// because nobody would see the result. Tokens are sealed with a key that lives only as long as the process: they need no
+/// more, and the connector's keyring (which may be broken or absent) cannot then take writes down with it. Because a
+/// token cannot outlive the process, its lifetime is kept on the process's monotonic clock, so setting the system clock
+/// (either way) neither revives a token nor stops new ones from opening.
 /// </remarks>
 public static class WriteApproval
 {
@@ -37,7 +42,11 @@ public static class WriteApproval
     /// <summary>Send nothing, answer this.</summary>
     public sealed record Stop(CallToolResult Result) : Decision;
 
-    internal const string InputKey = "approve";
+    /// <summary>The name of the form among the call's input requests (and the answers that come back).</summary>
+    internal const string InputKey = "owner_approval";
+    /// <summary>The form's one field: a boolean the owner must set to true. It has no default, because the SDK copies a
+    /// default into an accept that left the field out.</summary>
+    internal const string ApproveField = "approve";
     internal static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
     /// <summary>The most the form may hold, in characters. A change that needs more is refused, never shown in part.</summary>
     internal const int MaxForm = 10_000;
@@ -53,20 +62,22 @@ public static class WriteApproval
     {
         var login = Audit.Login(request.User);
         var audit = Audit.Logger(request.Services);
+        // Which way a form goes on this request, and who the client says it is, for every line below.
+        var via = $"via {PathTaken(request.Server)}, client {Client(request.Server)}";
         if (!CanAsk(request.Server))
         {
             // The fallback is the owner's choice alone; without settings to say so, it is off.
             if (request.Services?.GetService<Settings>()?.AllowConfirmFallback != true)
             {
-                audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: the client cannot show a form", login, op.ToolName);
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: the client cannot show a form ({Via})", login, op.ToolName, via);
                 return new Stop(ToolText.Error(
                     $"Nothing was sent. {op.ToolName} ({op.Method} {path}) changes the live network, and the owner approves each "
-                    + "change on a confirmation form. This client cannot show one (that needs MCP revision 2026-07-28 with form "
-                    + "elicitation), so the write is refused; confirm does not change that. Do not retry. Tell the owner: they "
-                    + "can use a client that shows the form, or set UNIFI_ALLOW_CONFIRM_FALLBACK=true on the server, which lets "
-                    + "the model approve its own writes on clients without one."));
+                    + "change on a confirmation form. This client cannot show one (it does not declare form elicitation), so "
+                    + "the write is refused; confirm does not change that. Do not retry. Tell the owner: they can use a client "
+                    + "that shows the form, or set UNIFI_ALLOW_CONFIRM_FALLBACK=true on the server, which lets the model "
+                    + "approve its own writes on clients without one."));
             }
-            return Confirm(args) == op.ToolName ? new Run("approved by confirm argument") : new Stop(ToolText.Ok(
+            return Confirm(args) == op.ToolName ? new Run($"approved by confirm argument {via}") : new Stop(ToolText.Ok(
                 $"Nothing was sent. {op.Method} {path} changes the live network.\n"
                 + $"Arguments: {JsonSerializer.Serialize(Approved(args))}\n"
                 + $"To run it, call {op.ToolName} again with confirm set to exactly \"{op.ToolName}\"."));
@@ -88,9 +99,18 @@ public static class WriteApproval
         {
             if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, login) is { } token && Spend(token, time))
             {
-                if (answer.IsAccepted) return new Run("approved by form");
-                var how = string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
-                audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How}", login, op.ToolName, how);
+                if (Approves(answer))
+                {
+                    if (!RequestGone(request)) return new Run($"approved by form {via}");
+                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: approved by form after its request was gone ({Via})",
+                        login, op.ToolName, via);
+                    return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the request that showed the owner the "
+                                                   + "form had ended before they approved it, so nobody would have seen the result. "
+                                                   + "If the owner still wants this change, call the tool again; they will be asked again."));
+                }
+                var how = answer.IsAccepted ? "not approved: accepted without approve set to true"
+                    : string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
                 return new Stop(ToolText.Ok($"The owner declined this change. Nothing was sent ({op.Method} {path}). "
                                             + "Do not retry it unless the owner asks you to."));
             }
@@ -100,13 +120,56 @@ public static class WriteApproval
         throw new InputRequiredException(
             new Dictionary<string, InputRequest>
             {
-                [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = new() }),
+                [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }),
             },
             Seal(Protector, time, op.ToolName, path, args, login));
     }
 
-    /// <summary>A form can be shown: a 2026-07-28 request that declares form elicitation (a bare declaration means form).</summary>
-    private static bool CanAsk(McpServer server) => server.IsMrtrSupported && server.ClientCapabilities?.Elicitation?.Form is not null;
+    /// <summary>
+    /// The form's fields: one boolean, required, with no default. A client that answers a form by itself sends an accept
+    /// with no content, which this turns away; a default would be copied into that accept by the SDK and approve it.
+    /// </summary>
+    internal static ElicitRequestParams.RequestSchema Schema() => new()
+    {
+        Properties =
+        {
+            [ApproveField] = new ElicitRequestParams.BooleanSchema
+            {
+                Title = "Approve this change",
+                Description = "Tick to send this change to your network. Leave it unticked, or decline, to send nothing.",
+            },
+        },
+        Required = [ApproveField],
+    };
+
+    /// <summary>An accept whose <c>approve</c> is the JSON <c>true</c>: not the string "true", not a missing value.</summary>
+    internal static bool Approves(ElicitResult answer) =>
+        answer.IsAccepted && answer.Content?.TryGetValue(ApproveField, out var approve) == true && approve.ValueKind == JsonValueKind.True;
+
+    /// <summary>
+    /// A form can be shown: the request declares form elicitation (a bare declaration means form), and a form can reach the
+    /// client, which <see cref="McpServer.IsMrtrSupported"/> says for a 2026-07-28 request and for every session.
+    /// </summary>
+    internal static bool CanAsk(McpServer server) => server.IsMrtrSupported && server.ClientCapabilities?.Elicitation?.Form is not null;
+
+    /// <summary>How a form goes on this request: "elicit" on a session, "mrtr" on a 2026-07-28 request, which has none.</summary>
+    internal static string PathTaken(McpServer server) => string.IsNullOrEmpty(server.SessionId) ? "mrtr" : "elicit";
+
+    /// <summary>The client's name and version as it gives them, cleaned for one log line.</summary>
+    private static string Client(McpServer server)
+    {
+        var text = server.ClientInfo is { } info ? LogText.Clean($"{info.Name} {info.Version}".Trim()) : "";
+        return text.Length == 0 ? "unknown" : text.Length <= 80 ? text : text[..80];
+    }
+
+    /// <summary>
+    /// Whether the HTTP request this call came in on has ended or been aborted. On a session the tool is called again with
+    /// the owner's answer on the tools/call request's own flow; once that request is over, the accessor has no context.
+    /// Outside HTTP there is nothing to ask, and the call goes ahead.
+    /// </summary>
+    private static bool RequestGone(RequestContext<CallToolRequestParams> request) =>
+        request.Services?.GetService<IHttpContextAccessor>() is { } accessor
+        && (accessor.HttpContext is not { } http || http.RequestAborted.IsCancellationRequested);
 
     /// <summary>The owner's answer, or null for none or one that cannot be read.</summary>
     private static ElicitResult? Answer(CallToolRequestParams? p)
