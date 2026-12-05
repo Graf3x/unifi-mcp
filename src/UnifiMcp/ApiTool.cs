@@ -62,7 +62,7 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
                                      + "this change in the UniFi app.");
             path = await BuildPathAsync(op, client, args, cancellationToken);
             if (op.IsWrite)
-                switch (WriteApproval.Decide(op, path, args, request))
+                switch (await WriteApproval.DecideAsync(op, path, args, request, cancellationToken))
                 {
                     case WriteApproval.Stop stop: return stop.Result;
                     case WriteApproval.Run run: approval = run.How; break;

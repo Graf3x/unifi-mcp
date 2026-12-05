@@ -57,9 +57,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 - **Tools:** snake_case names, a title, read-only or destructive hints, a description that starts with its `[Category]`,
   and a description on every parameter. `ToolContractTests` fails if one is missing. Writes must stay behind
   `UNIFI_ALLOW_WRITES` and `WriteApproval`: the owner's form, showing the whole change, sends it only when its required
-  `approve` field comes back as the JSON `true`. A tool asks by throwing `InputRequiredException`; the SDK delivers the
-  form either way (in the result for a 2026-07-28 request, as `elicitation/create` on a session, ADR 0003), so a tool
-  never calls `ElicitAsync` itself. A client that cannot show it is refused, unless the owner set
+  `approve` field comes back as the JSON `true`. A write tool asks through `WriteApproval.DecideAsync`, which returns
+  the form in the result for a 2026-07-28 request and sends it as `elicitation/create` on a session, under a request id
+  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A client that cannot show it is refused, unless the owner set
   `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.

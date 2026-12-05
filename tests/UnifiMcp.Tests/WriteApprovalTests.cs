@@ -515,6 +515,34 @@ public class WriteApprovalTests
         Assert.Equal(1, Posts(h));
     }
 
+    // On a session the server shows the form and waits for it within the same call: a late answer is asked again there,
+    // and after WriteApproval.MaxAsks late answers the call gives up, sending nothing.
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(WriteApproval.MaxAsks, 0)]
+    public async Task On_a_session_a_late_answer_is_asked_again_until_the_call_gives_up(int late, int sent)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(time));
+        var forms = 0;
+        await using var mcp = await ConnectOnAsync(h, "elicit", _ =>
+        {
+            if (forms++ < late) time.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
+            return Harness.Owner("accept");
+        });
+
+        var (text, isError) = await CallAsync(mcp, Body());
+
+        Assert.Equal(sent == 0, isError);
+        Assert.Equal(Math.Min(late + 1, WriteApproval.MaxAsks), forms);
+        Assert.Equal(sent, Posts(h));
+        if (sent == 0)
+        {
+            Assert.Contains("Nothing was sent", text);
+            Assert.Contains($"{Harness.Login} {Tool} not sent: no answer to its form in time (via elicit, client {ClientName} 9.9.9)", h.Logs.Lines);
+        }
+    }
+
     [Fact]
     public async Task An_unreadable_answer_is_asked_again_not_an_error()
     {

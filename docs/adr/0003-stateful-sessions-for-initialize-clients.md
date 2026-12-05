@@ -21,9 +21,17 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   `MCP-Protocol-Version` header. A 2026-07-28 request is still served statelessly, so Claude keeps MRTR and gets no
   session. An `initialize` at an earlier revision gets an `Mcp-Session-Id`, and every later request must carry it. Plain
   `Stateful` was rejected: it refuses 2026-07-28 requests with -32022 and would push Claude off its revision.
-- **`WriteApproval` keeps one code path.** The tool still throws `InputRequiredException`. On a session the SDK turns
-  it into `elicitation/create` on the held `tools/call` stream, then calls the tool again with the answer and the sealed
-  token, which it keeps on the server. `Seal`, `Open` and `Spend` run on both paths, so the answer is bound to the
+- **`WriteApproval` sends a session's form itself.** On a 2026-07-28 request the tool still throws
+  `InputRequiredException`, and the form goes back in the result. On a session `WriteApproval` sends the same form as
+  `elicitation/create` on the held `tools/call` stream (`server.SendRequestAsync`) and waits for the answer in the same
+  call, under a request id of its own: a fresh GUID string. It does not let the SDK send it (by throwing, as on MRTR),
+  because the SDK (2.4.0) numbers a session's outgoing requests from 1 (`McpSessionHandler`'s `_lastRequestId`), so
+  every session's first form is id 1. A client that carried an outstanding answer (accept, `approve: true`, for change
+  A) into a new session and sent it there would have it paired with that session's pending form for change B, and B
+  would run. The SDK keeps an id the caller set (`SendRequestAsync` numbers only a request with none), so a GUID per
+  form matches only the form it was made for, and a stray answer matches nothing; the SDK logs it as an unknown id and
+  drops it. Honest clients see no difference: they answer the id they were sent. `Seal`, `Open` and `Spend` run on both
+  paths, so the answer is bound to the
   exact tool, request, arguments and login, is good once, and lapses after 10 minutes. The token also names the way the
   form went (`mrtr` or `elicit`), the session it went on, and the caller's binding claim (its listener and identity,
   below), and `Open` refuses it on any difference. Without that, a token shown over MRTR could be carried into a
@@ -62,7 +70,7 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   request, so a cut stream does not stop it. If the client still shows the form and the owner accepts, the answer
   arrives on a POST of its own. Without a guard the write would run and its result would have nowhere to go; the model
   would see a failed call and might retry, so the owner could approve the same change twice. `WriteApproval` checks
-  that the `tools/call` request is still there (through `IHttpContextAccessor`; the SDK calls the tool again on that
+  that the `tools/call` request is still there (through `IHttpContextAccessor`; the tool waits for the answer on that
   request's flow). If it has ended or been aborted, nothing is sent, and the audit log says
   `not sent: approved by form after its request was gone`. An approved write can still wait up to 30 seconds for a turn
   at the console (`ConsoleTransport.MaxInFlight` requests at once, from every call), so the request's `RequestAborted`

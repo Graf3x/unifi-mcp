@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -22,9 +23,9 @@ namespace UnifiMcp;
 /// <remarks>
 /// The form travels one of two ways (docs/adr/0003). A 2026-07-28 request has no session ("mrtr"): the first call answers
 /// "input required" with the form and a sealed token, and the client calls again with the owner's answer and the token.
-/// A client that used the initialize handshake has a session ("elicit"): the MCP SDK sends the same form as
-/// <c>elicitation/create</c> on the held tools/call stream and calls the tool again with the answer, the token kept on the
-/// server. Either way the token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and
+/// A client that used the initialize handshake has a session ("elicit"): this sends the same form as
+/// <c>elicitation/create</c> on the held tools/call stream, under a request id of its own (<see cref="AskAsync"/>), and
+/// waits for the answer in the same call, the token kept here. Either way the token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and
 /// whom it was shown to, and how (<see cref="Holder"/>): the way it went, the session if any, and the caller's binding (its
 /// listener and identity, <see cref="SessionBinding"/>) as well as the login, because one email can sign in on two
 /// listeners. It lapses after <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not
@@ -58,10 +59,12 @@ public static class WriteApproval
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     /// <summary>
-    /// Run, stop with an answer, or ask the owner by throwing <see cref="InputRequiredException"/>. Called once the request
-    /// is built and checked, so the owner approves the <paramref name="path"/> that will be sent.
+    /// Run, stop with an answer, or ask the owner: on a session by sending the form and waiting for the answer, otherwise
+    /// by throwing <see cref="InputRequiredException"/>. Called once the request is built and checked, so the owner
+    /// approves the <paramref name="path"/> that will be sent.
     /// </summary>
-    public static Decision Decide(ApiOperation op, string path, IDictionary<string, JsonElement> args, RequestContext<CallToolRequestParams> request)
+    public static async Task<Decision> DecideAsync(ApiOperation op, string path, IDictionary<string, JsonElement> args,
+        RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken)
     {
         var login = Audit.Login(request.User);
         var holder = Holder.Of(request);
@@ -99,29 +102,55 @@ public static class WriteApproval
         }
 
         var time = request.Services?.GetService<TimeProvider>() ?? TimeProvider.System;
-        if (Answer(request.Params) is { } answer)
+        // What the owner's answer decides, once it is known to be the answer to this call's form.
+        Decision Judge(ElicitResult answer)
         {
-            if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder) is { } token && Spend(token, time))
+            if (Approves(answer))
             {
-                if (Approves(answer))
-                {
-                    if (!RequestGone(request)) return new Run($"approved by form {via}");
-                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: approved by form after its request was gone ({Via})",
-                        login, op.ToolName, via);
-                    return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the request that showed the owner the "
-                                                   + "form had ended before they approved it, so nobody would have seen the result. "
-                                                   + "If the owner still wants this change, call the tool again; they will be asked again."));
-                }
-                var how = answer.IsAccepted ? "not approved: accepted without approve set to true"
-                    : string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
-                audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
-                // An accept without the tick is not a no: the owner may have missed the box, or the client answered by itself.
-                return new Stop(ToolText.Ok(answer.IsAccepted
-                    ? $"The form came back without Approve ticked, so nothing was sent ({op.Method} {path}). "
-                      + "Ask the owner whether to try again."
-                    : $"The owner declined this change. Nothing was sent ({op.Method} {path}). "
-                      + "Do not retry it unless the owner asks you to."));
+                if (!RequestGone(request)) return new Run($"approved by form {via}");
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: approved by form after its request was gone ({Via})",
+                    login, op.ToolName, via);
+                return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the request that showed the owner the "
+                                               + "form had ended before they approved it, so nobody would have seen the result. "
+                                               + "If the owner still wants this change, call the tool again; they will be asked again."));
             }
+            var how = answer.IsAccepted ? "not approved: accepted without approve set to true"
+                : string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
+            audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
+            // An accept without the tick is not a no: the owner may have missed the box, or the client answered by itself.
+            return new Stop(ToolText.Ok(answer.IsAccepted
+                ? $"The form came back without Approve ticked, so nothing was sent ({op.Method} {path}). "
+                  + "Ask the owner whether to try again."
+                : $"The owner declined this change. Nothing was sent ({op.Method} {path}). "
+                  + "Do not retry it unless the owner asks you to."));
+        }
+
+        // A session: the form goes out from here, under an id of its own, and only the answer to it counts. Whatever
+        // answer the client put in the call itself (inputResponses, requestState) is not looked at.
+        if (holder.Via == "elicit")
+        {
+            if (request.Params?.InputResponses is { Count: > 0 } || request.Params?.RequestState is not null)
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
+            for (var round = 1; ; round++)
+            {
+                var token = Seal(Protector, time, op.ToolName, path, args, holder);
+                var answer = await AskAsync(request.Server, form, cancellationToken);
+                if (answer is not null && Open(Protector, time, token, op.ToolName, path, args, holder) is { } opened && Spend(opened, time))
+                    return Judge(answer);
+                if (round == MaxAsks)
+                {
+                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: no answer to its form in time ({Via})", login, op.ToolName, via);
+                    return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the owner's form was not answered within "
+                                                   + $"{Lifetime.TotalMinutes:0} minutes, {MaxAsks} times. Ask the owner whether to try again."));
+                }
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
+            }
+        }
+
+        if (Answer(request.Params) is { } carried)
+        {
+            if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder) is { } opened && Spend(opened, time))
+                return Judge(carried);
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
         }
 
@@ -131,6 +160,27 @@ public static class WriteApproval
                 [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }),
             },
             Seal(Protector, time, op.ToolName, path, args, holder));
+    }
+
+    /// <summary>How many times a session's form is shown before the call gives up: each lapses after <see cref="Lifetime"/>.</summary>
+    internal const int MaxAsks = 3;
+
+    /// <summary>
+    /// Shows the form on a session as <c>elicitation/create</c>, on the held tools/call stream, and waits for the answer;
+    /// null for one that cannot be read. The request id is a fresh GUID string, not the SDK's: the SDK (2.4.0) numbers a
+    /// session's requests from 1, so every session's first form would be id 1, and an answer a client carried over from
+    /// another session (to another change) would be paired with this form. A GUID matches only the form it was made for.
+    /// </summary>
+    private static async Task<ElicitResult?> AskAsync(McpServer server, string form, CancellationToken ct)
+    {
+        var response = await server.SendRequestAsync(new JsonRpcRequest
+        {
+            Id = new RequestId(Guid.NewGuid().ToString("N")),
+            Method = RequestMethods.ElicitationCreate,
+            Params = JsonSerializer.SerializeToNode(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }, McpJsonUtilities.DefaultOptions),
+        }, ct);
+        try { return response.Result?.Deserialize<ElicitResult>(McpJsonUtilities.DefaultOptions); }
+        catch (JsonException) { return null; }
     }
 
     /// <summary>
@@ -171,9 +221,9 @@ public static class WriteApproval
     }
 
     /// <summary>
-    /// Whether the HTTP request this call came in on has ended or been aborted. On a session the tool is called again with
-    /// the owner's answer on the tools/call request's own flow; once that request is over, the accessor has no context.
-    /// Outside HTTP there is nothing to ask, and the call goes ahead.
+    /// Whether the HTTP request this call came in on has ended or been aborted. On a session the tool waits for the owner's
+    /// answer on the tools/call request's own flow; once that request is over, the accessor has no context. Outside HTTP
+    /// there is nothing to ask, and the call goes ahead.
     /// </summary>
     private static bool RequestGone(RequestContext<CallToolRequestParams> request) =>
         request.Services?.GetService<IHttpContextAccessor>() is { } accessor

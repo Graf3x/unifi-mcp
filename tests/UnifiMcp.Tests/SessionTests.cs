@@ -237,6 +237,55 @@ public class SessionTests
         Assert.True(h.Logs.Lines.Contains(notSent), string.Join(" | ", h.Logs.Lines.Where(l => l.Contains(Tool, StringComparison.Ordinal))));
     }
 
+    // SDK 2.4.0 numbers a session's own requests from 1, so the first form on every session would have the same id. A
+    // client that carries the owner's answer to change A into a new session, where change B's form is waiting, must not
+    // approve B with it. The server gives each form an id of its own, so the old answer matches nothing.
+    [Fact]
+    public async Task An_answer_carried_into_a_new_session_does_not_approve_that_sessions_form()
+    {
+        await using var h = await StartAsync();
+        static string Call(string domain) => $$$$$"""
+            {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"{{{{{Tool}}}}}","arguments":{"body":{"type":"A_RECORD","domain":"{{{{{domain}}}}}"}}}}
+            """;
+        static string Accept(string id) => $$$$"""{"jsonrpc":"2.0","id":{{{{id}}}},"result":{"action":"accept","content":{"approve":true}}}""";
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+
+        // Session one shows the form for change A; the client loses that session before the owner answers.
+        var one = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var callA = Raw.Post(Call("a.test"), Harness.Login, one);
+        using var streamA = await h.Http.SendAsync(callA, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        var formA = await Raw.ReadElicitationAsync(streamA, cts.Token);
+        Assert.Contains("a.test", formA.GetProperty("params").GetProperty("message").GetString());
+
+        // Session two shows the form for change B.
+        var two = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var callB = Raw.Post(Call("b.test"), Harness.Login, two);
+        using var streamB = await h.Http.SendAsync(callB, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        var readerB = new StreamReader(await streamB.Content.ReadAsStreamAsync(cts.Token));
+        string? lineB = null;
+        Assert.True(await Raw.ReadUntilAsync(readerB, l => (lineB = l).StartsWith("data: ", StringComparison.Ordinal) && l.Contains("elicitation/create"), cts.Token));
+        var formB = JsonDocument.Parse(lineB![6..]).RootElement.Clone();
+        Assert.Contains("b.test", formB.GetProperty("params").GetProperty("message").GetString());
+
+        // The owner's answer to A arrives late, on session two.
+        var idA = formA.GetProperty("id").GetRawText();
+        var idB = formB.GetProperty("id").GetRawText();
+        using (var late = Raw.Post(Accept(idA), Harness.Login, two))
+            await h.Http.SendAsync(late, cts.Token);
+        await Task.Delay(500);
+
+        Assert.Equal(0, Posts(h)); // B was not approved by A's answer
+        Assert.NotEqual(idA, idB);
+
+        // B's own form is still waiting, and its own answer sends B, once.
+        using (var answerB = Raw.Post(Accept(idB), Harness.Login, two))
+            Assert.Equal(HttpStatusCode.Accepted, (await h.Http.SendAsync(answerB, cts.Token)).StatusCode);
+        Assert.True(await Raw.ReadUntilAsync(readerB, l => l.Contains("\"id\":7"), cts.Token));
+        var post = Assert.Single(h.Unifi.Requests, r => r.Method == "POST");
+        Assert.Contains("b.test", post.Body);
+        await cts.CancelAsync();
+    }
+
     // Without the keep-alive the SDK writes nothing on the held stream while the owner reads the form.
     [Fact]
     public async Task Without_the_keep_alive_nothing_is_written_on_the_held_stream_while_the_form_is_open()
