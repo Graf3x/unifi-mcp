@@ -86,7 +86,7 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
         }
     }
 
-    private static async Task<string> BuildPathAsync(ApiOperation op, UnifiClient client, IDictionary<string, JsonElement> args, CancellationToken ct)
+    internal static async Task<string> BuildPathAsync(ApiOperation op, UnifiClient client, IDictionary<string, JsonElement> args, CancellationToken ct)
     {
         var path = op.Path;
         var query = new List<string>();

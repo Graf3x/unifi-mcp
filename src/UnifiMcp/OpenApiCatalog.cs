@@ -73,13 +73,14 @@ public sealed partial class OpenApiCatalog
 
     private OpenApiCatalog(JsonObject doc)
     {
-        _schemas = doc["components"]!["schemas"]!.AsObject();
-        _paths = doc["paths"]!.AsObject();
+        // Checked here, so a document the server cannot read says why instead of failing somewhere further in.
+        _schemas = doc["components"]?["schemas"] as JsonObject ?? throw new InvalidOperationException("The OpenAPI document has no components.schemas.");
+        _paths = doc["paths"] as JsonObject ?? throw new InvalidOperationException("The OpenAPI document has no paths.");
         Version = doc["info"]?["version"]?.GetValue<string>() ?? throw new InvalidOperationException("The OpenAPI document has no info.version.");
         var ops = new List<ApiOperation>();
         foreach (var (path, item) in _paths)
             foreach (var (verb, node) in item!.AsObject())
-                if (ToMethod(verb) is { } method) ops.Add(Parse(method, path, node!.AsObject()));
+                if (ToMethod(verb) is { } method) ops.Add(Parse(method, path, item!.AsObject(), node!.AsObject()));
         Operations = ops.OrderBy(o => o.ToolName, StringComparer.Ordinal).ToList();
     }
 
@@ -198,12 +199,28 @@ public sealed partial class OpenApiCatalog
         .ToDictionary(g => g.Key, g => g.First().ToolName);
     private Dictionary<string, string>? _readsByResponse;
 
-    private ApiOperation Parse(HttpMethod method, string path, JsonObject op)
+    /// <summary>
+    /// The path item's parameters apply to each of its operations, as OpenAPI says; an operation's own parameter with the
+    /// same name and place overrides one, and the path item's come first.
+    /// </summary>
+    private static List<JsonNode> ParametersOf(JsonObject item, JsonObject op)
+    {
+        var all = new List<JsonNode>();
+        foreach (var p in (item["parameters"]?.AsArray() ?? []).Concat(op["parameters"]?.AsArray() ?? []).OfType<JsonNode>())
+        {
+            var at = all.FindIndex(q => q["name"]?.ToString() == p["name"]?.ToString() && q["in"]?.ToString() == p["in"]?.ToString());
+            if (at < 0) all.Add(p);
+            else all[at] = p;
+        }
+        return all;
+    }
+
+    private ApiOperation Parse(HttpMethod method, string path, JsonObject item, JsonObject op)
     {
         var description = op["description"]?.GetValue<string>() ?? "";
         var filterable = FilterableList(description);
         var pars = new List<ApiParam>();
-        foreach (var p in op["parameters"]?.AsArray() ?? [])
+        foreach (var p in ParametersOf(item, op))
         {
             var name = p!["name"]!.GetValue<string>();
             var schema = Inline(p["schema"], new Shape([]), 0)!.AsObject();
