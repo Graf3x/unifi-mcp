@@ -249,6 +249,20 @@ public sealed partial class DistributionTests
     [InlineData("x = 1 y = 2")]
     [InlineData("x = '''five'''''' ")]
     [InlineData("[a.]")]
+    [InlineData("a = 1\na.b = 2")]               // a key that holds a value can't also be a table
+    [InlineData("a.b = 1\na = 2")]
+    [InlineData("a = 1\n[a]")]
+    [InlineData("a.b = 1\n[a]")]                 // a table dotted keys made can't get a header
+    [InlineData("[a]\nb = 1\n[a.b]")]
+    [InlineData("[a.b]\n[a]\nb.c = 1")]          // nor dotted keys into a table a header made
+    [InlineData("x = { a = 1, a.b = 2 }")]
+    [InlineData("x = \"\\uD800\"")]              // a surrogate
+    [InlineData("x = \"\\U00110000\"")]          // past U+10FFFF
+    [InlineData("x = \"\\UFFFFFFFF\"")]
+    [InlineData("x = 'a\u0001b'")]               // control characters, in every kind of string
+    [InlineData("x = 'a\u007Fb'")]
+    [InlineData("x = '''a\u0001b'''")]
+    [InlineData("x = \"a\u007Fb\"")]
     public void The_toml_reader_refuses_what_toml_refuses(string text) =>
         Assert.Throws<FormatException>(() => MiniToml.Parse(text));
 
@@ -272,6 +286,10 @@ public sealed partial class DistributionTests
         Assert.Equal(10000L, Table(t, "mcp_servers.unifi.tools.call_read_operation")["output_token_limit"]);
         Assert.Equal("it's", MiniToml.ParseLine("x = '''it's'''").Value);
         Assert.Equal("a\"bé", MiniToml.ParseLine("x = \"a\\\"b\\u00e9\"").Value);
+        Assert.Equal("a\tb\U0001F600", MiniToml.ParseLine("x = \"a\tb\\U0001F600\"").Value); // a tab, and a scalar past U+FFFF
+        // A header may open a table its subtable's header made, and dotted keys may add to a table they made.
+        Assert.Equal(["a.b", "a"], MiniToml.Parse("[a.b]\nx = 1\n[a]\ny = 1").Keys);
+        Assert.Equal(2, MiniToml.Parse("a.b = 1\na.c = 2").Single().Value.Count);
 
         static Dictionary<string, object> Table(Dictionary<string, Dictionary<string, object>> all, string name) => all[name];
     }

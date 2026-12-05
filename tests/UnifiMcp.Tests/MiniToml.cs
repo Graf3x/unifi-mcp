@@ -7,8 +7,10 @@ namespace UnifiMcp.Tests;
 /// <summary>
 /// Reads the part of TOML that Codex's config examples use, strictly, so a test can tell they parse. The test project has
 /// no TOML package, and this is not one: tables (<c>[a.b]</c>), <c>key = value</c> lines, comments, and as values basic
-/// and literal strings (one line, <c>'''</c> included), integers, booleans and inline tables of those. Anything else, a
-/// repeated table or key included, throws <see cref="FormatException"/>.
+/// and literal strings (one line, <c>'''</c> included), integers, booleans and inline tables of those. Anything else
+/// throws <see cref="FormatException"/>: a table or key defined twice, a key that is also a table (<c>a = 1</c> then
+/// <c>a.b = 2</c>, or a header for a table that dotted keys made), a control character in a string, and an escape
+/// that is no Unicode scalar value.
 /// </summary>
 public static class MiniToml
 {
@@ -17,6 +19,8 @@ public static class MiniToml
     {
         var tables = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal) { [""] = new(StringComparer.Ordinal) };
         var current = tables[""];
+        var paths = new Paths();
+        List<string> at = [];
         var number = 0;
         foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
         {
@@ -28,14 +32,19 @@ public static class MiniToml
                 if (line[0] == '[')
                 {
                     var r = new Reader(line, 1);
-                    var name = string.Join('.', r.DottedKey());
+                    var parts = r.DottedKey();
                     r.Skip();
                     r.Expect(']');
                     r.End();
+                    var name = string.Join('.', parts);
+                    paths.Header(parts);
                     if (!tables.TryAdd(name, current = new(StringComparer.Ordinal))) throw new FormatException($"table [{name}] is defined twice");
+                    at = parts;
                     continue;
                 }
-                var (key, value) = ParseLine(line);
+                var (keyParts, value) = Line(line);
+                paths.Value(at, keyParts);
+                var key = string.Join('.', keyParts);
                 if (!current.TryAdd(key, value)) throw new FormatException($"key {key} is set twice");
             }
             catch (FormatException e)
@@ -50,14 +59,63 @@ public static class MiniToml
     /// <summary>One <c>key = value</c> line, which may end in a comment.</summary>
     public static (string Key, object Value) ParseLine(string line)
     {
+        var (parts, value) = Line(line);
+        return (string.Join('.', parts), value);
+    }
+
+    private static (List<string> Parts, object Value) Line(string line)
+    {
         var r = new Reader(line.Trim(), 0);
-        var key = string.Join('.', r.DottedKey());
+        var parts = r.DottedKey();
         r.Skip();
         r.Expect('=');
         r.Skip();
         var value = r.Value();
         r.End();
-        return (key, value);
+        return (parts, value);
+    }
+
+    /// <summary>
+    /// Every path defined so far and how, so a key can't also be a table: TOML's rules for headers, dotted keys and
+    /// values, for one document or one inline table.
+    /// </summary>
+    private sealed class Paths
+    {
+        private enum Kind { Value, Header, Dotted, Implicit }
+
+        private readonly Dictionary<string, Kind> _defined = new(StringComparer.Ordinal);
+
+        private static string Path(IEnumerable<string> parts) => string.Join('\0', parts);
+
+        /// <summary>A <c>[header]</c>: its prefixes become tables, and it may not be a value or a table already defined.</summary>
+        public void Header(List<string> parts)
+        {
+            for (var i = 1; i < parts.Count; i++)
+            {
+                var prefix = Path(parts.Take(i));
+                if (_defined.TryGetValue(prefix, out var kind) && kind == Kind.Value)
+                    throw new FormatException($"[{string.Join('.', parts)}] goes inside a key that holds a value");
+                _defined.TryAdd(prefix, Kind.Implicit);
+            }
+            var path = Path(parts);
+            if (_defined.TryGetValue(path, out var was) && was != Kind.Implicit)
+                throw new FormatException($"table [{string.Join('.', parts)}] is defined twice");
+            _defined[path] = Kind.Header;
+        }
+
+        /// <summary>A key set in table <paramref name="table"/>: its dotted prefixes become tables, and it is a value.</summary>
+        public void Value(List<string> table, List<string> key)
+        {
+            for (var i = 1; i < key.Count; i++)
+            {
+                var prefix = Path(table.Concat(key.Take(i)));
+                if (_defined.TryGetValue(prefix, out var kind) && kind != Kind.Dotted)
+                    throw new FormatException($"key {string.Join('.', key)} goes inside a key or table defined before");
+                _defined[prefix] = Kind.Dotted;
+            }
+            if (!_defined.TryAdd(Path(table.Concat(key)), Kind.Value))
+                throw new FormatException($"key {string.Join('.', key)} is set twice, or is also a table");
+        }
     }
 
     private sealed class Reader(string s, int at)
@@ -131,14 +189,17 @@ public static class MiniToml
         {
             Expect('{');
             var table = new Dictionary<string, object>(StringComparer.Ordinal);
+            var paths = new Paths();
             Skip();
             if (More && Peek == '}') { _at++; return table; }
             while (true)
             {
-                var key = string.Join('.', DottedKey());
+                var parts = DottedKey();
+                var key = string.Join('.', parts);
                 Skip();
                 Expect('=');
                 Skip();
+                paths.Value([], parts);
                 if (!table.TryAdd(key, Value())) throw new FormatException($"key {key} is set twice in an inline table");
                 Skip();
                 if (More && Peek == ',') { _at++; Skip(); continue; }
@@ -156,7 +217,7 @@ public static class MiniToml
                 if (!More) throw new FormatException("unterminated string");
                 var c = s[_at++];
                 if (c == '"') return sb.ToString();
-                if (c < ' ' && c != '\t') throw new FormatException("control character in a string");
+                if (IsControl(c)) throw new FormatException("control character in a string");
                 if (c != '\\') { sb.Append(c); continue; }
                 if (!More) throw new FormatException("unterminated escape");
                 var e = s[_at++];
@@ -171,9 +232,11 @@ public static class MiniToml
                     case 'r': sb.Append('\r'); break;
                     case 'u' or 'U':
                         var len = e == 'u' ? 4 : 8;
-                        if (_at + len > s.Length || !int.TryParse(s.AsSpan(_at, len), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var cp))
+                        if (_at + len > s.Length || !uint.TryParse(s.AsSpan(_at, len), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var cp))
                             throw new FormatException("bad unicode escape");
-                        sb.Append(char.ConvertFromUtf32(cp));
+                        // Only a Unicode scalar value: no surrogate, nothing past U+10FFFF.
+                        if (cp is >= 0xD800 and <= 0xDFFF or > 0x10FFFF) throw new FormatException("bad unicode escape");
+                        sb.Append(char.ConvertFromUtf32((int)cp));
                         _at += len;
                         break;
                     default: throw new FormatException($"unknown escape \\{e}");
@@ -186,10 +249,16 @@ public static class MiniToml
             Expect('\'');
             var end = s.IndexOf('\'', _at);
             if (end < 0) throw new FormatException("unterminated literal string");
-            var text = s[_at..end];
+            var text = NoControl(s[_at..end]);
             _at = end + 1;
             return text;
         }
+
+        /// <summary>TOML allows tab in a string, and no other control character (U+0000 to U+001F, and U+007F).</summary>
+        private static bool IsControl(char c) => c is (< ' ' and not '\t') or '\x7F';
+
+        private static string NoControl(string text) =>
+            text.Any(IsControl) ? throw new FormatException("control character in a string") : text;
 
         // On one line only. The first run of three or more quotes closes it; TOML lets one or two of them belong to the
         // text, so a run of four or five ends the text with one or two quotes, and a longer run is an error.
@@ -201,7 +270,7 @@ public static class MiniToml
             var run = 0;
             while (end + run < s.Length && s[end + run] == '\'') run++;
             if (run > 5) throw new FormatException("too many quotes closing a literal string");
-            var text = s[_at..(end + run - 3)];
+            var text = NoControl(s[_at..(end + run - 3)]);
             _at = end + run;
             return text;
         }
