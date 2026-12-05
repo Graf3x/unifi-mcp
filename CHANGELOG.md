@@ -78,7 +78,9 @@ follow [Semantic Versioning](https://semver.org/).
   one used to be left out of its network's roster or said to be in no known subnet. For such a client the DHCP answer
   says the network's pool serves its primary subnet. A network whose primary subnet holds the address wins in both
   tools, so a client in one network's additional subnet and another's primary one is listed and counted once, under the
-  second. An additional subnet can be written with a prefix length or a dotted mask.
+  second. An additional subnet can be written with a prefix length or a dotted mask, with spaces around it. An entry
+  that still can't be read is named in the answer, and a client in no subnet that was read is then "network unknown",
+  not on no network.
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
