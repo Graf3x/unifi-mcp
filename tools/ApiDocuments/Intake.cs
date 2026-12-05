@@ -133,7 +133,7 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         folder.WriteManifest(next);
 
         Report(manifest, next, version, kept);
-        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept, folder.Read(kept).Catalog());
+        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
         foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
         var problems = Verifier.Run(folder);
         foreach (var problem in problems) output.WriteLine($"verify: {problem}");
@@ -150,28 +150,20 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
     /// and a description can mark a field secret. Verify cannot see it, as it compares only the documents left. So every
     /// field the manifest's list hid before must still be on it, and so must every field this copy marks; verify's own
     /// check covers the rest. A field the name rule hides anyway is not lost, nor one the operation's list still has under
-    /// another schema, as its answers hide a listed field by name, or under the name a listed rename gives the operation when
-    /// the document that stays serves it under that name; but a list that has it only in the voucher schema shows it when
-    /// UNIFI_REVEAL_SECRETS=voucher-codes, so that does not stand in for a marking elsewhere.
+    /// another schema, as its answers hide a listed field by name; but a list that has it only in the voucher schema shows
+    /// it when UNIFI_REVEAL_SECRETS=voucher-codes, so that does not stand in for a marking elsewhere. A marking under the
+    /// name a listed rename gives the operation does not stand in either: the list is found by operation ID across the
+    /// bundle, and verify wants a document that still serves the old name, whose consoles only the old name's list covers.
     /// </summary>
     private static List<string> Unmarked(DocumentManifest? before, DocumentManifest after,
         List<(ManifestDocument Document, IReadOnlyDictionary<string, IReadOnlyList<SecretField>> Marks)> displaced,
-        ManifestDocument incoming, DocumentFile file, string kept, OpenApiCatalog serving)
+        ManifestDocument incoming, DocumentFile file, string kept)
     {
         const string Remedy = "extend Redaction's name rule to cover it, or review the document, before this comes in";
         bool Hidden(string operationId, SecretField field) =>
             Redaction.IsSecretName(field.Field)
-            || Named(operationId).Any(id => after.Generated.Secrets.GetValueOrDefault(id)?.Any(f => f.Field == field.Field
-                   && (f.Schema != Redaction.VoucherSchema || field.Schema == Redaction.VoucherSchema)) == true);
-        // The operation under its own name, and under any other the renames give it, either way, that the kept document
-        // serves it by: the consoles the copy that goes served now get that document, whose answers that name's list hides.
-        IEnumerable<string> Named(string operationId)
-        {
-            var tool = OpenApiCatalog.ToSnakeCase(operationId);
-            return after.Renames.Where(r => r.From == tool).Select(r => r.To)
-                .Concat(after.Renames.Where(r => r.To == tool).Select(r => r.From))
-                .Select(serving.Find).OfType<ApiOperation>().Select(o => o.OperationId).Prepend(operationId);
-        }
+            || after.Generated.Secrets.GetValueOrDefault(operationId)?.Any(f => f.Field == field.Field
+                   && (f.Schema != Redaction.VoucherSchema || field.Schema == Redaction.VoucherSchema)) == true;
         static string Name(SecretField field) => field.Schema.Length == 0 ? field.Field : $"{field.Schema}.{field.Field}";
 
         var lines = new List<string>();

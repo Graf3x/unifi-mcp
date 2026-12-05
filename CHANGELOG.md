@@ -69,12 +69,13 @@ follow [Semantic Versioning](https://semver.org/).
   say a restart rebuilds the tool list, not that it picks up new write tools.
 - `who_is_on_network_faq` and `dhcp_reservation_faq` count a network's additional IPv4 subnets as part of it. A client on
   one used to be left out of its network's roster or said to be in no known subnet. For such a client the DHCP answer
-  says the network's pool serves its primary subnet, and a network whose primary subnet holds the address wins.
+  says the network's pool serves its primary subnet, and a network whose primary subnet holds the address wins. An
+  additional subnet can be written with a prefix length or a dotted mask.
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a
-  `redaction:` line naming the field and the copy that marked it. A marking the document that stays has under the
-  operation's new name from the manifest's renames counts as kept.
+  `redaction:` line naming the field and the copy that marked it. A marking under the operation's new name from the
+  manifest's renames does not count, as a document that serves the old name still needs the old name's list.
 - When the console's version was read at startup and the console later fits a document from before the DPI rename,
   `search_operations` and `describe_operation` name the DPI reads `get_dpi_application_categories` and
   `get_dpi_applications`, the names `call_read_operation` accepts, instead of their old names, and `describe_operation`

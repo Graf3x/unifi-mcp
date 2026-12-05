@@ -239,15 +239,17 @@ public sealed class IntakeTests : IDisposable
             ("10.0.9", Document("10.0.9", "integer", Secret, schema, operationId: "getVersionInfo"), true));
 
     [Fact]
-    public async Task A_marking_the_kept_document_has_under_the_operations_new_name_is_not_lost()
+    public async Task A_marking_the_kept_document_has_under_the_operations_new_name_does_not_stand_in()
     {
+        // 10.0.1 stays and serves getInfo, whose answers only getInfo's list hides; the community copy was its last marking.
+        // Verify wants a document that serves the old name, so there always is one.
         RenamedBetweenCopies(schema: null);
 
         var (code, output) = await Add("10.0.5", Document("10.0.5", "integer", operationId: "getVersionInfo"));
 
-        Assert.True(code == 0, output);
-        Assert.DoesNotContain("redaction:", output);
-        Assert.Equal(["10.0.1.json", "10.0.9.json"], Folder.JsonFiles());
+        Assert.Equal(1, code);
+        Assert.Contains("redaction: getInfo's applicationVersion", output);
+        Assert.Contains("10.0.5 (community copy", output);
     }
 
     [Fact]
