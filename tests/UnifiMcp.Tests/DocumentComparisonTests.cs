@@ -158,4 +158,26 @@ public sealed class DocumentComparisonTests
         });
         Assert.Empty(c.PathParameterChanges);
     }
+
+    [Fact]
+    public void A_reference_into_an_array_resolves_instead_of_crashing()
+    {
+        // A path-item parameter that points at an operation's parameter list by index.
+        var c = Compare(d =>
+        {
+            var item = d["paths"]!["/v1/sites/{siteId}/networks"]!.AsObject();
+            item["post"]!.AsObject().Remove("parameters");
+            item["parameters"] = JsonNode.Parse("""[ { "$ref": "#/paths/~1v1~1sites~1{siteId}/get/parameters/0" } ]""");
+        });
+        Assert.Empty(c.PathParameterChanges);
+    }
+
+    [Fact]
+    public void A_payload_in_an_example_is_not_read_as_schema()
+    {
+        var c = Compare(d => Schema(d, "NetworkCreate")["example"] = JsonNode.Parse(
+            """{ "name": "x", "purpose": { "enum": ["SOMETHING"] }, "required": ["purpose"] }"""));
+        Assert.Empty(c.EnumValuesAdded);
+        Assert.Empty(c.NewlyRequired);
+    }
 }

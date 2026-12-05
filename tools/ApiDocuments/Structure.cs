@@ -122,10 +122,16 @@ public static class Structure
 
     private static JsonNode? Resolve(JsonObject document, JsonNode? node)
     {
-        for (var hops = 0; hops < MaxDepth && node?["$ref"]?.GetValue<string>() is { } reference && reference.StartsWith("#/", StringComparison.Ordinal); hops++)
+        for (var hops = 0; hops < MaxDepth && (node as JsonObject)?["$ref"]?.GetValue<string>() is { } reference && reference.StartsWith("#/", StringComparison.Ordinal); hops++)
         {
             JsonNode? target = document;
-            foreach (var part in reference[2..].Split('/')) target = target?[Unescape(part)];
+            foreach (var part in reference[2..].Split('/'))
+                target = target switch
+                {
+                    JsonObject o => o[Unescape(part)],
+                    JsonArray a when int.TryParse(part, out var i) && i >= 0 && i < a.Count => a[i],
+                    _ => null,
+                };
             node = target;
         }
         return node;
@@ -171,6 +177,7 @@ public static class Structure
                     foreach (var (key, value) in o)
                     {
                         if (!names) visitKeyword(pointer, key, value);
+                        if (!names && key is "example" or "examples") continue; // payloads, not schema, as in Hashes
                         Visit(value, pointer + "/" + Escape(key), names: !names && Hashes.NameMaps.Contains(key) && value is JsonObject);
                     }
                     break;
