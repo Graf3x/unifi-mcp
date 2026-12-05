@@ -186,7 +186,8 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
                 if (await FetchMirrorAsync(version, ct) is { } mirror)
                     result.Add(($"The official copy compared with the mirror's copy of {version}:", DocumentComparison.Compare(mirror.File, fetched.File)));
             }
-            catch (Exception e) when (e is HttpRequestException or InvalidDataException or JsonException)
+            catch (Exception e) when (e is HttpRequestException or InvalidDataException or JsonException
+                || (e is OperationCanceledException && !ct.IsCancellationRequested))
             {
                 output.WriteLine($"Could not compare with the mirror's copy of {version}: {e.Message}");
             }

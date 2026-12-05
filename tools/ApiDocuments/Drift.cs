@@ -201,7 +201,8 @@ public sealed partial class Drift(DocumentManifest manifest, HttpClient http)
                         AddVersion(versions, v.GetString()!.TrimStart('v'));
             }
         }
-        catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException) { versions.Clear(); }
+        catch (Exception e) when (e is HttpRequestException or JsonException or InvalidOperationException
+            || (e is OperationCanceledException && !ct.IsCancellationRequested)) { versions.Clear(); }
         if (versions.Count > 0) return (versions, "the version list");
 
         var index = await GetAsync(OfficialIndex, ct) ?? throw new HttpRequestException($"neither {OfficialVersions} nor {OfficialIndex} could be read");
