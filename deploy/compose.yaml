@@ -14,7 +14,7 @@ services:
   unifi-mcp:
     build:
       context: ./build
-    image: unifi-mcp:0.13.0
+    image: unifi-mcp:0.14.0
     pull_policy: build
     restart: unless-stopped
     user: "${PUID}:${PGID}"

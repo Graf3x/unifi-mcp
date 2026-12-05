@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.14.0
+
 ### Added
 
 - The API document now matches the console. The server bundles 14 UniFi Network API documents, 10.0.162 to 11.1.58,

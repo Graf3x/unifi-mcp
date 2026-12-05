@@ -1,7 +1,7 @@
 {
   "name": "unifi",
   "displayName": "UniFi Network (sign-in or tailnet)",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "Adds your own unifi-mcp server to Claude Code at an address where you sign in in the browser, or on your tailnet. It sends no token.",
   "author": {
     "name": "Graf3x",

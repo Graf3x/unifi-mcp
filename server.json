@@ -3,7 +3,7 @@
   "name": "io.github.Graf3x/unifi-mcp",
   "title": "UniFi Network",
   "description": "Diagnostics and owner-approved changes for one UniFi Network console, over its local API.",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "repository": {
     "url": "https://github.com/Graf3x/unifi-mcp",
     "source": "github"
@@ -12,7 +12,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/graf3x/unifi-mcp:0.13.0",
+      "identifier": "ghcr.io/graf3x/unifi-mcp:0.14.0",
       "runtimeHint": "docker",
       "runtimeArguments": [
         {
