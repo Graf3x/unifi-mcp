@@ -162,7 +162,8 @@ public static class Audit
 
     /// <summary>
     /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked" (it stopped to
-    /// ask the owner, see <see cref="WriteApproval"/>) or "failed" (it threw). A tool not marked read-only counts as a write.
+    /// ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
+    /// the call, so that call logs only its outcome. A tool not marked read-only counts as a write.
     /// </summary>
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> Calls(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         async (request, ct) =>
