@@ -95,7 +95,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   Claude through `describe_operation` and `search_operations`. The server never fetches a document itself; nothing
   under `src/` may name a source (`DocumentBundleTests`). `verify` fails when a newer document drops an operation or an
   enum value, or changes a path parameter's type, unless the manifest's `removals` list names it (`item` as verify
-  words it, `at` the document, and the reason).
+  words it, `at` the document, and the reason). An enum is matched by what it belongs to, never by a position in a
+  list: a parameter's by its operation, place and name (`GET /v1/x query kind`), and the parts of an `allOf`, `oneOf`
+  or `anyOf` together.
 - **The daily drift check:** `.github/workflows/api-documents.yml` compares the manifest with the mirror's file names,
   blob shas and history and with Ubiquiti's version list, and keeps one issue labelled `api-documents` current (a
   comment when the findings change; `security` only for a pinned file whose blob changed, or rewritten history). It

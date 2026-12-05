@@ -14,16 +14,38 @@ public static class Structure
     private static readonly HashSet<string> Methods = new(StringComparer.Ordinal) { "get", "post", "put", "patch", "delete" };
     private const int MaxDepth = 12;
 
-    /// <summary>Every enum, by place, with its values as text: "2.4" and 2.4 are the same value.</summary>
+    /// <summary>
+    /// Every enum, by place, with its values as text: "2.4" and 2.4 are the same value. A place never holds a position in
+    /// a list (<see cref="Walk"/>), so enums that land on one place (two branches of a oneOf) share their values, and a
+    /// path item's parameter is each of its operations' parameter, unless the operation declares its own.
+    /// </summary>
     public static Dictionary<string, HashSet<string>> Enums(JsonObject document)
     {
         var found = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         Walk(document, (pointer, o) =>
         {
-            if (o["enum"] is JsonArray values)
-                found[pointer] = values.Select(Text).ToHashSet(StringComparer.Ordinal);
+            if (o["enum"] is not JsonArray values) return;
+            foreach (var place in OperationPlaces(document, pointer))
+            {
+                if (!found.TryGetValue(place, out var set)) found[place] = set = new HashSet<string>(StringComparer.Ordinal);
+                set.UnionWith(values.Select(Text));
+            }
         }, (_, _, _) => { });
         return found;
+    }
+
+    /// <summary>
+    /// A path item's parameter ("/paths/P/parameters/query:kind/...") as the same parameter of each operation under it that
+    /// does not declare its own; any other place as it is.
+    /// </summary>
+    private static IEnumerable<string> OperationPlaces(JsonObject document, string pointer)
+    {
+        var parts = pointer.Split('/');
+        if (parts is not ["", "paths", var path, "parameters", var parameter, ..]) return [pointer];
+        var item = document["paths"]?[Unescape(path)] as JsonObject;
+        return (item ?? []).Where(m => Methods.Contains(m.Key) && m.Value is JsonObject)
+            .Where(m => !(m.Value!["parameters"] as JsonArray ?? []).OfType<JsonObject>().Any(p => ParameterSegment(p) == parameter))
+            .Select(m => string.Join('/', parts[..3].Append(m.Key).Concat(parts[3..])));
     }
 
     /// <summary>Every prose text (description, summary, title), by place.</summary>
@@ -71,7 +93,7 @@ public static class Structure
         return result;
     }
 
-    /// <summary>A place in words: "NetworkCreate.purpose", "Device.ports[].state", or "GET /v1/x parameters/0/schema".</summary>
+    /// <summary>A place in words: "NetworkCreate.purpose", "Device.ports[].state", or "GET /v1/x query kind".</summary>
     public static string Place(string pointer)
     {
         var parts = pointer.Split('/').Skip(1).Select(Unescape).ToList();
@@ -88,7 +110,13 @@ public static class Structure
                 case "properties" when i + 1 < parts.Count: text += "." + parts[++i]; break;
                 case "items": text += "[]"; break;
                 case "additionalProperties": text += "{}"; break;
-                case "allOf" or "oneOf" or "anyOf" when i + 1 < parts.Count: i++; break;
+                case "allOf" or "oneOf" or "anyOf":
+                    if (i + 1 < parts.Count && int.TryParse(parts[i + 1], out _)) i++;
+                    break;
+                case "parameters" when i + 1 < parts.Count && parts[i + 1].IndexOf(':') is > 0 and var colon:
+                    text += $" {parts[++i][..colon]} {parts[i][(colon + 1)..]}";
+                    if (i + 1 < parts.Count && parts[i + 1] == "schema") i++;
+                    break;
                 default: words.Add(parts[i]); break;
             }
         return words.Count == 0 ? text : $"{text} {string.Join('/', words)}";
@@ -161,7 +189,9 @@ public static class Structure
 
     /// <summary>
     /// Visits every object under paths and components with its pointer, and every keyword's value. Names the API defines
-    /// (a property called "title", a schema called "enum") are not keywords, as in <see cref="Hashes"/>.
+    /// (a property called "title", a schema called "enum") are not keywords, as in <see cref="Hashes"/>. A pointer holds no
+    /// position in a list that a document may reorder or grow: a parameter is "in:name" (a reference keeps its index), and
+    /// the parts of allOf, oneOf and anyOf share their keyword's pointer.
     /// </summary>
     private static void Walk(JsonObject document, Action<string, JsonObject> visitObject, Action<string, string, JsonNode?> visitKeyword)
     {
@@ -182,11 +212,26 @@ public static class Structure
                     }
                     break;
                 case JsonArray a:
-                    for (var i = 0; i < a.Count; i++) Visit(a[i], $"{pointer}/{i}", names: false);
+                    var list = pointer[(pointer.LastIndexOf('/') + 1)..];
+                    for (var i = 0; i < a.Count; i++)
+                        Visit(a[i], list switch
+                        {
+                            "parameters" when pointer.StartsWith("/paths/", StringComparison.Ordinal) && a[i] is JsonObject p && ParameterSegment(p) is { } segment
+                                => $"{pointer}/{segment}",
+                            "allOf" or "oneOf" or "anyOf" => pointer,
+                            _ => $"{pointer}/{i}",
+                        }, names: false);
                     break;
             }
         }
     }
+
+    /// <summary>A parameter's place in a pointer, "in:name" escaped; null for a reference or one without both.</summary>
+    private static string? ParameterSegment(JsonObject parameter) =>
+        parameter["in"] is JsonValue place && place.GetValueKind() == JsonValueKind.String
+        && parameter["name"] is JsonValue name && name.GetValueKind() == JsonValueKind.String
+            ? Escape($"{place.GetValue<string>()}:{name.GetValue<string>()}")
+            : null;
 
     private static string Text(JsonNode? value) =>
         value is JsonValue v && v.GetValueKind() == JsonValueKind.String ? v.GetValue<string>() : value?.ToJsonString() ?? "null";

@@ -180,4 +180,93 @@ public sealed class DocumentComparisonTests
         Assert.Empty(c.EnumValuesAdded);
         Assert.Empty(c.NewlyRequired);
     }
+
+    // ---- Enums are keyed by what they belong to, never by a position in a list -------------------------------------
+
+    /// <summary>A client list with two enum-bearing query parameters, in this order.</summary>
+    private static void AddClientList(JsonObject d, params string[] parameters) =>
+        d["paths"]!["/v1/sites/{siteId}/clients"] = JsonNode.Parse($$"""
+            { "get": { "operationId": "getClients", "parameters": [ {{string.Join(", ", parameters)}} ],
+                       "responses": { "200": { "description": "ok" } } } }
+            """);
+
+    private const string SiteId = """{ "name": "siteId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }""";
+    private const string State = """{ "name": "state", "in": "query", "schema": { "type": "string", "enum": ["ONLINE", "OFFLINE"] } }""";
+    private const string Kind = """{ "name": "kind", "in": "query", "schema": { "type": "string", "enum": ["WIRED", "WIRELESS", "VPN"] } }""";
+    private const string Limit = """{ "name": "limit", "in": "query", "schema": { "type": "integer" } }""";
+
+    private static DocumentComparison CompareLists(string[] older, string[] newer)
+    {
+        var (o, n) = (Base(), Base());
+        AddClientList(o, older);
+        AddClientList(n, newer);
+        return DocumentComparison.Compare(File(o), File(n, "10.0.2"));
+    }
+
+    [Fact]
+    public void A_parameter_inserted_between_two_enum_parameters_removes_nothing()
+    {
+        var c = CompareLists([SiteId, State, Kind], [SiteId, State, Limit, Kind]);
+        Assert.Empty(c.EnumValuesRemoved);
+        Assert.Empty(c.EnumValuesAdded);
+    }
+
+    [Fact]
+    public void Two_enum_parameters_that_swap_places_remove_nothing()
+    {
+        var c = CompareLists([SiteId, State, Kind], [SiteId, Kind, State]);
+        Assert.Empty(c.EnumValuesRemoved);
+        Assert.Empty(c.EnumValuesAdded);
+    }
+
+    [Fact]
+    public void A_value_removed_from_a_parameter_enum_is_still_reported()
+    {
+        var c = CompareLists([SiteId, State, Kind], [SiteId, Kind.Replace(", \"VPN\"", ""), Limit, State]);
+        Assert.Equal(["GET /v1/sites/{siteId}/clients query kind: VPN"], c.EnumValuesRemoved);
+        Assert.Empty(c.EnumValuesAdded);
+    }
+
+    [Fact]
+    public void A_parameter_enum_that_moves_to_the_path_item_keeps_its_values()
+    {
+        var older = Base();
+        AddClientList(older, SiteId, State, Kind);
+        var newer = Base();
+        AddClientList(newer, SiteId, State);
+        newer["paths"]!["/v1/sites/{siteId}/clients"]!["parameters"] = JsonNode.Parse($"[ {Kind.Replace(", \"VPN\"", "")} ]");
+        var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
+        Assert.Equal(["GET /v1/sites/{siteId}/clients query kind: VPN"], c.EnumValuesRemoved);
+    }
+
+    [Fact]
+    public void An_enum_in_a_branch_of_all_of_keeps_its_key_when_a_branch_is_added_before_it()
+    {
+        static void Branches(JsonObject d, bool extra)
+        {
+            var purpose = """{ "properties": { "purpose": { "type": "string", "enum": ["CORPORATE", "GUEST"] } } }""";
+            Schema(d, "NetworkCreate")["allOf"] = JsonNode.Parse(extra ? $$"""[ { "properties": { "vlan": { "type": "integer" } } }, {{purpose}} ]""" : $"[ {purpose} ]");
+        }
+        var (older, newer) = (Base(), Base());
+        Branches(older, extra: false);
+        Branches(newer, extra: true);
+        var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
+        Assert.Empty(c.EnumValuesRemoved);
+        Assert.Empty(c.EnumValuesAdded);
+    }
+
+    [Fact]
+    public void Two_branches_with_the_same_enum_place_share_their_values()
+    {
+        // oneOf's branches both describe purpose: their values are one set, so a value that moves between them stays.
+        static void Branches(JsonObject d, string first, string second) =>
+            Schema(d, "NetworkCreate")["oneOf"] = JsonNode.Parse($$"""
+                [ { "properties": { "purpose": { "enum": [{{first}}] } } }, { "properties": { "purpose": { "enum": [{{second}}] } } } ]
+                """);
+        var (older, newer) = (Base(), Base());
+        Branches(older, "\"A\", \"B\"", "\"C\"");
+        Branches(newer, "\"A\"", "\"B\", \"C\"");
+        var c = DocumentComparison.Compare(File(older), File(newer, "10.0.2"));
+        Assert.Empty(c.EnumValuesRemoved);
+    }
 }

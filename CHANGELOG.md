@@ -36,6 +36,8 @@ follow [Semantic Versioning](https://semver.org/).
   it exits 1, changes nothing and names them.
 - `verify` refuses a removed enum value or a changed path parameter type between neighbouring documents, as it already
   refused a removed operation, unless the manifest's new `removals` list gives the reason. `add` keeps the list as it is.
+  An enum is matched by what it belongs to (a parameter's by its operation, place and name), so a parameter added or
+  moved in a list is no removal.
 - `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
   `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN` (or a file
   named in `SMOKE_TOKEN_FILE`).
