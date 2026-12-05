@@ -133,7 +133,7 @@ public static class GoogleSignIn
                     Log(ctx.HttpContext).LogWarning("Google sign-in failed: {Failure}", LogText.Clean(ctx.Failure?.Message) ?? "unknown");
                     ctx.HandleResponse();
                     await Pages.WriteAsync(ctx.Response, StatusCodes.Status400BadRequest,
-                        Pages.ErrorPage("Google sign-in didn't finish", "Go back to Claude and start again."));
+                        Pages.ErrorPage("Google sign-in didn't finish", "Go back to the application and start again."));
                 },
                 // Nothing here signs out through Google: those endpoints fall through to a 404.
                 OnRemoteSignOut = ctx =>

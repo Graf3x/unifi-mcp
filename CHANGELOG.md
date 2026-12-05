@@ -52,9 +52,25 @@ follow [Semantic Versioning](https://semver.org/).
   once in six hours per failure (`tools/smoke-alert.sh`). Set the key before deploying this release. Install the timer
   only on a host where no untrusted local user or process runs: while the container is stopped, anything local can
   listen on that port and receive the token from the next run.
+- A Codex section in the README, for the CLI, the IDE extension and the app, checked against Codex 0.174.0: `codex mcp
+  add` for the connector (then `codex mcp login unifi` to sign in again), the tailnet and a token
+  (`--bearer-token-env-var`), `http_headers` in `config.toml` for guide 1, `http_headers_helper` for an editor or app
+  that can't see the token's variable, and `output_token_limit` so Codex doesn't cut `call_read_operation`'s longest
+  answers. It says plainly that Codex reads only for now, since it can't show the approval form, and not to add this
+  repository as a Codex plugin marketplace. `codex.config.toml.example` has the same blocks, and the README's guide
+  table has a row for Codex.
+- The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
+  server's own settings. It names the token's environment variable, never the token, and says what happens to Codex's
+  writes (refused, or approved by the model itself when the confirm fallback is on).
 
 ### Changed
 
+- The setup page and the sign-in pages no longer assume the client is Claude: the ports are "To clients", the checks
+  say "a client", and a failed Google sign-in says to go back to the application. The `getting-started` skill (the
+  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that a client that
+  can't show the approval form, Codex today, is refused writes.
+- `ToolContractTests` holds every tool's Codex name, `mcp__unifi__<tool>`, to 64 characters of `[A-Za-z0-9_]`. That is
+  our own limit, tighter than Codex's 128, so no name is ever rewritten on its way to the model.
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four
   hotspot guest writes of 11.1.56 and later) stay off until named.

@@ -246,8 +246,8 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
     private CheckResult Connector()
     {
         if (settings.PublicBaseUrl is null && Guide is 1 or 4)
-            return new("connector", CheckStatus.Skip, Guide == 1 ? "Not used: Claude Code connects on this machine." : "Not used: Claude Code connects over the LAN listener.",
-                "Guides 2 and 3 add a connector for claude.ai and the apps.");
+            return new("connector", CheckStatus.Skip, Guide == 1 ? "Not used: clients connect on this machine." : "Not used: clients connect over the LAN listener.",
+                "Guides 2 and 3 add a connector for claude.ai, the Claude apps and Codex.");
         var missing = settings.PublicMissing();
         if (missing.Count > 0)
             return new("connector", CheckStatus.Fail, "Not configured.", "Still needed: " + string.Join("; ", missing) + ".", RestOfEnv);
@@ -306,10 +306,10 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
                 return new("tunnel", CheckStatus.Ok, reached, "The connector answers 503 until it's ready; see Connector." + offTailnet);
             if (status is >= 300 and < 400 && r.Headers.Location is { } to && to.IsAbsoluteUri && to.Host.EndsWith("cloudflareaccess.com", StringComparison.OrdinalIgnoreCase))
                 return new("tunnel", CheckStatus.Fail, "Cloudflare Access asks for a login on this hostname.",
-                    "Claude's servers can't pass it. Remove the Access application that covers it (watch for a wildcard such as *.example.com).", Tunnel);
+                    "The clients that connect can't pass it. Remove the Access application that covers it (watch for a wildcard such as *.example.com).", Tunnel);
             if (status == 403 && r.Headers.Contains("cf-mitigated"))
                 return new("tunnel", CheckStatus.Fail, "A Cloudflare challenge blocks this hostname.",
-                    "Claude's servers can't pass a challenge. Turn off the WAF, bot-fight or challenge rule for it.", Tunnel);
+                    "The clients that connect can't pass a challenge. Turn off the WAF, bot-fight or challenge rule for it.", Tunnel);
             if (status == 421)
                 return new("tunnel", CheckStatus.Fail, "The request reached this server under another host name.",
                     funnel
@@ -340,7 +340,7 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         if (settings.SignIn == SignInMode.Code)
         {
             return connector.Ready
-                ? new("signin", CheckStatus.Ok, "One-time codes. When Claude opens the sign-in page, the code appears on this page.")
+                ? new("signin", CheckStatus.Ok, "One-time codes. When a client opens the sign-in page, the code appears on this page.")
                 : new("signin", CheckStatus.Blocked, "Waiting for the connector.");
         }
 
@@ -365,14 +365,14 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
         {
             if (!settings.AllowLoopbackTcp)
                 return new("callers", CheckStatus.Fail, "MCP_ALLOW_LOOPBACK_TCP isn't true.",
-                    "Without it the server refuses Claude Code on 127.0.0.1. Set MCP_ALLOW_LOOPBACK_TCP=true and restart.", Guide1);
+                    "Without it the server refuses every client on 127.0.0.1. Set MCP_ALLOW_LOOPBACK_TCP=true and restart.", Guide1);
             return logins.Count == 0
-                ? new("callers", CheckStatus.Fail, "MCP_ALLOWED_LOGINS is empty, so every caller is refused.", "Set it to a name, such as me, and send the same name in Claude Code's header.", Guide1)
-                : new("callers", CheckStatus.Ok, $"Claude Code gets in with the header Tailscale-User-Login: {logins[0]}.", null, Guide1,
+                ? new("callers", CheckStatus.Fail, "MCP_ALLOWED_LOGINS is empty, so every caller is refused.", "Set it to a name, such as me, and send the same name in your client's header.", Guide1)
+                : new("callers", CheckStatus.Ok, $"A client gets in with the header Tailscale-User-Login: {logins[0]}.", null, Guide1,
                     [new("Header", $"{CallerPolicy.LoginHeader}: {logins[0]}")]);
         }
         return logins.Count == 0
-            ? new("callers", CheckStatus.Skip, "Optional, not set up.", "Guide 3, step 4, adds Claude Code over Tailscale.", Tailscale)
+            ? new("callers", CheckStatus.Skip, "Optional, not set up.", "Guide 3, step 4, adds clients over Tailscale.", Tailscale)
             : new("callers", CheckStatus.Ok, $"{logins.Count} Tailscale login{(logins.Count == 1 ? "" : "s")} allowed on mcp.sock.",
                 "Publish it on the host with tailscale serve; the server can't see from here whether that is running.", Tailscale);
     }
@@ -381,7 +381,7 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
     {
         if (settings.LanListen is not { } listen || Listeners.SetupEndpoint(listen) is not var (address, port))
             return new("lan", CheckStatus.Skip, "Not used: MCP_LAN_LISTEN isn't set.",
-                "Guide 4 adds a token-only listener for Claude Code elsewhere on your network.", Guide4);
+                "Guide 4 adds a token-only listener for clients elsewhere on your network.", Guide4);
         CopyValue[] command = [new("Address", LanUrl(settings))];
         if (address is null || IPAddress.IsLoopback(address))
             return new("lan", CheckStatus.Warn, $"Listening on {listen}, which only this machine can reach.",

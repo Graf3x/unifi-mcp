@@ -596,6 +596,102 @@ public sealed partial class SetupPageTests
         Assert.Equal(HttpStatusCode.OK, (await s.Http.GetAsync("/setup/icon.png")).StatusCode);
     }
 
+    // ---- Connect Codex -------------------------------------------------------------------------------------------------
+
+    /// <summary>The Codex panel alone, so an assertion about it can't be met by the Claude panel.</summary>
+    private static string Codex(string page)
+    {
+        var start = page.IndexOf("<aside class=\"connect codex\"", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The page has no Codex panel.");
+        var end = page.IndexOf("</aside>", start, StringComparison.Ordinal);
+        return page[start..(end + "</aside>".Length)];
+    }
+
+    [Fact]
+    public async Task The_codex_panel_adds_the_connector_and_says_codex_writes_are_refused()
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        var page = await s.Http.GetStringAsync("/setup");
+        Assert.Contains("data-guide=\"2\"", page);
+        var codex = Codex(page);
+        Assert.Contains("<h2 id=\"codex-h\">Connect Codex</h2>", codex);
+        Assert.Contains("codex mcp add unifi --url https://unifi.example.com/mcp</code>", codex);
+        Assert.DoesNotContain("--bearer-token-env-var", codex); // no token set: Codex signs in instead
+        Assert.Contains("codex mcp login unifi", codex);
+        Assert.Contains("the code appears at the top of this page", codex);
+        Assert.Contains("so the server refuses its writes", codex);
+        Assert.Contains($"href=\"#{SetupHtml.CodexSection}\"", codex); // into this page's guide, not out to GitHub
+        Assert.Contains("Connect Claude", page);
+    }
+
+    [Fact]
+    public async Task With_the_access_token_the_codex_panel_names_its_variable_and_never_the_token()
+    {
+        const string token = "token-0123456789-0123456789-0123456789";
+        await using var s = await StartAsync(tweak: x => x with { AccessToken = token });
+        await s.UnlockAsync();
+        var page = await s.Http.GetStringAsync("/setup");
+        var codex = Codex(page);
+        Assert.Contains("<h3>With the access token</h3>", codex);
+        Assert.Contains("codex mcp add unifi --url https://unifi.example.com/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", codex);
+        Assert.DoesNotContain(token, page);
+    }
+
+    [Fact]
+    public async Task With_google_sign_in_the_codex_panel_says_the_sign_in_goes_to_google()
+    {
+        await using var s = await StartAsync(SignInMode.Google);
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("which sends you to Google", codex);
+        Assert.DoesNotContain("the code appears", codex);
+    }
+
+    [Fact]
+    public async Task On_this_machine_the_codex_panel_gives_config_toml_lines_with_the_login_header()
+    {
+        await using var s = await StartAsync(configured: false);
+        await s.UnlockAsync();
+        var page = await s.Http.GetStringAsync("/setup");
+        Assert.Contains("data-guide=\"1\"", page);
+        var codex = Codex(page);
+        Assert.Contains(
+            "[mcp_servers.unifi]\nurl = &quot;http://127.0.0.1:0/mcp&quot;\nhttp_headers = { &quot;Tailscale-User-Login&quot; = &quot;owner@example.test&quot; }",
+            codex);
+        Assert.DoesNotContain("codex mcp add unifi", codex); // it can't send the header
+    }
+
+    [Fact]
+    public async Task With_the_confirm_fallback_on_the_codex_panel_warns_that_the_model_approves_its_own_writes()
+    {
+        await using var s = await StartAsync(tweak: x => x with { AllowConfirmFallback = true });
+        await s.UnlockAsync();
+        var codex = Codex(await s.Http.GetStringAsync("/setup"));
+        Assert.Contains("<p class=\"aside warn\">Codex can't show the owner's approval form yet. With the confirm fallback on, the model approves its own writes there.</p>", codex);
+        Assert.DoesNotContain("refuses its writes", codex);
+    }
+
+    [Fact]
+    public void The_codex_panel_points_at_a_section_the_guide_has() =>
+        Assert.Contains(Guide.Parts, p => p.Id == SetupHtml.CodexSection);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_port_labels_and_checks_name_no_one_client(bool configured)
+    {
+        await using var s = await StartAsync(configured: configured);
+        await s.UnlockAsync();
+        var page = await s.Http.GetStringAsync("/setup");
+        Assert.Contains("aria-label=\"To clients\"", page);
+        var text = new StringBuilder();
+        foreach (var id in SetupChecks.Ids) text.Append((await s.CheckAsync(id)).GetRawText());
+        Assert.DoesNotContain("Claude Code", text.ToString());
+        Assert.DoesNotContain("Claude's", text.ToString());
+        Assert.DoesNotContain("when Claude opens", page);
+    }
+
     // ---- The guide ---------------------------------------------------------------------------------------------------
 
     private static readonly SetupGuide Guide = new(new Settings());

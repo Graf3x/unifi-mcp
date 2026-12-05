@@ -6,7 +6,7 @@ description: Check that the unifi-mcp server is connected and configured, and fi
 # Getting started with unifi-mcp
 
 The `unifi` MCP server answers questions about one UniFi Network console that the user runs at home. It reads only,
-unless its owner turned writes on.
+unless its owner turned writes on. These steps are the same in Claude Code and in Codex.
 
 ## First call
 
@@ -25,9 +25,12 @@ and point them to the setup page link in the server's startup log; don't guess v
 
 ## When the connection fails
 
-- **401**: the token is wrong or missing. With the `unifi-token` plugin, the user fixes it with
-  `/plugin configure unifi-token@unifi-mcp` and restarts Claude Code. With the `unifi` plugin on the connector's address,
-  they sign in again from `/mcp`.
+- **401**: the token is wrong or missing, or the sign-in has lapsed.
+  - Claude Code with the `unifi-token` plugin: the user fixes it with `/plugin configure unifi-token@unifi-mcp` and
+    restarts Claude Code. With the `unifi` plugin on the connector's address, they sign in again from `/mcp`.
+  - Codex: `codex mcp login unifi` signs in again on the connector's address. With a token, the environment variable
+    that Codex's config names must hold it where Codex starts; the IDE extension and the app may not see a variable set
+    only in a terminal.
 - **403** on a tailnet address: their Tailscale login is not in `MCP_ALLOWED_LOGINS`.
 - **503**: the server runs but the connector is not configured; its startup log line names what is missing.
 - **No answer**: the address or port is wrong, or the server is down (`docker compose ps` on its host).
@@ -35,7 +38,8 @@ and point them to the setup page link in the server's startup log; don't guess v
 ## Rules
 
 - Never ask the user to paste the UniFi API key, a token or a sign-in code into the chat. Each belongs in the server's
-  `.env` or a plugin form.
-- A write needs the owner's approval on a confirmation form that shows the whole change. Don't call a write tool to see
-  what happens, and don't set `confirm` unless the user asked for that exact change.
+  `.env`, a plugin form or the client's own settings.
+- A write needs the owner's approval on a confirmation form that shows the whole change. A client that can't show the
+  form, such as Codex today, is refused writes. Don't call a write tool to see what happens, and don't set `confirm`
+  unless the user asked for that exact change.
 - Answers name the user's clients and carry their addresses: keep them to what the user asked.

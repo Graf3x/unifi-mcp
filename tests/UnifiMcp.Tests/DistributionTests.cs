@@ -101,6 +101,120 @@ public sealed partial class DistributionTests
         Assert.Equal("/plugin marketplace add Graf3x/unifi-mcp\n/plugin install unifi-token@unifi-mcp", SetupChecks.PluginInstall("unifi-token"));
     }
 
+    // ---- Codex ----------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every config.toml key the README and the example give Codex. Each was checked against openai/codex at tag
+    /// rust-v0.174.0: <c>codex-rs/config/src/mcp_types.rs</c> (RawMcpServerConfig for a server's keys, McpServerToolConfig
+    /// for a tool's). A key that is not here was never checked, so a test fails rather than let it in.
+    /// </summary>
+    private static readonly HashSet<string> CodexKeys =
+        new(["url", "bearer_token_env_var", "http_headers", "http_headers_helper", "output_token_limit"], StringComparer.Ordinal);
+
+    /// <summary>The README's Codex section, from its heading to the next.</summary>
+    private static string CodexSection()
+    {
+        var readme = File.ReadAllText(Path.Combine(Root, "README.md")).ReplaceLineEndings("\n");
+        var start = readme.IndexOf("\n### Codex: CLI, IDE extension and app\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, "The README has no Codex section.");
+        var end = readme.IndexOf("\n### ", start + 1, StringComparison.Ordinal);
+        return readme[start..end];
+    }
+
+    /// <summary>Every key a table or an inline table sets, dotted names split, and the tool names under <c>tools</c> left out.</summary>
+    private static IEnumerable<string> KeysOf(Dictionary<string, Dictionary<string, object>> tables) =>
+        tables.SelectMany(t => t.Value.SelectMany(kv => kv.Value is Dictionary<string, object> inline && kv.Key != "http_headers"
+            ? inline.Keys.Prepend(kv.Key)
+            : [kv.Key]));
+
+    [Fact]
+    public void The_readme_adds_the_server_to_codex_and_names_every_key_it_documents()
+    {
+        var section = CodexSection();
+        Assert.Contains("codex mcp add unifi --url https://unifi.example.com/mcp\n", section);
+        Assert.Contains(SetupHtml.CodexAdd("http://192.168.1.20:7420/mcp", token: true), section); // as the setup page writes it
+        Assert.Contains("--bearer-token-env-var UNIFI_MCP_TOKEN", section);
+        Assert.Contains("codex mcp login unifi", section);
+        Assert.Contains("Codex 0.174.0", section);
+        Assert.Contains("**Codex reads only, for now.**", section);
+        Assert.Contains("**Don't add this repository as a Codex plugin marketplace.**", section);
+        Assert.Contains("codex.config.toml.example", section);
+
+        // Each config.toml block in the section parses on its own, and uses only checked keys.
+        var blocks = Regex.Matches(section, "```toml\n(.*?)```", RegexOptions.Singleline).Select(m => m.Groups[1].Value).ToList();
+        Assert.True(blocks.Count >= 4, $"{blocks.Count} toml blocks");
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var block in blocks)
+        {
+            var tables = MiniToml.Parse(block);
+            Assert.All(tables.Keys, t => Assert.StartsWith("mcp_servers.unifi", t));
+            used.UnionWith(KeysOf(tables));
+        }
+        Assert.All(used, k => Assert.Contains(k, CodexKeys));
+        // And the section names every checked key, in a block or in the text.
+        Assert.All(CodexKeys, k => Assert.True(used.Contains(k) || section.Contains($"`{k}`") || section.Contains($"`{k} = "),
+            $"The README's Codex section never names {k}."));
+    }
+
+    [Fact]
+    public void The_codex_example_parses_as_toml_and_sets_only_checked_keys()
+    {
+        var text = File.ReadAllText(Path.Combine(Root, "codex.config.toml.example"));
+        var tables = MiniToml.Parse(text);
+        Assert.Equal(["mcp_servers.unifi", "mcp_servers.unifi.tools.call_read_operation"], tables.Keys);
+        Assert.Equal("https://unifi.example.com/mcp", tables["mcp_servers.unifi"]["url"]);
+        Assert.Equal(10000L, tables["mcp_servers.unifi.tools.call_read_operation"]["output_token_limit"]);
+
+        // The other routes are commented out, one line each: every one of them parses too.
+        var alternatives = Regex.Matches(text, @"(?m)^# ([a-z_]+ = .*)$").Select(m => MiniToml.ParseLine(m.Groups[1].Value)).ToList();
+        Assert.Contains(alternatives, a => a.Key == "bearer_token_env_var" && (string)a.Value == SetupHtml.CodexTokenVariable);
+        Assert.Contains(alternatives, a => a.Key == "http_headers"
+            && ((Dictionary<string, object>)a.Value).ContainsKey(CallerPolicy.LoginHeader));
+        Assert.Contains(alternatives, a => a.Key == "http_headers_helper");
+        Assert.All(alternatives.Select(a => a.Key).Concat(KeysOf(tables)), k => Assert.Contains(k, CodexKeys));
+
+        // The tool it raises the limit for exists.
+        Assert.Contains("call_read_operation", tables.Keys.Single(k => k.Contains(".tools.")));
+        Assert.Contains("call_read_operation", File.ReadAllText(Path.Combine(Root, "README.md")));
+    }
+
+    [Theory]
+    [InlineData("url = \"unterminated")]
+    [InlineData("url = bare-word")]
+    [InlineData("[a]\nx = 1\n[a]")]
+    [InlineData("x = 1\nx = 2")]
+    [InlineData("x = 01")]
+    [InlineData("x = { a = 1, a = 2 }")]
+    [InlineData("x = 1 y = 2")]
+    [InlineData("x = '''five'''''' ")]
+    [InlineData("[a.]")]
+    public void The_toml_reader_refuses_what_toml_refuses(string text) =>
+        Assert.Throws<FormatException>(() => MiniToml.Parse(text));
+
+    [Fact]
+    public void The_toml_reader_reads_the_forms_the_examples_use()
+    {
+        var t = MiniToml.Parse("""
+            # a comment
+            [mcp_servers.unifi]
+            url = "http://127.0.0.1:5199/mcp" # trailing comment
+            http_headers = { "Tailscale-User-Login" = "me" }
+            http_headers_helper = '''printf '{"a":"%s"}' "$x"'''
+            [mcp_servers.unifi.tools.call_read_operation]
+            output_token_limit = 10_000
+            enabled = true
+            """);
+        var server = Table(t, "mcp_servers.unifi");
+        Assert.Equal("http://127.0.0.1:5199/mcp", server["url"]);
+        Assert.Equal("me", ((Dictionary<string, object>)server["http_headers"])["Tailscale-User-Login"]);
+        Assert.Equal("""printf '{"a":"%s"}' "$x" """.TrimEnd(), server["http_headers_helper"]);
+        Assert.Equal(10000L, Table(t, "mcp_servers.unifi.tools.call_read_operation")["output_token_limit"]);
+        Assert.Equal("it's", MiniToml.ParseLine("x = '''it's'''").Value);
+        Assert.Equal("a\"bé", MiniToml.ParseLine("x = \"a\\\"b\\u00e9\"").Value);
+
+        static Dictionary<string, object> Table(Dictionary<string, Dictionary<string, object>> all, string name) => all[name];
+    }
+
     // ---- The Unraid template --------------------------------------------------------------------------------------------
 
     private static XElement Template() => XDocument.Load(Path.Combine(Root, "unraid", "unifi-mcp.xml")).Root!;

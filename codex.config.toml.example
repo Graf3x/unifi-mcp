@@ -1,0 +1,28 @@
+# unifi-mcp for Codex: the CLI, the IDE extension and the Codex app all read ~/.codex/config.toml.
+# Copy the [mcp_servers.unifi] table into it and keep the one url line for your route. Checked against Codex 0.174.0.
+# Codex reads only, for now: the server refuses its writes (see the README's Codex section).
+
+[mcp_servers.unifi]
+# The connector (guides 2 and 3). Codex opens the sign-in page; `codex mcp login unifi` signs in again.
+url = "https://unifi.example.com/mcp"
+
+# Or the tailnet (guide 3, step 4), which needs no sign-in:
+# url = "https://<machine>.<tailnet>.ts.net:7420/mcp"
+
+# Or this machine (guide 1), with a name from MCP_ALLOWED_LOGINS in the header:
+# url = "http://127.0.0.1:5199/mcp"
+# http_headers = { "Tailscale-User-Login" = "me" }
+
+# Or a token (guide 4's LAN listener, or MCP_ACCESS_TOKEN on the connector's address), read from the environment
+# variable UNIFI_MCP_TOKEN. Codex then doesn't try to sign in.
+# url = "http://192.168.1.20:7420/mcp"
+# bearer_token_env_var = "UNIFI_MCP_TOKEN"
+
+# Or, where the IDE extension or the app can't see that variable, a command that prints the header from a file only you
+# can read (chmod 600). Leave bearer_token_env_var out with it. macOS and Linux; on Windows, point it at a script.
+# http_headers_helper = '''printf '{"Authorization":"Bearer %s"}' "$(cat "$HOME/.config/unifi-mcp/token")"'''
+
+# Codex cuts each tool's answer to a budget its model sets. The server sends at most 40,000 characters, about 10,000
+# tokens; this lets call_read_operation's longest answers through whole.
+[mcp_servers.unifi.tools.call_read_operation]
+output_token_limit = 10000

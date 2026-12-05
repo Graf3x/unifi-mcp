@@ -35,6 +35,8 @@ public sealed partial class SetupPageTests
         Assert.Equal("http://<server-ip>:7420/mcp", lan.GetProperty("copy")[0].GetProperty("value").GetString());
         Assert.Contains("/plugin install unifi-token@unifi-mcp", page); // a form keeps the token out of shell history
         Assert.DoesNotContain(LanToken, lan.GetRawText());
+        // Codex names the variable that holds the token, never the token.
+        Assert.Contains("codex mcp add unifi --url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", page);
     }
 
     [Fact]
@@ -58,6 +60,8 @@ public sealed partial class SetupPageTests
         Assert.Contains("data-check=\"lan\"", page);
         Assert.Contains("bank-ports wide", page);
         Assert.Contains("Claude Code over the LAN", page);
+        Assert.Contains("<h3>Over the LAN</h3>", Codex(page));
+        Assert.Contains("--url http://&lt;server-ip&gt;:7420/mcp --bearer-token-env-var UNIFI_MCP_TOKEN", Codex(page));
     }
 
     [Fact]
