@@ -46,6 +46,9 @@ follow [Semantic Versioning](https://semver.org/).
   its own tool.
 - The setup page's footer names the API document the tool list was built on and, once the console has moved on, the one
   it fits now, with a reminder that a restart picks up the write tools. It used to name only the startup document.
+- The README says the public listener trusts its ingress's forwarded and caller headers, so it must stay a unix socket
+  only the tunnel container mounts, or a loopback TCP address, never one the LAN can reach; and that Funnel must be the
+  HTTP form (`tailscale funnel --bg unix:...`), since a TCP forward passes a client's own headers through.
 
 ### Fixed
 

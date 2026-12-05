@@ -334,7 +334,10 @@ It offers to turn on HTTPS and Funnel for your tailnet if they are off, and prin
 `https://<machine>.<tailnet>.ts.net`. Point Funnel at `run-public/public.sock` and nothing else. Never at
 `run/mcp.sock`: that socket lets in whoever names an allowed Tailscale login, and from the internet anyone can name one.
 For the same reason, never turn Funnel on for a port where `tailscale serve` already serves `mcp.sock`; the setup page
-fails its tunnel check if the public address reaches that socket. Funnel has no edge in front of the server, and its
+fails its tunnel check if the public address reaches that socket. Use this HTTP form (`unix:` or an `http://` target),
+never a TCP or TLS-terminated TCP forward (`--tcp`, `--tls-terminated-tcp`): the server trusts the `X-Forwarded-Host`
+and `X-Forwarded-For` that tailscaled's HTTP proxy sets, and a TCP forward passes a client's own headers through
+unchanged. Funnel has no edge in front of the server, and its
 address names your machine and tailnet in public certificate logs; the
 [note on this route](docs/adr/0001-no-domain-route-for-claude-ai.md) weighs it against the Cloudflare tunnel. To turn
 it off: `sudo tailscale funnel reset`.
@@ -850,7 +853,7 @@ If such a typo is what stops the server starting, the warning is printed next to
 | `MCP_ALLOWED_LOGINS_FILE` | `/config/allowed-logins` | Read when `MCP_ALLOWED_LOGINS` is empty. |
 | `MCP_ALLOWED_GOOGLE_EMAILS_FILE` | `/config/allowed-google-emails` | Read when `MCP_ALLOWED_GOOGLE_EMAILS` is empty. |
 | `MCP_LISTEN` | `unix:/run/unifi-mcp/mcp.sock` | The tailnet listener. A TCP address is refused unless it is loopback and `MCP_ALLOW_LOOPBACK_TCP=true`. |
-| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. |
+| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. This listener trusts the forwarded and caller headers its ingress sets (`X-Forwarded-Host` and `X-Forwarded-For` under Funnel, `CF-Connecting-IP` behind Cloudflare), so only the tunnel may reach it: a unix socket only the tunnel container mounts, or a loopback TCP address. Never bind it to an address your LAN can reach, where anyone could send those headers themselves. |
 | `MCP_ALLOW_LOOPBACK_TCP` | `false` | Allows a loopback `MCP_LISTEN`, as in guide 1. |
 | `MCP_DATA_DIR` | `/data` | Where the connector keeps its sign-in store and keys. |
 | `MCP_LAN_LISTEN` | off | The token-only LAN listener: an IP address and a port, e.g. `http://0.0.0.0:7420`. Serves `/mcp` and `/healthz` over plain HTTP; needs `MCP_LAN_ACCESS_TOKEN`. `docker-compose.lan.yml` sets it. |
