@@ -10,6 +10,11 @@ public sealed class UnifiError(string message) : Exception(message);
 /// <summary>The owner has not supplied the API key or certificate pin yet.</summary>
 public sealed class UnifiNotConfigured(string message) : Exception(message);
 
+/// <summary>
+/// A request that was never sent: the caller's request ended (<c>untilSent</c>) while it waited for a turn at the console.
+/// </summary>
+public sealed class UnifiNotSent() : Exception("The request ended before this was sent to the console.");
+
 public sealed record UnifiResponse(int Status, string Body)
 {
     public bool Ok => Status is >= 200 and < 300;
@@ -46,11 +51,13 @@ public sealed class UnifiClient(Settings settings, ConsoleTransport transport)
     /// <summary>The Integration API's path for the console's version, from its root.</summary>
     public const string InfoPath = "/v1/info";
 
-    public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct)
+    /// <param name="untilSent">Stops the request while it waits for its turn, up to the moment it goes to the console
+    /// (<see cref="UnifiNotSent"/>); once sent it has no effect. See <see cref="ConsoleTransport.SendAsync"/>.</param>
+    public async Task<UnifiResponse> SendAsync(HttpMethod method, string path, string? body, CancellationToken ct, CancellationToken untilSent = default)
     {
         if (method != HttpMethod.Get && !settings.AllowWrites)
             throw new UnifiError("Writes are disabled (UNIFI_ALLOW_WRITES is not true), so nothing was sent.");
-        var response = await transport.SendAsync(method, ApiRoot + path, body, ct);
+        var response = await transport.SendAsync(method, ApiRoot + path, body, ct, untilSent);
         if (method == HttpMethod.Get && path == InfoPath) InfoAnswered?.Invoke(response);
         return response;
     }

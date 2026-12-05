@@ -13,11 +13,12 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
 {
     [McpServerTool(Name = "getting_started", Title = "Getting started", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Start] Read this first: whether the server is configured, whether writes are on, conventions for siteId, filters and paging, and which tools to use. Makes no calls to the console.")]
-    public string GettingStarted()
+    public string GettingStarted(McpServer server)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# UniFi Network MCP").AppendLine();
         sb.AppendLine(StateLine()).AppendLine();
+        if (settings.AllowWrites) sb.AppendLine(FormLine(server)).AppendLine();
         sb.AppendLine("## Versions");
         foreach (var line in consoleVersion.Lines(consoleVersion.Last)) sb.AppendLine(line);
         sb.AppendLine();
@@ -110,6 +111,14 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
         var own = found.Name == op.ToolName ? "" : $" The console's API document calls it {op.ToolName}, its name before a rename.";
         return ToolText.Ok($"State: {state}. Run with: {how}.{own}\n\n{found.Describe()}");
     }
+
+    /// <summary>Whether this client can show the owner's confirmation form, so whether its writes can run at all.</summary>
+    private string FormLine(McpServer server) =>
+        WriteApproval.CanAsk(server)
+            ? "This client can show the owner's confirmation form: each write asks the owner there, and only their ticked approve sends it."
+            : settings.AllowConfirmFallback
+                ? "This client cannot show the owner's confirmation form (it does not declare form elicitation). The owner turned on the confirm fallback, so a write runs when called with confirm set to the tool's own name: show the owner the preview and wait for their yes first."
+                : "This client cannot show the owner's confirmation form (it does not declare form elicitation), so every write is refused here.";
 
     private string StateLine()
     {

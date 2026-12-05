@@ -11,8 +11,9 @@ using ModelContextProtocol.Protocol;
 namespace UnifiMcp.Tests;
 
 /// <summary>
-/// How a write is approved: a client that can show a form asks the owner and ignores <c>confirm</c>. Any other client is
-/// refused, unless the owner turned on the confirm fallback; then <c>confirm</c> set to the tool's own name runs it.
+/// How a write is approved: a client that can show a form asks the owner and ignores <c>confirm</c>, and only an accept
+/// with <c>approve</c> set to true sends the change, on either path (a 2026-07-28 request, or a session). Any other client
+/// is refused, unless the owner turned on the confirm fallback; then <c>confirm</c> set to the tool's own name runs it.
 /// </summary>
 public class WriteApprovalTests
 {
@@ -43,12 +44,96 @@ public class WriteApprovalTests
 
     private static int Posts(Harness h) => h.Unifi.Requests.Count(r => r.Method == "POST");
 
+    private const string ClientName = "form-client";
+
+    /// <summary>A client that can show a form, on the given path: "mrtr" (2026-07-28) or "elicit" (2025-06-18, a session).</summary>
+    private static Task<McpClient> ConnectOnAsync(Harness h, string path, Func<ElicitRequestParams, ElicitResult> answer, string? protocolVersion = null) =>
+        h.ConnectAsync(answer: answer, name: ClientName, protocolVersion: protocolVersion ?? (path == "elicit" ? "2025-06-18" : null),
+            capabilities: new ClientCapabilities { Elicitation = new ElicitationCapability { Form = new FormElicitationCapability() } });
+
+    public static TheoryData<string> Paths => ["mrtr", "elicit"];
+
+    [Theory]
+    [MemberData(nameof(Paths))]
+    public async Task On_either_path_a_ticked_approve_sends_the_write_once(string path)
+    {
+        await using var h = await StartAsync();
+        var asked = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ => { asked++; return Harness.Owner("accept"); });
+
+        var (text, isError) = await CallAsync(mcp, Body(confirm: "not-the-tool"));
+
+        Assert.False(isError, text);
+        Assert.Equal(1, asked);
+        Assert.Equal(1, Posts(h));
+        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by form via {path}, client {ClientName} 9.9.9)", h.Logs.Lines);
+    }
+
+    /// <summary>Answers that must send nothing: what a client sends when it answers a form by itself, and the owner's no.</summary>
+    public static TheoryData<string, string> BadAnswers()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var path in new[] { "mrtr", "elicit" })
+            foreach (var answer in new[] { "accept, no content", "accept {}", "accept approve \"true\"", "accept approve false", "accept approve 1", "accept other field", "decline", "cancel" })
+                data.Add(path, answer);
+        return data;
+    }
+
+    private static ElicitResult Bad(string answer)
+    {
+        Dictionary<string, JsonElement> Content(string json) => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)!;
+        return answer switch
+        {
+            "accept, no content" => new() { Action = "accept" },
+            "accept {}" => new() { Action = "accept", Content = Content("{}") },
+            "accept approve \"true\"" => new() { Action = "accept", Content = Content("""{"approve":"true"}""") },
+            "accept approve false" => new() { Action = "accept", Content = Content("""{"approve":false}""") },
+            "accept approve 1" => new() { Action = "accept", Content = Content("""{"approve":1}""") },
+            "accept other field" => new() { Action = "accept", Content = Content("""{"approved":true}""") },
+            "decline" => new() { Action = "decline", Content = Content("""{"approve":true}""") }, // a no is a no, whatever it carries
+            _ => new() { Action = "cancel" },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(BadAnswers))]
+    public async Task An_answer_without_approve_set_to_true_sends_nothing(string path, string answer)
+    {
+        await using var h = await StartAsync();
+        var asked = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ => { asked++; return Bad(answer); });
+
+        var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
+
+        Assert.False(isError, text);
+        Assert.Equal(1, asked); // answered once, and not asked again
+        Assert.Contains("nothing was sent", text, StringComparison.OrdinalIgnoreCase);
+        var accepted = answer.StartsWith("accept", StringComparison.Ordinal);
+        if (accepted)
+        {
+            // Not a no: the form came back without approve ticked, so the model asks the owner rather than giving up.
+            Assert.Contains("The form came back without Approve ticked, so nothing was sent", text);
+            Assert.Contains("Ask the owner whether to try again", text);
+            Assert.DoesNotContain("declined", text);
+        }
+        else
+        {
+            Assert.Contains("The owner declined this change", text);
+            Assert.Contains("Do not retry", text);
+        }
+        Assert.Equal(0, Changes(h));
+        var audited = accepted ? "not approved: accepted without approve set to true"
+            : answer == "decline" ? "declined by form" : "cancelled on form";
+        Assert.Contains($"{Harness.Login} {Tool} {audited} (via {path}, client {ClientName} 9.9.9)", h.Logs.Lines);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("(approved by", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_client_that_can_show_a_form_asks_the_owner_and_runs_on_accept()
     {
         await using var h = await StartAsync();
         var asked = new List<ElicitRequestParams>();
-        await using var mcp = await h.ConnectAsync(elicit: p => { asked.Add(p); return "accept"; });
+        await using var mcp = await h.ConnectAsync(elicit: p => { asked.Add(p); return "accept"; }, name: ClientName);
 
         var (text, isError) = await CallAsync(mcp, Body());
 
@@ -57,9 +142,12 @@ public class WriteApprovalTests
         var form = Assert.Single(asked);
         Assert.Contains($"POST {PostPath}", form.Message); // the path that will be sent, with the site resolved
         Assert.Contains("x.test", form.Message);
-        Assert.Empty(form.RequestedSchema!.Properties); // Accept or Decline, nothing to fill in
+        // One field, approve, that the owner must tick: required, with no default.
+        var approve = Assert.IsType<ElicitRequestParams.BooleanSchema>(Assert.Single(form.RequestedSchema!.Properties, p => p.Key == "approve").Value);
+        Assert.Null(approve.Default);
+        Assert.Equal(["approve"], form.RequestedSchema.Required);
         Assert.Equal(1, Posts(h));
-        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by form)", h.Logs.Lines);
+        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by form via mrtr, client {ClientName} 9.9.9)", h.Logs.Lines);
     }
 
     [Theory]
@@ -68,7 +156,7 @@ public class WriteApprovalTests
     public async Task The_owner_saying_no_sends_nothing_even_with_confirm_set(string action, string audited)
     {
         await using var h = await StartAsync();
-        await using var mcp = await h.ConnectAsync(elicit: _ => action);
+        await using var mcp = await h.ConnectAsync(elicit: _ => action, name: ClientName);
 
         var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
 
@@ -77,7 +165,7 @@ public class WriteApprovalTests
         Assert.Contains("Nothing was sent", text);
         Assert.Contains("Do not retry", text);
         Assert.Equal(0, Posts(h));
-        Assert.Contains($"{Harness.Login} {Tool} {audited}", h.Logs.Lines);
+        Assert.Contains($"{Harness.Login} {Tool} {audited} (via mrtr, client {ClientName} 9.9.9)", h.Logs.Lines);
     }
 
     [Fact]
@@ -206,15 +294,17 @@ public class WriteApprovalTests
         Assert.Equal(0, asked);
     }
 
-    public static TheoryData<string> NoForm => ["older revision", "url elicitation only", "no elicitation"];
+    /// <summary>Clients that cannot show a form, on a 2026-07-28 request and on a session: URL-only gets no form either.</summary>
+    public static TheoryData<string> NoForm => ["url elicitation only", "no elicitation", "url elicitation only, session", "no elicitation, session"];
 
-    private static Task<McpClient> ConnectWithoutFormAsync(Harness h, string client, Action asked) => client switch
+    private static Task<McpClient> ConnectWithoutFormAsync(Harness h, string client, Action asked)
     {
-        "older revision" => h.ConnectAsync(elicit: _ => { asked(); return "accept"; }, protocolVersion: "2025-11-25"),
-        "url elicitation only" => h.ConnectAsync(elicit: _ => { asked(); return "accept"; },
-            capabilities: new ClientCapabilities { Elicitation = new ElicitationCapability { Url = new UrlElicitationCapability() } }),
-        _ => h.ConnectAsync(),
-    };
+        var version = client.EndsWith(", session", StringComparison.Ordinal) ? "2025-06-18" : null;
+        return client.StartsWith("url", StringComparison.Ordinal)
+            ? h.ConnectAsync(elicit: _ => { asked(); return "accept"; }, protocolVersion: version, name: ClientName,
+                capabilities: new ClientCapabilities { Elicitation = new ElicitationCapability { Url = new UrlElicitationCapability() } })
+            : h.ConnectAsync(protocolVersion: version, name: ClientName);
+    }
 
     [Theory]
     [MemberData(nameof(NoForm))]
@@ -236,16 +326,40 @@ public class WriteApprovalTests
             Assert.Contains("confirmation form", text);
             Assert.Contains("UNIFI_ALLOW_CONFIRM_FALLBACK", text); // how the owner can allow it, if they choose to
         }
-        Assert.Contains($"{Harness.Login} {Tool} refused: the client cannot show a form", h.Logs.Lines);
+        var path = client.EndsWith(", session", StringComparison.Ordinal) ? "elicit" : "mrtr";
+        Assert.Contains($"{Harness.Login} {Tool} refused: the client cannot show a form (via {path}, client {ClientName} 9.9.9)", h.Logs.Lines);
         Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("approved by confirm argument", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task With_the_fallback_on_a_client_on_an_older_revision_falls_back_to_confirm()
+    // Before sessions, an older-revision client that declares form elicitation could not be shown the form and fell back
+    // to confirm. Now it gets the form, so confirm is ignored, and an accept that does not tick approve sends nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_client_on_an_older_revision_that_declares_forms_is_asked_and_an_accept_without_approve_sends_nothing(bool confirmFallback)
+    {
+        await using var h = await StartAsync(confirmFallback: confirmFallback);
+        var asked = 0;
+        await using var mcp = await h.ConnectAsync(answer: _ => { asked++; return new ElicitResult { Action = "accept" }; },
+            protocolVersion: "2025-11-25", name: ClientName);
+
+        var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
+
+        Assert.False(isError, text);
+        Assert.Contains("The form came back without Approve ticked, so nothing was sent", text);
+        Assert.Equal(1, asked);
+        Assert.Equal(0, Changes(h));
+        Assert.Contains($"{Harness.Login} {Tool} not approved: accepted without approve set to true (via elicit, client {ClientName} 9.9.9)", h.Logs.Lines);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("approved by confirm argument", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("mrtr")]
+    [InlineData("elicit")]
+    public async Task With_the_fallback_on_a_client_without_form_elicitation_falls_back_to_confirm(string path)
     {
         await using var h = await StartAsync(confirmFallback: true);
-        var asked = 0;
-        await using var mcp = await h.ConnectAsync(elicit: _ => { asked++; return "accept"; }, protocolVersion: "2025-11-25");
+        await using var mcp = await h.ConnectAsync(protocolVersion: path == "elicit" ? "2025-06-18" : null, name: ClientName);
 
         var (preview, _) = await CallAsync(mcp, Body());
         Assert.Contains("Nothing was sent", preview);
@@ -253,9 +367,8 @@ public class WriteApprovalTests
 
         var (text, isError) = await CallAsync(mcp, Body(confirm: Tool));
         Assert.False(isError, text);
-        Assert.Equal(0, asked);
         Assert.Equal(1, Posts(h));
-        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by confirm argument)", h.Logs.Lines);
+        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by confirm argument via {path}, client {ClientName} 9.9.9)", h.Logs.Lines);
     }
 
     [Fact]
@@ -274,6 +387,25 @@ public class WriteApprovalTests
     }
 
     [Theory]
+    [InlineData("form, mrtr", false, "This client can show the owner's confirmation form")]
+    [InlineData("form, elicit", false, "This client can show the owner's confirmation form")]
+    [InlineData("no form, mrtr", false, "so every write is refused here")]
+    [InlineData("no form, elicit", false, "so every write is refused here")]
+    [InlineData("no form, elicit", true, "The owner turned on the confirm fallback")]
+    public async Task Getting_started_says_whether_this_client_can_show_the_form(string client, bool confirmFallback, string said)
+    {
+        await using var h = await StartAsync(confirmFallback: confirmFallback);
+        var path = client.EndsWith("elicit", StringComparison.Ordinal) ? "elicit" : "mrtr";
+        await using var mcp = client.StartsWith("form", StringComparison.Ordinal)
+            ? await ConnectOnAsync(h, path, _ => Harness.Owner("decline"))
+            : await h.ConnectAsync(protocolVersion: path == "elicit" ? "2025-06-18" : null);
+
+        var (text, _) = await CallAsync(mcp, [], tool: "getting_started");
+
+        Assert.Contains(said, text);
+    }
+
+    [Theory]
     [InlineData("no answer")]
     [InlineData("cancelled")]
     public async Task An_approved_write_that_got_no_answer_keeps_its_approval_on_record(string status)
@@ -281,12 +413,12 @@ public class WriteApprovalTests
         await using var h = await StartAsync();
         h.Unifi.ThrowOn = "POST";
         h.Unifi.Throw = status == "cancelled" ? new OperationCanceledException() : new HttpRequestException("console down");
-        await using var mcp = await h.ConnectAsync(elicit: _ => "accept");
+        await using var mcp = await h.ConnectAsync(elicit: _ => "accept", name: ClientName);
 
         try { await CallAsync(mcp, Body()); }
         catch (McpException) { } // a cancelled call has no tool result
 
-        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> {status} (approved by form)", h.Logs.Lines);
+        Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> {status} (approved by form via mrtr, client {ClientName} 9.9.9)", h.Logs.Lines);
     }
 
     // --- an answer the server must not take at its word ---------------------------------------------------------------
@@ -383,13 +515,88 @@ public class WriteApprovalTests
         Assert.Equal(1, Posts(h));
     }
 
+    /// <summary>
+    /// A clock whose time can jump while its timers stay where they are: an answer that arrives after the form lapsed but
+    /// before the wait on it is cancelled, as one can in the moment between the two.
+    /// </summary>
+    private sealed class JumpingClock : TimeProvider
+    {
+        private readonly FakeTimeProvider _timers = new(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        public TimeSpan Jumped { get; set; }
+        public override long TimestampFrequency => _timers.TimestampFrequency;
+        public override long GetTimestamp() => _timers.GetTimestamp() + (long)(Jumped.TotalSeconds * _timers.TimestampFrequency);
+        public override DateTimeOffset GetUtcNow() => _timers.GetUtcNow() + Jumped;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _timers.CreateTimer(callback, state, dueTime, period);
+    }
+
+    public static TheoryData<string, string> LateNos()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var path in new[] { "mrtr", "elicit" })
+            foreach (var answer in new[] { "decline", "cancel", "accept {}" })
+                data.Add(path, answer);
+        return data;
+    }
+
+    // A no sends nothing, so it is taken however late it comes: the owner is not shown the form again for it.
+    [Theory]
+    [MemberData(nameof(LateNos))]
+    public async Task A_late_no_is_taken_as_a_no_and_the_form_is_not_shown_again(string path, string answer)
+    {
+        var clock = new JumpingClock();
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(clock));
+        var forms = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ =>
+        {
+            if (forms++ == 0) clock.Jumped = WriteApproval.Lifetime + TimeSpan.FromSeconds(1);
+            return Bad(answer);
+        });
+
+        var (text, isError) = await CallAsync(mcp, Body());
+
+        Assert.False(isError, text);
+        Assert.Equal(1, forms);
+        Assert.Equal(0, Changes(h));
+        Assert.Contains(answer == "accept {}" ? "The form came back without Approve ticked" : "The owner declined this change", text);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("asked again", StringComparison.Ordinal));
+    }
+
+    // An approval must come within the form's lifetime. On a session it ends the call, sending nothing, even when it
+    // arrives before the wait on the form was cancelled; over MRTR the owner is asked again, and only that answer runs.
+    [Theory]
+    [InlineData("elicit", 1, 0)]
+    [InlineData("mrtr", 2, 1)]
+    public async Task A_late_approval_is_never_run(string path, int shown, int sent)
+    {
+        var clock = new JumpingClock();
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(clock));
+        var forms = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ =>
+        {
+            if (forms++ == 0) clock.Jumped += WriteApproval.Lifetime + TimeSpan.FromSeconds(1);
+            return Harness.Owner("accept");
+        });
+
+        var (text, isError) = await CallAsync(mcp, Body());
+
+        Assert.Equal(shown, forms);
+        Assert.Equal(sent, Posts(h));
+        Assert.Equal(sent == 0, isError);
+        if (sent == 0)
+        {
+            Assert.Contains("the owner's form was not answered within 10 minutes", text);
+            Assert.Contains($"{Harness.Login} {Tool} not sent: no answer to its form in time (via elicit, client {ClientName} 9.9.9)", h.Logs.Lines);
+        }
+    }
+
     [Fact]
     public async Task An_unreadable_answer_is_asked_again_not_an_error()
     {
         await using var h = await StartAsync();
         var forms = 0;
         await using var mcp = await h.ConnectAsync(elicit: _ => { forms++; return "accept"; },
-            through: inner => new FirstAnswer(p => p["inputResponses"]!["approve"] = 42, inner));
+            through: inner => new FirstAnswer(p => p["inputResponses"]![WriteApproval.InputKey] = 42, inner));
 
         var (text, isError) = await CallAsync(mcp, Body());
 
@@ -402,37 +609,49 @@ public class WriteApprovalTests
 
     private static readonly IDataProtector Protector = new EphemeralDataProtectionProvider().CreateProtector("test");
 
+    /// <summary>The owner on the tailnet, shown the form over MRTR (no session).</summary>
+    private static readonly WriteApproval.Holder Me = new("mrtr", "", "tailnet:" + Harness.Login, Harness.Login);
+
     private static Dictionary<string, JsonElement> Json(string body) => new() { ["body"] = JsonDocument.Parse(body).RootElement };
 
     [Fact]
     public void A_token_opens_for_the_same_tool_request_arguments_and_owner_within_ten_minutes()
     {
         var time = new FakeTimeProvider();
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Me);
         time.Advance(TimeSpan.FromMinutes(9));
 
-        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Harness.Login));
+        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"A_RECORD"}"""), Me));
         // The confirm argument is not part of what was approved.
         var withConfirm = Json("""{"type":"A_RECORD"}""");
         withConfirm["confirm"] = JsonDocument.Parse("\"x\"").RootElement;
-        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, withConfirm, Harness.Login));
+        Assert.NotNull(WriteApproval.Open(Protector, time, token, Tool, PostPath, withConfirm, Me));
     }
 
     [Fact]
-    public void A_token_does_not_open_for_another_request_arguments_tool_or_owner_or_late()
+    public void A_token_does_not_open_for_another_request_arguments_tool_owner_listener_path_or_session_or_late()
     {
         var time = new FakeTimeProvider();
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
 
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"CNAME"}"""), Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath + "/other", args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, "delete_dns_policy", PostPath, args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, "someone@example.test"));
-        Assert.Null(WriteApproval.Open(Protector, time, "not-a-token", Tool, PostPath, args, Harness.Login));
-        Assert.Null(WriteApproval.Open(Protector, time, null, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, Json("""{"type":"CNAME"}"""), Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath + "/other", args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, "delete_dns_policy", PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Login = "someone@example.test" }));
+        // The same email on another listener, the same caller on a session, or on another session.
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Binding = "public:google-subject" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me with { Via = "elicit" }));
+        var onSession = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" });
+        Assert.NotNull(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me with { Via = "elicit", Session = "s1" }));
+        Assert.Null(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me with { Via = "elicit", Session = "s2" }));
+        Assert.Null(WriteApproval.Open(Protector, time, onSession, Tool, PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, "not-a-token", Tool, PostPath, args, Me));
+        Assert.Null(WriteApproval.Open(Protector, time, null, Tool, PostPath, args, Me));
         time.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me));
     }
 
     [Fact]
@@ -440,13 +659,13 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider();
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
-        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
+        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
 
         Assert.True(WriteApproval.Spend(opened, time));
         Assert.False(WriteApproval.Spend(opened, time));
-        var again = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login),
-            Tool, PostPath, args, Harness.Login)!;
+        var again = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me),
+            Tool, PostPath, args, Me)!;
         Assert.NotEqual(opened, again);
         Assert.True(WriteApproval.Spend(again, time));
     }
@@ -456,14 +675,14 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
         time.Advance(WriteApproval.Lifetime);
-        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var opened = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
         Assert.True(WriteApproval.Spend(opened, time));
         Assert.False(WriteApproval.Spend(opened, time));
 
         time.Advance(TimeSpan.FromTicks(1));
-        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login));
+        Assert.Null(WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me));
     }
 
     /// <summary>A clock that notes whether the spent set was locked when it was read.</summary>
@@ -499,16 +718,16 @@ public class WriteApprovalTests
         var start = new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
         var clock = new SettableClock(start);
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login)!, clock));
+        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me)!, clock));
 
         // Well past expiry another call spends its own token, which cleans up; then the clock is set back.
         clock.Now = start + WriteApproval.Lifetime + TimeSpan.FromMinutes(5);
-        var later = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, later, Tool, PostPath, args, Harness.Login)!, clock));
+        var later = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, later, Tool, PostPath, args, Me)!, clock));
         clock.Now = start + TimeSpan.FromMinutes(1);
 
-        var reopened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login);
+        var reopened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me);
         if (reopened is not null) Assert.False(WriteApproval.Spend(reopened, clock));
     }
 
@@ -518,12 +737,12 @@ public class WriteApprovalTests
         var start = new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
         var clock = new SettableClock(start + TimeSpan.FromHours(1));
         var args = Json("""{"type":"A_RECORD"}""");
-        var ahead = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, ahead, Tool, PostPath, args, Harness.Login)!, clock));
+        var ahead = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        Assert.True(WriteApproval.Spend(WriteApproval.Open(Protector, clock, ahead, Tool, PostPath, args, Me)!, clock));
 
         clock.Now = start; // the clock is put right
-        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Harness.Login);
-        var opened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Harness.Login);
+        var token = WriteApproval.Seal(Protector, clock, Tool, PostPath, args, Me);
+        var opened = WriteApproval.Open(Protector, clock, token, Tool, PostPath, args, Me);
 
         Assert.NotNull(opened);
         Assert.True(WriteApproval.Spend(opened, clock));
@@ -534,8 +753,8 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var opened = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login),
-            Tool, PostPath, args, Harness.Login)!;
+        var opened = WriteApproval.Open(Protector, time, WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me),
+            Tool, PostPath, args, Me)!;
         var probe = new LockProbe(time);
 
         Assert.True(WriteApproval.Spend(opened, probe));
@@ -549,9 +768,9 @@ public class WriteApprovalTests
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 25, 8, 0, 0, TimeSpan.Zero));
         var args = Json("""{"type":"A_RECORD"}""");
-        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Harness.Login);
-        var first = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
-        var delayed = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Harness.Login)!;
+        var token = WriteApproval.Seal(Protector, time, Tool, PostPath, args, Me);
+        var first = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
+        var delayed = WriteApproval.Open(Protector, time, token, Tool, PostPath, args, Me)!;
         Assert.True(WriteApproval.Spend(first, time));
 
         time.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1)); // the second retry stalls until after expiry

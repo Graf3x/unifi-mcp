@@ -46,6 +46,9 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
         RequestContext<CallToolRequestParams> request, CancellationToken cancellationToken)
     {
         var body = args.TryGetValue("body", out var b) ? b.GetRawText() : null;
+        // The HTTP request this call came in on. A write whose request ends before it reaches the console is not sent:
+        // nobody would see its result (the SDK's token for the call may outlive the request on a session).
+        var requestEnded = request.Services?.GetService<IHttpContextAccessor>()?.HttpContext?.RequestAborted ?? CancellationToken.None;
         string? approval = null;
         string? path = null;
         try
@@ -59,18 +62,26 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
                                      + "this change in the UniFi app.");
             path = await BuildPathAsync(op, client, args, cancellationToken);
             if (op.IsWrite)
-                switch (WriteApproval.Decide(op, path, args, request))
+                switch (await WriteApproval.DecideAsync(op, path, args, request, cancellationToken))
                 {
                     case WriteApproval.Stop stop: return stop.Result;
                     case WriteApproval.Run run: approval = run.How; break;
                 }
-            var response = await client.SendAsync(op.Method, path, op.HasBody ? body : null, cancellationToken);
+            var response = await client.SendAsync(op.Method, path, op.HasBody ? body : null, cancellationToken,
+                op.IsWrite ? requestEnded : CancellationToken.None);
             Log(op, request, path, response.Status.ToString(System.Globalization.CultureInfo.InvariantCulture), approval);
             // Secrets in the answer are redacted before it leaves (Redaction), errors and echoed writes alike.
             if (!response.Ok) return ToolText.Error($"The console answered {response.Status} to {op.Method} {path.Split('?')[0]}: {Redaction.Error(response.Body)}");
             if (response.Body.Length == 0) return ToolText.Ok($"Done ({response.Status}, no content).");
             return Redaction.Answer(op, response.Body, client.Settings) is { } shown ? ToolText.Ok(shown)
                 : ToolText.Error($"The console answered {response.Status} to {op.Method} {path.Split('?')[0]}, but its answer was not JSON, so it is not shown.");
+        }
+        // An approved write whose request ended while it waited for its turn never reached the console.
+        catch (UnifiNotSent) when (approval is not null)
+        {
+            Log(op, request, path!, "not sent: its request had ended", approval);
+            return ToolText.Error($"Nothing was sent ({op.Method} {path!.Split('?')[0]}): the request that carried the owner's approval "
+                                  + "ended before the change reached the console. If the owner still wants it, call the tool again; they will be asked again.");
         }
         // An approved write that got no answer, or whose caller gave up waiting, may still have reached the console, so it
         // keeps its approval on record.
@@ -151,7 +162,8 @@ public static class Audit
 
     /// <summary>
     /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked" (it stopped to
-    /// ask the owner, see <see cref="WriteApproval"/>) or "failed" (it threw). A tool not marked read-only counts as a write.
+    /// ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
+    /// the call, so that call logs only its outcome. A tool not marked read-only counts as a write.
     /// </summary>
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> Calls(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
         async (request, ct) =>

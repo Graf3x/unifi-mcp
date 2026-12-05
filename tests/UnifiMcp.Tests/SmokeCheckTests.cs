@@ -1,7 +1,11 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace UnifiMcp.Tests;
 
@@ -19,6 +23,7 @@ public sealed class SmokeCheckTests
         public required WebApplication App { get; init; }
         public required string Dir { get; init; }
         public required string Address { get; init; }
+        public required Recorder Seen { get; init; }
 
         public async ValueTask DisposeAsync()
         {
@@ -35,9 +40,40 @@ public sealed class SmokeCheckTests
         var unifi = new FakeUnifi().WithSite();
         if (consoleAnswers) unifi.Route("GET", "/v1/info", """{"applicationVersion":"11.0.97"}""");
         var settings = Harness.NewSettings(dir) with { LanListen = $"http://127.0.0.1:{port}", LanAccessToken = Token };
-        var app = McpHost.Build(settings, unifi);
+        var seen = new Recorder();
+        var app = McpHost.Build(settings, unifi, b => b.Services.AddSingleton<IStartupFilter>(seen));
         await app.StartAsync();
-        return new Server { App = app, Dir = dir, Address = $"http://127.0.0.1:{port}" };
+        return new Server { App = app, Dir = dir, Address = $"http://127.0.0.1:{port}", Seen = seen };
+    }
+
+    /// <summary>Every request the server answered, in order: method, path, the session it carried and the one it opened.</summary>
+    private sealed class Recorder : IStartupFilter
+    {
+        public sealed record Exchange(string Method, string Path, string Session, string Opened, int Status);
+
+        public ConcurrentQueue<Exchange> Exchanges { get; } = new();
+
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, inner) =>
+            {
+                var session = context.Request.Headers["Mcp-Session-Id"].ToString();
+                await inner(context);
+                Exchanges.Enqueue(new(context.Request.Method, context.Request.Path.Value ?? "", session,
+                    context.Response.Headers["Mcp-Session-Id"].ToString(), context.Response.StatusCode));
+            });
+            next(app);
+        };
+    }
+
+    /// <summary>The initialize opened a session, and the check's last request ended it with DELETE, which the server took.</summary>
+    private static void AssertTheSessionWasEnded(Server server)
+    {
+        var seen = server.Seen.Exchanges.ToList();
+        var opened = seen.First(e => e.Opened.Length > 0).Opened; // the initialize's answer; later answers repeat it
+        var last = seen[^1];
+        Assert.Equal(("DELETE", "/mcp", opened, 200), (last.Method, last.Path, last.Session, last.Status));
+        Assert.Single(seen, e => e.Method == "DELETE");
     }
 
     private static int FreePort()
@@ -93,6 +129,7 @@ public sealed class SmokeCheckTests
         Assert.Contains("unifi_status", checks[3]);
         Assert.Contains("UniFi Network 11.0.97", checks[3]);
         Assert.Equal("smoke: passed", lines[^1]);
+        AssertTheSessionWasEnded(server);
     }
 
     [Fact]
@@ -139,6 +176,8 @@ public sealed class SmokeCheckTests
         var (code, lines) = Run(Token, server.Address);
         Assert.Equal(1, code);
         Assert.StartsWith("smoke: FAIL: unifi_status", lines.Single(l => l.Contains("unifi_status ->")));
+        // A failed check still ends the session it opened.
+        AssertTheSessionWasEnded(server);
     }
 
     [Fact]

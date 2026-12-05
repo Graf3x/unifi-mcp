@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
@@ -72,6 +73,13 @@ public static class ConnectorHosting
                     // Load (and cache) the signing key before validation, outside the handler's catch-all: a keyring
                     // that cannot unwrap it surfaces as a CryptographicException and a 503, not as "invalid token".
                     OnMessageReceived = ctx => ctx.HttpContext.RequestServices.GetRequiredService<ITokenIssuer>().GetSigningKeyAsync(ctx.HttpContext.RequestAborted),
+                    // A session opened with this token is bound to its subject on the public listener (SessionBinding).
+                    OnTokenValidated = ctx =>
+                    {
+                        if (ctx.Principal?.Identity is ClaimsIdentity identity && identity.FindFirst("sub")?.Value is { Length: > 0 } sub)
+                            identity.AddClaim(SessionBinding.Claim(Listener.Public, sub));
+                        return Task.CompletedTask;
+                    },
                 };
             })
             .AddMcp(o =>
