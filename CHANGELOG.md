@@ -33,7 +33,7 @@ follow [Semantic Versioning](https://semver.org/).
   copy it replaces, and an official copy against the mirror's copy of the same version. Re-running it for a community
   copy the mirror has changed takes the new bytes in for review.
 - `verify` refuses a removed enum value or a changed path parameter type between neighbouring documents, as it already
-  refused a removed operation, unless the manifest's new `removals` list gives the reason.
+  refused a removed operation, unless the manifest's new `removals` list gives the reason. `add` keeps the list as it is.
 - `tools/smoke-check.sh` checks a running server from outside: `/healthz` and the listener that answered, MCP
   `initialize`, `tools/list` and `unifi_status`, one line each, with the token taken from `SMOKE_TOKEN` (or a file
   named in `SMOKE_TOKEN_FILE`).

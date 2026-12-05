@@ -153,6 +153,7 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             Versions = Generator.Ordered(versions),
             Renames = manifest?.Renames ?? [],
             RedactionExceptions = manifest?.RedactionExceptions ?? [],
+            Removals = manifest?.Removals ?? [],
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         };
         next = next with { Generated = Generator.Lists(next, folder) };

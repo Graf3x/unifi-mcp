@@ -411,4 +411,38 @@ public sealed class IntakeTests : IDisposable
         Assert.Contains("1 of 3 prose texts changed", text);
         Assert.Equal(new DocumentFile(changed).Blob, Folder.ReadManifest()!.Documents.Single(d => d.Version == "10.0.5").Blob);
     }
+
+    // ---- What add keeps of the manifest ----------------------------------------------------------------------------
+
+    private static void DropVlanOnly(JsonObject d) =>
+        d["components"]!["schemas"]!["NetworkCreate"]!["properties"]!["purpose"]!["enum"] = new JsonArray("CORPORATE", "GUEST");
+
+    [Fact]
+    public async Task A_reviewed_removal_survives_an_unrelated_add()
+    {
+        // 10.0.5 dropped an enum value and the owner wrote down why; taking in 10.0.7 has nothing to do with it.
+        Directory.CreateDirectory(Folder.Directory);
+        var note = new RemovalNote("enum NetworkCreate.purpose: VLAN_ONLY", "10.0.5", "The console stopped offering it.");
+        var older = Put("10.0.3", Rich("10.0.3"), official: true);
+        var newer = Put("10.0.5", Rich("10.0.5", d => { DropVlanOnly(d); AddInfo(d); }), official: true);
+        Write(new DocumentManifest
+        {
+            Default = "10.0.5",
+            Documents = [older, newer],
+            Versions = new Dictionary<string, string> { ["10.0.3"] = "10.0.3", ["10.0.5"] = "10.0.5" },
+            Removals = [note],
+            Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
+        });
+
+        var (code, output) = await Add("10.0.7", Rich("10.0.7", d =>
+        {
+            DropVlanOnly(d);
+            AddInfo(d);
+            d["paths"]!["/v1/version"] = JsonNode.Parse("""{ "get": { "operationId": "getVersion", "responses": { "200": { "description": "ok" } } } }""");
+        }));
+
+        Assert.True(code == 0, output);
+        Assert.Equal([note], Folder.ReadManifest()!.Removals);
+        Assert.Empty(Verifier.Run(Folder));
+    }
 }
