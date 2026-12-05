@@ -37,7 +37,8 @@ follow [Semantic Versioning](https://semver.org/).
   is told the form came back without Approve ticked and to ask the owner whether to try again, not that the owner
   declined. Clients show it as a checkbox, Claude's included.
 - A form approved after the call that showed it has ended (the client left, a proxy cut the stream) sends nothing; the
-  audit log says the request was gone. A held stream (the form's, and a session's GET stream) gets an SSE comment
+  audit log says the request was gone. So does an approved write whose call ends while it waits for a turn at the
+  console. A held stream (the form's, and a session's GET stream) gets an SSE comment
   every 25 seconds, inside Cloudflare's idle cut.
 - The audit line says which way the form went (`via mrtr` or `via elicit`) and the client's name and version, on the
   confirm fallback and refusals too, e.g. `(approved by form via elicit, client codex 0.174.0)`.

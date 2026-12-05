@@ -64,7 +64,11 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   would see a failed call and might retry, so the owner could approve the same change twice. `WriteApproval` checks
   that the `tools/call` request is still there (through `IHttpContextAccessor`; the SDK calls the tool again on that
   request's flow). If it has ended or been aborted, nothing is sent, and the audit log says
-  `not sent: approved by form after its request was gone`.
+  `not sent: approved by form after its request was gone`. An approved write can still wait up to 30 seconds for a turn
+  at the console (`ConsoleTransport.MaxInFlight` requests at once, from every call), so the request's `RequestAborted`
+  is linked into that wait and checked once more just before the write goes out. A request that ends in that time sends
+  nothing, and the audit line says `-> not sent: its request had ended`. Once the console has the write, a later cut
+  cannot take it back: the write stands, and the audit line has the console's status.
 
 ## What it costs
 

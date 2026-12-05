@@ -21,6 +21,8 @@ public sealed class FakeUnifi : HttpMessageHandler
     public Exception? Throw { get; set; }
     /// <summary>Only requests with this method throw <see cref="Throw"/>; any method when null.</summary>
     public string? ThrowOn { get; set; }
+    /// <summary>A task a request waits for once it is recorded, before it is answered; null answers at once.</summary>
+    public Func<Seen, Task?>? Hold { get; set; }
 
     public FakeUnifi Route(string method, string path, string json, int status = 200)
     {
@@ -39,7 +41,9 @@ public sealed class FakeUnifi : HttpMessageHandler
         var key = req.Headers.TryGetValues("X-API-Key", out var v) ? v.Single() : null;
         var uri = req.RequestUri!;
         var full = uri.PathAndQuery.StartsWith(Prefix, StringComparison.Ordinal) ? uri.PathAndQuery[Prefix.Length..] : uri.PathAndQuery;
-        Requests.Add(new(req.Method.Method, full, body, key, uri.Scheme, uri.Host));
+        var seen = new Seen(req.Method.Method, full, body, key, uri.Scheme, uri.Host);
+        lock (Requests) Requests.Add(seen);
+        if (Hold?.Invoke(seen) is { } hold) await hold.WaitAsync(ct);
         if (Throw is not null && (ThrowOn is null || ThrowOn == req.Method.Method)) throw Throw;
         var path = full.Split('?')[0];
         var hit = _routes.TryGetValue($"{req.Method.Method} {full}", out var r) || _routes.TryGetValue($"{req.Method.Method} {path}", out r);

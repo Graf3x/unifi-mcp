@@ -189,6 +189,54 @@ public class SessionTests
         Assert.Contains($"{Harness.Login} {Tool} POST {PostPath} -> 201 (approved by form via elicit, client raw 1)", h.Logs.Lines);
     }
 
+    // An approved write waits for a turn at the console (ConsoleTransport.MaxInFlight at once, from every call). If the
+    // request that carried the approval ends while it waits, nothing is sent: nobody would see the result, and the model
+    // could retry a change the owner approved once.
+    [Fact]
+    public async Task An_approved_write_whose_request_ends_while_it_waits_for_the_console_is_not_sent()
+    {
+        await using var h = await StartAsync();
+        var busyPath = $"/v1/sites/{Harness.SiteId}/devices";
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.Unifi.Hold = r => r.Path == busyPath ? gate.Task : null;
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+
+        // The site named by its id is looked up once, with the form, so the approved write needs the console only to send.
+        var body = Body();
+        body["siteId"] = Harness.SiteId;
+        var args = JsonSerializer.Serialize(body);
+        using var call = Raw.Post($$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"{{{Tool}}}","arguments":{{{args}}}}}""", Harness.Login, sessionId);
+        using var cut = new CancellationTokenSource();
+        var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cut.Token);
+        var request = await Raw.ReadElicitationAsync(response, cut.Token);
+
+        // Other calls take every turn at the console while the owner reads the form.
+        var client = h.App.Services.GetRequiredService<UnifiClient>();
+        var busy = Enumerable.Range(0, ConsoleTransport.MaxInFlight)
+            .Select(_ => client.SendAsync(HttpMethod.Get, busyPath, null, CancellationToken.None)).ToList();
+        for (var i = 0; i < 100 && h.Unifi.Requests.Count(r => r.Path == busyPath) < ConsoleTransport.MaxInFlight; i++) await Task.Delay(20);
+        Assert.Equal(ConsoleTransport.MaxInFlight, h.Unifi.Requests.Count(r => r.Path == busyPath));
+
+        // The owner approves while the stream is open, so the write goes to wait for a turn.
+        var id = request.GetProperty("id").GetRawText();
+        using var answer = Raw.Post($$$$"""{"jsonrpc":"2.0","id":{{{{id}}}},"result":{"action":"accept","content":{"approve":true}}}""", Harness.Login, sessionId);
+        Assert.Equal(HttpStatusCode.Accepted, (await h.Http.SendAsync(answer)).StatusCode);
+        await Task.Delay(500);
+        Assert.Equal(0, Posts(h));
+
+        // The proxy cuts the stream while the write waits; then the console frees its turns.
+        await cut.CancelAsync();
+        response.Dispose();
+        await Task.Delay(200);
+        gate.SetResult();
+        await Task.WhenAll(busy);
+
+        var notSent = $"{Harness.Login} {Tool} POST {PostPath} -> not sent: its request had ended (approved by form via elicit, client raw 1)";
+        for (var i = 0; i < 100 && !h.Logs.Lines.Contains(notSent) && Posts(h) == 0; i++) await Task.Delay(50);
+        Assert.Equal(0, Posts(h));
+        Assert.True(h.Logs.Lines.Contains(notSent), string.Join(" | ", h.Logs.Lines.Where(l => l.Contains(Tool, StringComparison.Ordinal))));
+    }
+
     // Without the keep-alive the SDK writes nothing on the held stream while the owner reads the form.
     [Fact]
     public async Task Without_the_keep_alive_nothing_is_written_on_the_held_stream_while_the_form_is_open()
