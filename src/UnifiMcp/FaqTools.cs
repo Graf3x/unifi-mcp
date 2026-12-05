@@ -75,6 +75,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             return;
         }
         var shown = nets.All ?? [];
+        var read = nets.Read;
+        // Each client is on one network, ranked as dhcp_reservation_faq ranks them, so an address in one network's
+        // additional subnet and another's primary one is listed and counted once.
+        var homes = clients.Select(c => (Client: c, Home: Home(Ip(c), read).Net)).ToList();
         if (network is not null && shown.Count == 0)
             a.Line(nets.Listed ? $"No network matches '{network}'." : $"No network listed matches '{network}', but {nets.Gap}, so it may be one of the others.").Line();
         foreach (var n in shown)
@@ -84,14 +88,13 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line("Its details could not be read, so which clients are on it could not be checked.").Line();
                 continue;
             }
-            var members = clients.Where(c => InSubnet(Ip(c), n)).ToList();
+            var members = homes.Where(c => ReferenceEquals(c.Home, n)).Select(c => c.Client).ToList();
             a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
             a.Line(ClientTable(members, devices));
         }
 
         if (network is not null) return;
-        var read = nets.Read;
-        var unmatched = clients.Where(c => !read.Any(n => InSubnet(Ip(c), n))).ToList();
+        var unmatched = homes.Where(c => c.Home is null).Select(c => c.Client).ToList();
         if (unmatched.Count == 0) return;
         a.Line(nets.Complete
             ? "## No matching network (VPN, or outside every known subnet)"
@@ -159,9 +162,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         a.Line($"## Client\n{TextOrNull(matches[0], "name")}: current IP {ip ?? "unknown"}, MAC {TextOrNull(matches[0], "macAddress") ?? "?"}").Line();
 
         var nets = await NetworksAsync(a, id, ct);
-        // A network the address is in by its primary subnet comes before one it is in by an additional subnet.
-        var (net, match) = nets.Read.Select(n => (n, MatchSubnet(ip, n))).Where(m => m.Item2 != Match.None)
-            .OrderByDescending(m => m.Item2).FirstOrDefault();
+        var (net, match) = Home(ip, nets.Read);
         a.Line("## Network");
         if (net is not null) a.Line(DescribePool(net, ip, match)).Line();
         else if (nets.Complete) a.Line("The client's address is in no known subnet.").Line();
@@ -311,7 +312,12 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             return new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "", TextOrNull(c, "type") ?? "?", via is null ? "" : devices.GetValueOrDefault(via, via) };
         }));
 
-    private static bool InSubnet(string? ip, Net net) => MatchSubnet(ip, net) != Match.None;
+    /// <summary>
+    /// The network an address is on: one it is in by its primary subnet comes before one it is in by an additional
+    /// subnet, then the first listed. Null when it is in none of <paramref name="nets"/>.
+    /// </summary>
+    private static (Net? Net, Match Match) Home(string? ip, IEnumerable<Net> nets) =>
+        nets.Select(n => (n, MatchSubnet(ip, n))).Where(m => m.Item2 != Match.None).OrderByDescending(m => m.Item2).FirstOrDefault();
 
     private static Match MatchSubnet(string? ip, Net net)
     {

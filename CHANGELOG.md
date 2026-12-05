@@ -76,8 +76,9 @@ follow [Semantic Versioning](https://semver.org/).
   say a restart rebuilds the tool list, not that it picks up new write tools.
 - `who_is_on_network_faq` and `dhcp_reservation_faq` count a network's additional IPv4 subnets as part of it. A client on
   one used to be left out of its network's roster or said to be in no known subnet. For such a client the DHCP answer
-  says the network's pool serves its primary subnet, and a network whose primary subnet holds the address wins. An
-  additional subnet can be written with a prefix length or a dotted mask.
+  says the network's pool serves its primary subnet. A network whose primary subnet holds the address wins in both
+  tools, so a client in one network's additional subnet and another's primary one is listed and counted once, under the
+  second. An additional subnet can be written with a prefix length or a dotted mask.
 - `tools/ApiDocuments add` no longer loses a secret marking silently when it keeps one copy of a contract over another
   (replaced, displaced by an official copy of its version, folded into another document, or left out). If that copy was
   the only one hiding a field in an operation's answers and the name rule doesn't cover it, `add` exits 1 with a

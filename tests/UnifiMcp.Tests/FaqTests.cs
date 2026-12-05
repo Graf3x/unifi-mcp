@@ -454,6 +454,26 @@ public class FaqTests
     }
 
     [Fact]
+    public async Task Who_is_on_every_network_lists_a_client_once_under_the_network_whose_primary_subnet_holds_it()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "198.51.100.1/24");
+        // The printer's address is in Office's additional subnet and in Lab's primary one: it is Lab's, as
+        // dhcp_reservation_faq says, and Office does not count it too.
+        const string Lab = "eeeeeeee-0000-0000-0000-000000000002";
+        h.Unifi.Route("GET", $"{Site}/networks", FakeUnifi.Page(
+            $$"""{"id":"{{Office}}","name":"Office","vlanId":10}""",
+            $$"""{"id":"{{Lab}}","name":"Lab","vlanId":30}"""));
+        h.Unifi.Route("GET", $"{Site}/networks/{Lab}", """{"ipv4Configuration":{"hostIpAddress":"198.51.100.1","prefixLength":24}}""");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq");
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 1 client(s)", text);
+        Assert.Contains("## Lab (VLAN 30, 198.51.100.1/24): 1 client(s)", text);
+        Assert.Single(text.Split('\n'), l => l.Contains("Printer", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("Printer", StringComparison.Ordinal) > text.IndexOf("## Lab", StringComparison.Ordinal), text);
+    }
+
+    [Fact]
     public async Task A_malformed_additional_subnet_is_ignored_and_the_rest_still_match()
     {
         await using var h = await Harness.StartAsync();
