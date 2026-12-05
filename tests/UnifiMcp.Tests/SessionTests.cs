@@ -225,17 +225,19 @@ public class SessionTests
         await Task.Delay(500);
         Assert.Equal(0, Posts(h));
 
-        // The proxy cuts the stream while the write waits; then the console frees its turns.
+        // The proxy cuts the stream while the write waits. The wait itself ends at once, before any turn frees: the
+        // write is not left to be caught by the last check before sending (ConsoleTransportTests covers that one alone).
         await cut.CancelAsync();
         response.Dispose();
-        await Task.Delay(200);
+        var notSent = $"{Harness.Login} {Tool} POST {PostPath} -> not sent: its request had ended (approved by form via elicit, client raw 1)";
+        for (var i = 0; i < 100 && !h.Logs.Lines.Contains(notSent); i++) await Task.Delay(50);
+        Assert.True(h.Logs.Lines.Contains(notSent), string.Join(" | ", h.Logs.Lines.Where(l => l.Contains(Tool, StringComparison.Ordinal))));
+
+        // Then the console frees its turns, and the write still does not go.
         gate.SetResult();
         await Task.WhenAll(busy);
-
-        var notSent = $"{Harness.Login} {Tool} POST {PostPath} -> not sent: its request had ended (approved by form via elicit, client raw 1)";
-        for (var i = 0; i < 100 && !h.Logs.Lines.Contains(notSent) && Posts(h) == 0; i++) await Task.Delay(50);
+        await Task.Delay(200);
         Assert.Equal(0, Posts(h));
-        Assert.True(h.Logs.Lines.Contains(notSent), string.Join(" | ", h.Logs.Lines.Where(l => l.Contains(Tool, StringComparison.Ordinal))));
     }
 
     private static string Call() =>

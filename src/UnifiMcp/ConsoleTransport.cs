@@ -48,6 +48,9 @@ public sealed class ConsoleTransport : IDisposable
     /// </summary>
     private volatile Refused? _refused;
 
+    /// <summary>Tests only: runs once a request has its turn, before the last check that it may still be sent.</summary>
+    internal Action? TurnTaken { get; set; }
+
     /// <param name="handler">Tests only: stands in for the console, skipping TLS. Otherwise the pinned handler is built here.</param>
     /// <param name="deadline">Tests only: in place of <see cref="Deadline"/>.</param>
     public ConsoleTransport(Settings settings, HttpMessageHandler? handler = null, TimeSpan? deadline = null)
@@ -109,6 +112,7 @@ public sealed class ConsoleTransport : IDisposable
 
         try
         {
+            TurnTaken?.Invoke();
             // The last moment the request can still be held back.
             if (untilSent.IsCancellationRequested) throw new UnifiNotSent();
             using var resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
