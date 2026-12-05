@@ -132,7 +132,6 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             displaced.Add((same, Redaction.Scan(folder.Read(same.Version).Json)));
             documents.Remove(same);
             documents.Add(entry);
-            File.Delete(Path.Combine(folder.Directory, same.Version + ".json"));
             foreach (var key in versions.Where(v => v.Value == same.Version).Select(v => v.Key).ToList()) versions[key] = version;
             kept = version;
             output.WriteLine($"{version}: the same contract as {same.Version} ({same.SourceText}); this copy ({entry.SourceText}) replaces it.");
@@ -148,14 +147,10 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             output.WriteLine(title);
             foreach (var line in comparison.Lines()) output.WriteLine("  " + line);
         }
-        if (kept == version) await File.WriteAllBytesAsync(Path.Combine(folder.Directory, version + ".json"), file.Bytes, ct);
-        else if (previous is not null)
-        {
-            // The entry this copy replaced is gone, and another document keeps its contract: drop its file and move
-            // every version it served to the document that stays.
-            File.Delete(Path.Combine(folder.Directory, version + ".json"));
+        // The entry this copy replaced is gone, and another document keeps its contract: every version it served moves
+        // to the document that stays.
+        if (kept != version && previous is not null)
             foreach (var key in versions.Where(v => v.Value == version).Select(v => v.Key).ToList()) versions[key] = kept;
-        }
         versions[version] = kept;
 
         var ordered = documents.OrderBy(d => d.Parsed).ToList();
@@ -169,15 +164,26 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             Removals = manifest?.Removals ?? [],
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         };
-        next = next with { Generated = Generator.Lists(next, folder) };
+        // The lists come from the bundle as it would be, this copy read from memory, before anything on disk changes:
+        // a refusal that left the bundle rewritten would let a re-run find the version served and verify pass.
+        next = next with { Generated = Generator.Lists(next, v => v == entry.Version ? file : folder.Read(v)) };
+        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
+        if (unmarked.Count > 0)
+        {
+            foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
+            output.WriteLine("Refused; the bundle is unchanged.");
+            return 1;
+        }
+
+        if (same is not null && kept == version) File.Delete(Path.Combine(folder.Directory, same.Version + ".json"));
+        if (kept == version) await File.WriteAllBytesAsync(Path.Combine(folder.Directory, version + ".json"), file.Bytes, ct);
+        else if (previous is not null) File.Delete(Path.Combine(folder.Directory, version + ".json"));
         folder.WriteManifest(next);
 
         Report(manifest, next, version, kept);
-        var unmarked = Unmarked(manifest, next, displaced, entry, file, kept);
-        foreach (var line in unmarked) output.WriteLine($"redaction: {line}");
         var problems = Verifier.Run(folder);
         foreach (var problem in problems) output.WriteLine($"verify: {problem}");
-        return unmarked.Count == 0 && problems.Count == 0 ? 0 : 1;
+        return problems.Count == 0 ? 0 : 1;
     }
 
     /// <summary>

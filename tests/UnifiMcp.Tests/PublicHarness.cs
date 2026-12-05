@@ -148,8 +148,8 @@ public sealed class PublicHarness : IAsyncDisposable
     /// <summary>
     /// Shapes <paramref name="request"/> as tailscaled sends a Funnel request to a unix: target: Host is "localhost", the
     /// name the caller used is in X-Forwarded-Host, X-Forwarded-For is the internet source, and Tailscale-Funnel-Request
-    /// is "?1" (ipn/ipnlocal/serve.go). <paramref name="funnelHeader"/> false leaves that last one out, as tailscale serve
-    /// does for a request from the tailnet.
+    /// is "?1" (ipn/ipnlocal/serve.go). <paramref name="funnelHeader"/> false leaves that last one out, as tailscaled
+    /// does for a request from a tailnet device that reached the same name over MagicDNS.
     /// </summary>
     public static HttpRequestMessage ThroughFunnel(HttpRequestMessage request, string from, string forwardedHost = FunnelHost, bool funnelHeader = true)
     {

@@ -744,6 +744,22 @@ public sealed partial class OAuthFlowTests
     }
 
     [Fact]
+    public async Task Under_funnel_a_tailnet_request_without_the_marker_is_limited_per_forwarded_address()
+    {
+        // tailscaled sets X-Forwarded-For on every request it proxies, Funnel or tailnet; the marker gates nothing.
+        await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = PublicHarness.ThroughFunnel(Registration(), "100.64.0.7", funnelHeader: false);
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var eleventh = PublicHarness.ThroughFunnel(Registration(), "100.64.0.7", funnelHeader: false);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 100.64.0.7 on /oauth/register", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Under_funnel_an_unreadable_forwarded_address_shares_the_unverified_bucket()
     {
         await using var h = await PublicHarness.StartAsync(publicBaseUrl: PublicHarness.FunnelAddress);
@@ -756,6 +772,37 @@ public sealed partial class OAuthFlowTests
         using var eleventh = PublicHarness.ThroughFunnel(Registration(), "still-not-one");
         Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
         Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for unverified on /oauth/register", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task On_the_cloudflare_route_anything_but_one_address_shares_the_unverified_bucket()
+    {
+        // A repeated header arrives comma-joined, and garbage is not an address: neither buys a bucket of its own.
+        await using var h = await PublicHarness.StartAsync();
+        using var client = h.NewClient();
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = Registration();
+            if (i % 2 == 0) request.Headers.Add("CF-Connecting-IP", $"garbage-{i}");
+            else request.Headers.Add("CF-Connecting-IP", ["203.0.113.7", $"198.51.100.{i}"]);
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var eleventh = Registration();
+        eleventh.Headers.Add("CF-Connecting-IP", "203.0.113.7, 198.51.100.99");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for unverified on /oauth/register", StringComparison.Ordinal));
+
+        // One address, however it is written, is its own caller, named canonically.
+        for (var i = 0; i < 10; i++)
+        {
+            using var request = Registration();
+            request.Headers.Add("CF-Connecting-IP", i % 2 == 0 ? "2001:DB8:0:0::1" : "2001:db8::1");
+            Assert.Equal(HttpStatusCode.Created, (await client.SendAsync(request)).StatusCode);
+        }
+        using var twentyFirst = Registration();
+        twentyFirst.Headers.Add("CF-Connecting-IP", "2001:0db8::0001");
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(twentyFirst)).StatusCode);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 2001:db8::1 on /oauth/register", StringComparison.Ordinal));
     }
 
     [Fact]

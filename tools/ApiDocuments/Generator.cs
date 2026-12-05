@@ -9,7 +9,10 @@ public static class Generator
     /// Every operation any document has, with the first console version whose document has it and the first whose
     /// official document has it; and per operation, the response fields any document marks secret, less the exceptions.
     /// </summary>
-    public static GeneratedLists Lists(DocumentManifest manifest, BundleFolder folder)
+    public static GeneratedLists Lists(DocumentManifest manifest, BundleFolder folder) => Lists(manifest, folder.Read);
+
+    /// <summary>The same, reading each document's file through <paramref name="read"/>, which may not be on disk yet.</summary>
+    public static GeneratedLists Lists(DocumentManifest manifest, Func<string, DocumentFile> read)
     {
         var documents = manifest.Documents.OrderBy(d => d.Parsed).ToList();
         var firstServed = FirstServed(manifest);
@@ -17,7 +20,7 @@ public static class Generator
         var secrets = new Dictionary<string, SortedSet<SecretField>>(StringComparer.Ordinal);
         foreach (var document in documents)
         {
-            var file = folder.Read(document.Version);
+            var file = read(document.Version);
             var since = firstServed.GetValueOrDefault(document.Version, document.Version);
             foreach (var op in file.Catalog().Operations)
             {
