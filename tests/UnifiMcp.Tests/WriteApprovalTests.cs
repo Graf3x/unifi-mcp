@@ -515,30 +515,77 @@ public class WriteApprovalTests
         Assert.Equal(1, Posts(h));
     }
 
-    // On a session the server shows the form and waits for it within the same call: a late answer is asked again there,
-    // and after WriteApproval.MaxAsks late answers the call gives up, sending nothing.
-    [Theory]
-    [InlineData(1, 1)]
-    [InlineData(WriteApproval.MaxAsks, 0)]
-    public async Task On_a_session_a_late_answer_is_asked_again_until_the_call_gives_up(int late, int sent)
+    /// <summary>
+    /// A clock whose time can jump while its timers stay where they are: an answer that arrives after the form lapsed but
+    /// before the wait on it is cancelled, as one can in the moment between the two.
+    /// </summary>
+    private sealed class JumpingClock : TimeProvider
     {
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
-        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(time));
+        private readonly FakeTimeProvider _timers = new(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        public TimeSpan Jumped { get; set; }
+        public override long TimestampFrequency => _timers.TimestampFrequency;
+        public override long GetTimestamp() => _timers.GetTimestamp() + (long)(Jumped.TotalSeconds * _timers.TimestampFrequency);
+        public override DateTimeOffset GetUtcNow() => _timers.GetUtcNow() + Jumped;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            _timers.CreateTimer(callback, state, dueTime, period);
+    }
+
+    public static TheoryData<string, string> LateNos()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var path in new[] { "mrtr", "elicit" })
+            foreach (var answer in new[] { "decline", "cancel", "accept {}" })
+                data.Add(path, answer);
+        return data;
+    }
+
+    // A no sends nothing, so it is taken however late it comes: the owner is not shown the form again for it.
+    [Theory]
+    [MemberData(nameof(LateNos))]
+    public async Task A_late_no_is_taken_as_a_no_and_the_form_is_not_shown_again(string path, string answer)
+    {
+        var clock = new JumpingClock();
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(clock));
         var forms = 0;
-        await using var mcp = await ConnectOnAsync(h, "elicit", _ =>
+        await using var mcp = await ConnectOnAsync(h, path, _ =>
         {
-            if (forms++ < late) time.Advance(TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(1));
+            if (forms++ == 0) clock.Jumped = WriteApproval.Lifetime + TimeSpan.FromSeconds(1);
+            return Bad(answer);
+        });
+
+        var (text, isError) = await CallAsync(mcp, Body());
+
+        Assert.False(isError, text);
+        Assert.Equal(1, forms);
+        Assert.Equal(0, Changes(h));
+        Assert.Contains(answer == "accept {}" ? "The form came back without Approve ticked" : "The owner declined this change", text);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("asked again", StringComparison.Ordinal));
+    }
+
+    // An approval must come within the form's lifetime. On a session it ends the call, sending nothing, even when it
+    // arrives before the wait on the form was cancelled; over MRTR the owner is asked again, and only that answer runs.
+    [Theory]
+    [InlineData("elicit", 1, 0)]
+    [InlineData("mrtr", 2, 1)]
+    public async Task A_late_approval_is_never_run(string path, int shown, int sent)
+    {
+        var clock = new JumpingClock();
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(clock));
+        var forms = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ =>
+        {
+            if (forms++ == 0) clock.Jumped += WriteApproval.Lifetime + TimeSpan.FromSeconds(1);
             return Harness.Owner("accept");
         });
 
         var (text, isError) = await CallAsync(mcp, Body());
 
-        Assert.Equal(sent == 0, isError);
-        Assert.Equal(Math.Min(late + 1, WriteApproval.MaxAsks), forms);
+        Assert.Equal(shown, forms);
         Assert.Equal(sent, Posts(h));
+        Assert.Equal(sent == 0, isError);
         if (sent == 0)
         {
-            Assert.Contains("Nothing was sent", text);
+            Assert.Contains("the owner's form was not answered within 10 minutes", text);
             Assert.Contains($"{Harness.Login} {Tool} not sent: no answer to its form in time (via elicit, client {ClientName} 9.9.9)", h.Logs.Lines);
         }
     }

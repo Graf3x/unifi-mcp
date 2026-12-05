@@ -30,15 +30,30 @@ refused (or, with the confirm fallback on, approved by the model itself). The sp
   A) into a new session and sent it there would have it paired with that session's pending form for change B, and B
   would run. The SDK keeps an id the caller set (`SendRequestAsync` numbers only a request with none), so a GUID per
   form matches only the form it was made for, and a stray answer matches nothing; the SDK logs it as an unknown id and
-  drops it. Honest clients see no difference: they answer the id they were sent. `Seal`, `Open` and `Spend` run on both
-  paths, so the answer is bound to the
-  exact tool, request, arguments and login, is good once, and lapses after 10 minutes. The token also names the way the
-  form went (`mrtr` or `elicit`), the session it went on, and the caller's binding claim (its listener and identity,
-  below), and `Open` refuses it on any difference. Without that, a token shown over MRTR could be carried into a
-  `tools/call` on a session with `approve: true` in its own `inputResponses` (the SDK hands a session's tool call its
-  own `inputResponses` and `requestState`), and the write would run with no form shown on that session. The login alone
-  is not enough either: the owner's Google email on the public connector and their tailnet login can be the same
-  string. The audit line says which path the form took (`mrtr` or `elicit`) and the client's name and version.
+  drops it. Honest clients see no difference: they answer the id they were sent. On MRTR, `Seal`, `Open` and `Spend`
+  bind the answer to the exact tool, request, arguments and login; it is good once, and lapses after 10 minutes. The
+  token also names the way the form went (`mrtr` or `elicit`), the session it went on, and the caller's binding claim
+  (its listener and identity, below), and `Open` refuses any difference. The login alone is not enough: the owner's
+  Google email on the public connector and their tailnet login can be the same string. A session seals no token: the
+  form and its answer never leave the call, so there is nothing to carry. A session's `tools/call` can still carry
+  `inputResponses` and `requestState` of its own (the SDK hands them to the tool), and they are never looked at, so a
+  token shown over MRTR and carried onto a session with `approve: true` runs nothing. The audit line says which path the
+  form took (`mrtr` or `elicit`) and the client's name and version.
+- **A session's form is asked once, for at most 10 minutes.** The wait for the answer is bound to `WriteApproval.Lifetime`
+  on the host's `TimeProvider`. When it runs out the form is withdrawn (cancelling the wait makes the SDK send
+  `notifications/cancelled` for the form's id, on the stream that showed it), the call ends with "the owner's form was
+  not answered within 10 minutes", and the audit line says `not sent: no answer to its form in time`. Without the bound
+  the call waited as long as the session lasted, and an answer that came after the form lapsed showed the form again,
+  even when the stream that would show it was gone. An approval is taken only if it arrives within 10 minutes of the
+  form, measured on the same clock, so one that slips in between the lapse and the cancel is refused the same way. A
+  form is never shown twice for one call. An answer that cannot be read ends the call (`not sent: the answer to its
+  form could not be read`), and so does a JSON-RPC error in place of an answer (`not sent: its form was answered with
+  an error, code …`; the client's message is not logged), each with a result that says nothing was sent, not a protocol
+  error.
+- **A no is taken however late it comes.** A decline, a cancel or an accept without the tick sends nothing, so it is
+  judged as it is, with no token or time check, on both paths: a late no ends the call instead of showing the form
+  again. On MRTR a no whose token still opens spends it, so the token answers once. Only an approval needs the token
+  (MRTR) or the 10 minutes (session).
 - **The form has one required boolean, `approve`, with no default.** Only an accept whose `approve` is the JSON `true`
   sends the change. An accept with no content or with `{}`, the string `"true"`, `false`, a decline and a cancel all
   send nothing. An accept without the tick is answered as such ("The form came back without Approve ticked, so nothing

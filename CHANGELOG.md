@@ -76,6 +76,10 @@ follow [Semantic Versioning](https://semver.org/).
 - A form's answer opens only for the listener and caller it was shown to, and only on the way it went: an answer to a
   form shown over MRTR is not taken on a session, nor on another listener for the same email. On a session each form
   goes out under an id of its own, so an answer a client carries over from another session matches nothing.
+- On a session the form is asked once and withdrawn after 10 minutes without an answer; the call then ends, sending
+  nothing. An answer that cannot be read, or an error in place of one, also ends the call with a result that says
+  nothing was sent. A decline, a cancel or an accept without the tick is taken however late it comes, on both paths,
+  instead of showing the form again.
 
 - `UNIFI_WRITE_TOOLS` is checked against every bundled document's writes: a typo still stops the server, but a name
   only a newer document has is a warning. With it unset, writes that only community copies have so far (the four

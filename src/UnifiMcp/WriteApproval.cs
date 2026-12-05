@@ -23,18 +23,20 @@ namespace UnifiMcp;
 /// <remarks>
 /// The form travels one of two ways (docs/adr/0003). A 2026-07-28 request has no session ("mrtr"): the first call answers
 /// "input required" with the form and a sealed token, and the client calls again with the owner's answer and the token.
+/// The token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and whom it was shown
+/// to, and how (<see cref="Holder"/>): the way it went, and the caller's binding (its listener and identity,
+/// <see cref="SessionBinding"/>) as well as the login, because one email can sign in on two listeners. It lapses after
+/// <see cref="Lifetime"/> and is spent by the answer it carries. An approval whose token does not open, or is spent, gets a
+/// fresh form; a decline or a cancel needs no token, since it sends nothing. Tokens are sealed with a key that lives only
+/// as long as the process: they need no more, and the connector's keyring (which may be broken or absent) cannot then take
+/// writes down with it. Because a token cannot outlive the process, its lifetime is kept on the process's monotonic clock,
+/// so setting the system clock (either way) neither revives a token nor stops new ones from opening.
 /// A client that used the initialize handshake has a session ("elicit"): this sends the same form as
 /// <c>elicitation/create</c> on the held tools/call stream, under a request id of its own (<see cref="AskAsync"/>), and
-/// waits for the answer in the same call, the token kept here. Either way the token names this tool, the request it will send, these exact arguments (less <c>confirm</c>) and
-/// whom it was shown to, and how (<see cref="Holder"/>): the way it went, the session if any, and the caller's binding (its
-/// listener and identity, <see cref="SessionBinding"/>) as well as the login, because one email can sign in on two
-/// listeners. It lapses after <see cref="Lifetime"/> and is spent by the answer it carries. A call whose token does not
-/// open, or is spent, gets a fresh form. On a session the tool waits on the session, not on the request: if the
-/// tools/call request is gone by the time the owner answers (the client left, a proxy cut the stream), nothing is sent,
-/// because nobody would see the result. Tokens are sealed with a key that lives only as long as the process: they need no
-/// more, and the connector's keyring (which may be broken or absent) cannot then take writes down with it. Because a
-/// token cannot outlive the process, its lifetime is kept on the process's monotonic clock, so setting the system clock
-/// (either way) neither revives a token nor stops new ones from opening.
+/// waits for the answer in the same call. Nothing leaves the call but the form, so there is no token: the wait is bound to
+/// <see cref="Lifetime"/> on the host's clock, after which the form is withdrawn and nothing is sent, and the form is asked
+/// once. The tool waits on the session, not on the request: if the tools/call request is gone by the time the owner
+/// approves (the client left, a proxy cut the stream), nothing is sent, because nobody would see the result.
 /// </remarks>
 public static class WriteApproval
 {
@@ -126,31 +128,50 @@ public static class WriteApproval
         }
 
         // A session: the form goes out from here, under an id of its own, and only the answer to it counts. Whatever
-        // answer the client put in the call itself (inputResponses, requestState) is not looked at.
+        // answer the client put in the call itself (inputResponses, requestState) is not looked at. The form is asked once,
+        // and withdrawn after Lifetime (the SDK sends notifications/cancelled for it): the call never waits longer than that,
+        // and never asks again on a stream that may be gone.
         if (holder.Via == "elicit")
         {
             if (request.Params?.InputResponses is { Count: > 0 } || request.Params?.RequestState is not null)
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
-            for (var round = 1; ; round++)
+            var asked = time.GetTimestamp();
+            ElicitResult? answer;
+            using (var lapse = new CancellationTokenSource(Lifetime, time))
+            using (var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lapse.Token))
             {
-                var token = Seal(Protector, time, op.ToolName, path, args, holder);
-                var answer = await AskAsync(request.Server, form, cancellationToken);
-                if (answer is not null && Open(Protector, time, token, op.ToolName, path, args, holder) is { } opened && Spend(opened, time))
-                    return Judge(answer);
-                if (round == MaxAsks)
+                try { answer = await AskAsync(request.Server, form, bound.Token); }
+                catch (OperationCanceledException) when (lapse.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
-                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: no answer to its form in time ({Via})", login, op.ToolName, via);
-                    return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the owner's form was not answered within "
-                                                   + $"{Lifetime.TotalMinutes:0} minutes, {MaxAsks} times. Ask the owner whether to try again."));
+                    return Lapsed();
                 }
-                audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
+                catch (McpException e)
+                {
+                    var code = e is McpProtocolException protocol ? ((int)protocol.ErrorCode).ToString(CultureInfo.InvariantCulture) : "none";
+                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: its form was answered with an error, code {Code} ({Via})",
+                        login, op.ToolName, code, via);
+                    return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the client answered the owner's "
+                                                   + "confirmation form with an error, not with the owner's answer. "
+                                                   + "Ask the owner whether to try again."));
+                }
             }
+            if (answer is null)
+            {
+                audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: the answer to its form could not be read ({Via})",
+                    login, op.ToolName, via);
+                return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the client's answer to the owner's "
+                                               + "confirmation form could not be read. Ask the owner whether to try again."));
+            }
+            // A no sends nothing however late it comes; only an approval must come within Lifetime of the form.
+            if (Approves(answer) && time.GetElapsedTime(asked) > Lifetime) return Lapsed();
+            return Judge(answer);
         }
 
         if (Answer(request.Params) is { } carried)
         {
-            if (Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder) is { } opened && Spend(opened, time))
-                return Judge(carried);
+            // A no sends nothing, so it needs no token to be taken; one that opens is still spent, so it answers once.
+            var opened = Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder);
+            if ((opened is not null && Spend(opened, time)) || !Approves(carried)) return Judge(carried);
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
         }
 
@@ -160,16 +181,22 @@ public static class WriteApproval
                 [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }),
             },
             Seal(Protector, time, op.ToolName, path, args, holder));
-    }
 
-    /// <summary>How many times a session's form is shown before the call gives up: each lapses after <see cref="Lifetime"/>.</summary>
-    internal const int MaxAsks = 3;
+        Stop Lapsed()
+        {
+            audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: no answer to its form in time ({Via})", login, op.ToolName, via);
+            return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the owner's form was not answered within "
+                                           + $"{Lifetime.TotalMinutes:0} minutes, so it was withdrawn. Ask the owner whether to try again."));
+        }
+    }
 
     /// <summary>
     /// Shows the form on a session as <c>elicitation/create</c>, on the held tools/call stream, and waits for the answer;
     /// null for one that cannot be read. The request id is a fresh GUID string, not the SDK's: the SDK (2.4.0) numbers a
     /// session's requests from 1, so every session's first form would be id 1, and an answer a client carried over from
     /// another session (to another change) would be paired with this form. A GUID matches only the form it was made for.
+    /// Cancelling <paramref name="ct"/> withdraws the form: the SDK sends <c>notifications/cancelled</c> for its id. An
+    /// error answer throws <see cref="McpProtocolException"/>.
     /// </summary>
     private static async Task<ElicitResult?> AskAsync(McpServer server, string form, CancellationToken ct)
     {
@@ -240,7 +267,7 @@ public static class WriteApproval
     /// <summary>
     /// What the owner sees: the change and the exact request, every argument, then the body, all in full. Nothing is cut:
     /// the model chooses the order of the body's fields, so the one that decides the change could sit past any cut.
-    /// <see cref="Decide"/> refuses a form longer than <see cref="MaxForm"/>.
+    /// <see cref="DecideAsync"/> refuses a form longer than <see cref="MaxForm"/>.
     /// </summary>
     internal static string Form(ApiOperation op, string path, IDictionary<string, JsonElement> args)
     {
@@ -269,7 +296,8 @@ public static class WriteApproval
     /// Whom a form was shown to, and how: the way it went (<c>mrtr</c> or <c>elicit</c>), the session it went on (none on
     /// mrtr), the caller's binding claim (its listener and identity, <see cref="SessionBinding"/>; none outside HTTP) and
     /// the login. An answer opens only for the same four, so a token shown on one listener does not open on another for
-    /// the same email, and one shown over MRTR does not open on a session.
+    /// the same email. Only MRTR seals tokens (a session waits for its answer within the call), and a session never opens
+    /// one; the way and the session stay in the token so that, should one ever be opened there, it would not match.
     /// </summary>
     internal sealed record Holder(string Via, string Session, string Binding, string Login)
     {

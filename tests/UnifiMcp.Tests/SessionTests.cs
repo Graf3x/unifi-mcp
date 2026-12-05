@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using ModelContextProtocol;
 using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Client;
@@ -235,6 +236,138 @@ public class SessionTests
         for (var i = 0; i < 100 && !h.Logs.Lines.Contains(notSent) && Posts(h) == 0; i++) await Task.Delay(50);
         Assert.Equal(0, Posts(h));
         Assert.True(h.Logs.Lines.Contains(notSent), string.Join(" | ", h.Logs.Lines.Where(l => l.Contains(Tool, StringComparison.Ordinal))));
+    }
+
+    private static string Call() =>
+        $$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"{{{Tool}}}","arguments":{{{JsonSerializer.Serialize(Body())}}}}}""";
+
+    /// <summary>Reads a held tools/call stream up to its result (id 7), or up to another form, whichever comes first.</summary>
+    private static async Task<List<string>> ReadToResultAsync(StreamReader reader, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        Assert.True(await Raw.ReadUntilAsync(reader, l =>
+        {
+            if (l.StartsWith("data: ", StringComparison.Ordinal)) lines.Add(l[6..]);
+            return l.Contains("\"id\":7", StringComparison.Ordinal) || l.Contains("elicitation/create", StringComparison.Ordinal);
+        }, ct), "the stream ended first");
+        Assert.DoesNotContain("elicitation/create", lines[^1]); // the call ended, it did not ask again
+        return lines;
+    }
+
+    /// <summary>The text of a tool result's data line, and whether it is an error.</summary>
+    private static (string Text, bool IsError) Result(string line)
+    {
+        using var doc = JsonDocument.Parse(line);
+        var r = doc.RootElement.GetProperty("result");
+        return (r.GetProperty("content")[0].GetProperty("text").GetString()!, r.TryGetProperty("isError", out var e) && e.GetBoolean());
+    }
+
+    // A form nobody answers is withdrawn after its lifetime: the SDK cancels it on the stream that showed it, and the
+    // call ends, sending nothing. Without the bound the call would wait as long as the session lasts.
+    [Fact]
+    public async Task An_unanswered_form_is_withdrawn_after_ten_minutes_and_the_call_ends_with_nothing_sent()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        await using var h = await StartAsync(configure: b => b.Services.AddSingleton<TimeProvider>(time));
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var call = Raw.Post(Call(), Harness.Login, sessionId);
+        using var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
+        var form = await Raw.ReadElicitationAsync(reader, cts.Token);
+
+        time.Advance(WriteApproval.Lifetime - TimeSpan.FromSeconds(1));
+        await Task.Delay(200);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("not sent", StringComparison.Ordinal)); // still open
+        time.Advance(TimeSpan.FromSeconds(2));
+        var lines = await ReadToResultAsync(reader, cts.Token);
+
+        var cancelled = Assert.Single(lines, l => l.Contains("notifications/cancelled", StringComparison.Ordinal));
+        using (var notice = JsonDocument.Parse(cancelled))
+            Assert.Equal(form.GetProperty("id").GetString(), notice.RootElement.GetProperty("params").GetProperty("requestId").GetString());
+        var (text, isError) = Result(lines[^1]);
+        Assert.True(isError);
+        Assert.Contains("the owner's form was not answered within 10 minutes, so it was withdrawn", text);
+        Assert.Contains($"{Harness.Login} {Tool} not sent: no answer to its form in time (via elicit, client raw 1)", h.Logs.Lines);
+        Assert.Equal(0, Posts(h));
+    }
+
+    // The reviewer's case: the stream is cut while the form is open, ten minutes pass, then the owner approves. The call
+    // has already ended at ten minutes; the approval matches nothing and is not asked again on the dead stream.
+    [Fact]
+    public async Task A_form_left_open_on_a_cut_stream_ends_the_call_at_ten_minutes_and_a_later_approval_sends_nothing()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero));
+        await using var h = await StartAsync(configure: b => b.Services.AddSingleton<TimeProvider>(time));
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var call = Raw.Post(Call(), Harness.Login, sessionId);
+        using var cut = new CancellationTokenSource();
+        var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cut.Token);
+        var form = await Raw.ReadElicitationAsync(response, cut.Token);
+        await cut.CancelAsync();
+        response.Dispose();
+
+        time.Advance(TimeSpan.FromMinutes(11));
+        var id = form.GetProperty("id").GetRawText();
+        using var answer = Raw.Post($$$$"""{"jsonrpc":"2.0","id":{{{{id}}}},"result":{"action":"accept","content":{"approve":true}}}""", Harness.Login, sessionId);
+        Assert.Equal(HttpStatusCode.Accepted, (await h.Http.SendAsync(answer)).StatusCode);
+
+        var ended = $"{Harness.Login} {Tool} -> error";
+        for (var i = 0; i < 100 && !h.Logs.Lines.Contains(ended); i++) await Task.Delay(50);
+        Assert.Contains(ended, h.Logs.Lines);
+        Assert.Contains($"{Harness.Login} {Tool} not sent: no answer to its form in time (via elicit, client raw 1)", h.Logs.Lines);
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("asked again", StringComparison.Ordinal));
+        Assert.Equal(0, Posts(h));
+    }
+
+    // An answer that is no ElicitResult is not taken as a lapse, and is not asked again: the call says what happened.
+    [Fact]
+    public async Task An_unreadable_answer_to_a_sessions_form_ends_the_call_and_says_it_could_not_be_read()
+    {
+        await using var h = await StartAsync();
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var call = Raw.Post(Call(), Harness.Login, sessionId);
+        using var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
+        var id = (await Raw.ReadElicitationAsync(reader, cts.Token)).GetProperty("id").GetRawText();
+
+        using var answer = Raw.Post($$$$"""{"jsonrpc":"2.0","id":{{{{id}}}},"result":{"action":42}}""", Harness.Login, sessionId);
+        Assert.Equal(HttpStatusCode.Accepted, (await h.Http.SendAsync(answer, cts.Token)).StatusCode);
+        var (text, isError) = Result((await ReadToResultAsync(reader, cts.Token))[^1]);
+
+        Assert.True(isError);
+        Assert.Contains("the client's answer to the owner's confirmation form could not be read", text);
+        Assert.DoesNotContain("within 10 minutes", text);
+        Assert.Contains($"{Harness.Login} {Tool} not sent: the answer to its form could not be read (via elicit, client raw 1)", h.Logs.Lines);
+        Assert.Equal(0, Posts(h));
+    }
+
+    // A client that answers the form with a JSON-RPC error gets a tool result that says nothing was sent, not a protocol
+    // error of the server's own.
+    [Fact]
+    public async Task An_error_answer_to_a_sessions_form_ends_the_call_with_a_result_saying_nothing_was_sent()
+    {
+        await using var h = await StartAsync();
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var call = Raw.Post(Call(), Harness.Login, sessionId);
+        using var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
+        var id = (await Raw.ReadElicitationAsync(reader, cts.Token)).GetProperty("id").GetRawText();
+
+        using var answer = Raw.Post($$$$"""{"jsonrpc":"2.0","id":{{{{id}}}},"error":{"code":-32603,"message":"the form broke"}}""", Harness.Login, sessionId);
+        Assert.Equal(HttpStatusCode.Accepted, (await h.Http.SendAsync(answer, cts.Token)).StatusCode);
+        var line = (await ReadToResultAsync(reader, cts.Token))[^1];
+
+        using (var doc = JsonDocument.Parse(line)) Assert.False(doc.RootElement.TryGetProperty("error", out _));
+        var (text, isError) = Result(line);
+        Assert.True(isError);
+        Assert.Contains("the client answered the owner's confirmation form with an error", text);
+        Assert.Contains($"{Harness.Login} {Tool} not sent: its form was answered with an error, code -32603 (via elicit, client raw 1)", h.Logs.Lines);
+        // The audit line names the code only; the client's own message is not the audit's to repeat.
+        Assert.DoesNotContain(h.Logs.Lines, l => l.StartsWith(Harness.Login, StringComparison.Ordinal) && l.Contains("the form broke", StringComparison.Ordinal));
+        Assert.Equal(0, Posts(h));
     }
 
     // SDK 2.4.0 numbers a session's own requests from 1, so the first form on every session would have the same id. A
@@ -682,9 +815,12 @@ internal static class Raw
     }
 
     /// <summary>Reads a held tools/call stream up to the server's elicitation/create request.</summary>
-    public static async Task<JsonElement> ReadElicitationAsync(HttpResponseMessage response, CancellationToken ct)
+    public static async Task<JsonElement> ReadElicitationAsync(HttpResponseMessage response, CancellationToken ct) =>
+        await ReadElicitationAsync(new StreamReader(await response.Content.ReadAsStreamAsync(ct)), ct);
+
+    /// <summary>Reads a held tools/call stream up to the server's elicitation/create request, leaving the reader there.</summary>
+    public static async Task<JsonElement> ReadElicitationAsync(StreamReader reader, CancellationToken ct)
     {
-        var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
         while (await reader.ReadLineAsync(ct) is { } line)
             if (line.StartsWith("data: ", StringComparison.Ordinal) && line.Contains("elicitation/create"))
                 return JsonDocument.Parse(line[6..]).RootElement.Clone();
