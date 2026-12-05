@@ -323,6 +323,10 @@ application route (public hostname): `unifi.example.com`, Path empty, Service UR
 `unix:/run/unifi-mcp-public/public.sock`, defaults otherwise. The wizard waits for a connection; you can leave it, the
 tunnel connects in step 6. Make sure nothing on that hostname asks for a login or a challenge: no Access application
 (watch for a wildcard such as `*.example.com`), no WAF, bot-fight or challenge rule. Claude's servers cannot pass one.
+In the domain's Network settings, Pseudo IPv4 must be Off or "Add header", not "Overwrite headers": that mode puts a
+made-up IPv4 address in `CF-Connecting-IP` for each IPv6 visitor, so the server's rate limits, which count an IPv6
+caller by its /64, would see every address in one /64 as a different caller. The server reads `CF-Connecting-IP` only,
+on purpose, and never `CF-Connecting-IPv6`.
 
 **Or Tailscale Funnel, with no domain.** On this machine, with Tailscale signed in:
 

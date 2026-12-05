@@ -49,6 +49,9 @@ follow [Semantic Versioning](https://semver.org/).
 - The README says the public listener trusts its ingress's forwarded and caller headers, so it must stay a unix socket
   only the tunnel container mounts, or a loopback TCP address, never one the LAN can reach; and that Funnel must be the
   HTTP form (`tailscale funnel --bg unix:...`), since a TCP forward passes a client's own headers through.
+- Guide 2's Cloudflare route asks for Pseudo IPv4 Off or "Add header": "Overwrite headers" gives each IPv6 visitor a
+  made-up IPv4 address in `CF-Connecting-IP`, which defeats the per-/64 rate limits. The server does not read
+  `CF-Connecting-IPv6`.
 
 ### Fixed
 
