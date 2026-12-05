@@ -73,6 +73,7 @@ public static partial class Verifier
             problems.Add($"{string.Join(" and ", group.Select(d => d.Version))} have the same contract: keep one (official first, else the newest)");
 
         CheckAcross(manifest, documents, files, problems);
+        CheckRemovals(manifest, documents, files, problems);
         CheckVersions(manifest, documents, problems);
         CheckRedaction(manifest, documents, files, problems);
 
@@ -125,21 +126,17 @@ public static partial class Verifier
             problems.Add($"{name}: {op.ToolName} is the name of one of the server's own tools");
     }
 
-    /// <summary>Names and paths that must hold still from one document to the next, and operations that must never go.</summary>
+    /// <summary>Names and paths that must hold still from one document to the next.</summary>
     private static void CheckAcross(DocumentManifest manifest, List<ManifestDocument> documents, Dictionary<string, DocumentFile> files, List<string> problems)
     {
         var renamed = manifest.Renames.Select(r => (r.From, r.To)).ToHashSet();
         var byName = new Dictionary<string, (string Route, string Document)>(StringComparer.Ordinal);
         var byRoute = new Dictionary<string, (string Name, string Document)>(StringComparer.Ordinal);
-        HashSet<string>? previous = null;
-        string? previousVersion = null;
         foreach (var document in documents)
         {
-            var routes = new HashSet<string>(StringComparer.Ordinal);
             foreach (var op in files[document.Version].Catalog().Operations)
             {
                 var route = $"{op.Method.Method} {op.Path}";
-                routes.Add(route);
                 if (byName.TryGetValue(op.ToolName, out var seen) && seen.Route != route)
                     problems.Add($"{op.ToolName} is {seen.Route} in {seen.Document} but {route} in {document.Version}");
                 byName.TryAdd(op.ToolName, (route, document.Version));
@@ -147,14 +144,37 @@ public static partial class Verifier
                     problems.Add($"{route} is {named.Name} in {named.Document} but {op.ToolName} in {document.Version}; list it under renames if that is right");
                 byRoute[route] = (op.ToolName, document.Version);
             }
-            if (previous is not null)
-                foreach (var gone in previous.Where(r => !routes.Contains(r)))
-                    problems.Add($"{gone} is in {previousVersion} but not in {document.Version}: operations are never removed");
-            previous = routes;
-            previousVersion = document.Version;
         }
         foreach (var rename in manifest.Renames.Where(r => !byName.ContainsKey(r.From) || !byName.ContainsKey(r.To)))
             problems.Add($"rename {rename.From} -> {rename.To}: no document has one of them");
+    }
+
+    /// <summary>
+    /// Nothing a document has goes in the next one: no operation, no enum value, and no path parameter changes its type,
+    /// unless the manifest's removals list says why. Each note must allow something, and give its reason.
+    /// </summary>
+    private static void CheckRemovals(DocumentManifest manifest, List<ManifestDocument> documents, Dictionary<string, DocumentFile> files, List<string> problems)
+    {
+        var used = new HashSet<RemovalNote>();
+        for (var i = 1; i < documents.Count; i++)
+        {
+            var (older, newer) = (documents[i - 1].Version, documents[i].Version);
+            var comparison = DocumentComparison.Compare(files[older], files[newer]);
+            var removed = comparison.OperationsRemoved.Select(o => "operation " + o[..o.LastIndexOf(" (", StringComparison.Ordinal)])
+                .Concat(comparison.EnumValuesRemoved.Select(e => "enum " + e))
+                .Concat(comparison.PathParameterChanges.Select(p => "path parameter " + p));
+            foreach (var item in removed)
+            {
+                if (manifest.Removals.FirstOrDefault(n => n.Item == item && n.At == newer) is { } note) { used.Add(note); continue; }
+                problems.Add($"{item}: {older} has it and {newer} does not. Nothing is removed or changed unless manifest.json's "
+                             + $"removals list it, with item \"{item}\", at \"{newer}\" and the reason");
+            }
+        }
+        foreach (var note in manifest.Removals)
+        {
+            if (string.IsNullOrWhiteSpace(note.Reason)) problems.Add($"removals: {note.Item} at {note.At} has no reason");
+            if (!used.Contains(note)) problems.Add($"removals: nothing removes {note.Item} at {note.At}; remove the note");
+        }
     }
 
     /// <summary>The versions map, and the default.</summary>

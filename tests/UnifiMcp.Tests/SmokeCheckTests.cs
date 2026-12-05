@@ -1,0 +1,164 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Builder;
+
+namespace UnifiMcp.Tests;
+
+/// <summary>
+/// tools/smoke-check.sh, the owner's check of a running server, run with bash and curl against the real server on a
+/// loopback LAN listener (Kestrel, not a test server) with a fake console behind it.
+/// </summary>
+public sealed class SmokeCheckTests
+{
+    private const string Token = "smoke-token-0123456789abcdef0123456789";
+    private static readonly string Script = Path.Combine(VersionTests.Root(), "tools", "smoke-check.sh");
+
+    private sealed class Server : IAsyncDisposable
+    {
+        public required WebApplication App { get; init; }
+        public required string Dir { get; init; }
+        public required string Address { get; init; }
+
+        public async ValueTask DisposeAsync()
+        {
+            await App.StopAsync();
+            await App.DisposeAsync();
+            Directory.Delete(Dir, recursive: true);
+        }
+    }
+
+    private static async Task<Server> StartAsync(bool consoleAnswers = true)
+    {
+        var dir = Directory.CreateTempSubdirectory("unifi-smoke").FullName;
+        var port = FreePort();
+        var unifi = new FakeUnifi().WithSite();
+        if (consoleAnswers) unifi.Route("GET", "/v1/info", """{"applicationVersion":"11.0.97"}""");
+        var settings = Harness.NewSettings(dir) with { LanListen = $"http://127.0.0.1:{port}", LanAccessToken = Token };
+        var app = McpHost.Build(settings, unifi);
+        await app.StartAsync();
+        return new Server { App = app, Dir = dir, Address = $"http://127.0.0.1:{port}" };
+    }
+
+    private static int FreePort()
+    {
+        using var l = new TcpListener(IPAddress.Loopback, 0);
+        l.Start();
+        return ((IPEndPoint)l.LocalEndpoint).Port;
+    }
+
+    private static (int Code, string[] Lines) Run(string? token, params string[] args) => RunWith(token, null, args);
+
+    /// <param name="tokenFile">SMOKE_TOKEN_FILE, as the systemd unit sets it.</param>
+    private static (int Code, string[] Lines) RunWith(string? token, string? tokenFile, params string[] args)
+    {
+        var bash = Bash();
+        var start = new ProcessStartInfo(bash, [Script.Replace('\\', '/'), .. args]) { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.Environment.Remove("SMOKE_TOKEN");
+        start.Environment.Remove("SMOKE_TOKEN_FILE");
+        if (token is not null) start.Environment["SMOKE_TOKEN"] = token;
+        if (tokenFile is not null) start.Environment["SMOKE_TOKEN_FILE"] = ApiDocumentsWorkflowTests.ToBash(tokenFile);
+        using var p = Process.Start(start)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(60_000))
+        {
+            p.Kill(entireProcessTree: true);
+            Assert.Fail("the smoke check did not finish");
+        }
+        return (p.ExitCode, (stdout.Result + stderr.Result).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    internal static string Bash()
+    {
+        string[] candidates = OperatingSystem.IsWindows()
+            ? [@"C:\Program Files\Git\bin\bash.exe", @"C:\Program Files\Git\usr\bin\bash.exe"]
+            : ["/bin/bash", "/usr/bin/bash"];
+        return candidates.First(File.Exists);
+    }
+
+    [Fact]
+    public async Task A_healthy_server_passes_the_four_checks_in_order()
+    {
+        await using var server = await StartAsync();
+        var (code, lines) = Run(Token, server.Address, "lan");
+        Assert.True(code == 0, string.Join('\n', lines));
+        var checks = lines.Where(l => l.StartsWith("smoke: ", StringComparison.Ordinal) && !l.StartsWith("smoke: passed", StringComparison.Ordinal)).ToList();
+        Assert.Equal(4, checks.Count);
+        Assert.All(checks, l => Assert.StartsWith("smoke: ok: ", l));
+        Assert.Contains("healthz", checks[0]);
+        Assert.Contains("lan", checks[0]);
+        Assert.Contains("initialize", checks[1]);
+        Assert.Contains("tools/list", checks[2]);
+        Assert.Contains("unifi_status", checks[3]);
+        Assert.Contains("UniFi Network 11.0.97", checks[3]);
+        Assert.Equal("smoke: passed", lines[^1]);
+    }
+
+    [Fact]
+    public async Task The_token_can_come_from_a_file_as_a_systemd_credential_gives_it()
+    {
+        await using var server = await StartAsync();
+        var file = Path.Combine(server.Dir, "smoke-token");
+        File.WriteAllText(file, Token + "\n");
+        var (code, lines) = RunWith(null, file, server.Address, "lan");
+        Assert.True(code == 0, string.Join('\n', lines));
+        Assert.Equal("smoke: passed", lines[^1]);
+
+        var (missing, said) = RunWith(null, Path.Combine(server.Dir, "no-such-file"), server.Address);
+        Assert.Equal(2, missing);
+        Assert.Contains(said, l => l.Contains("SMOKE_TOKEN_FILE"));
+    }
+
+    [Fact]
+    public async Task A_wrong_token_fails_from_initialize_on()
+    {
+        await using var server = await StartAsync();
+        var (code, lines) = Run("not-the-token-0123456789abcdef0123456789", server.Address);
+        Assert.Equal(1, code);
+        Assert.StartsWith("smoke: ok: healthz", lines[0]);
+        Assert.StartsWith("smoke: FAIL: initialize", lines[1]);
+        Assert.Contains(lines, l => l.StartsWith("smoke: FAIL: tools/list", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("smoke: FAIL: unifi_status", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Another_listener_than_expected_fails_healthz()
+    {
+        await using var server = await StartAsync();
+        var (code, lines) = Run(Token, server.Address, "public");
+        Assert.Equal(1, code);
+        Assert.StartsWith("smoke: FAIL: healthz", lines[0]);
+        Assert.Contains("lan", lines[0]);
+    }
+
+    [Fact]
+    public async Task A_console_the_server_cannot_read_fails_unifi_status()
+    {
+        await using var server = await StartAsync(consoleAnswers: false);
+        var (code, lines) = Run(Token, server.Address);
+        Assert.Equal(1, code);
+        Assert.StartsWith("smoke: FAIL: unifi_status", lines.Single(l => l.Contains("unifi_status ->")));
+    }
+
+    [Fact]
+    public void Nothing_answering_fails_every_check()
+    {
+        var (code, lines) = Run(Token, $"http://127.0.0.1:{FreePort()}");
+        Assert.Equal(1, code);
+        Assert.Equal(4, lines.Count(l => l.StartsWith("smoke: FAIL: ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void The_token_comes_from_the_environment_only()
+    {
+        var (code, lines) = Run(null, "http://127.0.0.1:1");
+        Assert.Equal(2, code);
+        Assert.Contains(lines, l => l.Contains("SMOKE_TOKEN"));
+        // curl reads it from a file only this user can read, so it never shows in the process list either.
+        var script = File.ReadAllText(Script);
+        Assert.DoesNotMatch(@"curl[^\n]*SMOKE_TOKEN", script);
+        Assert.Contains("umask 077", script);
+        Assert.Matches(@"-H @""\$work/auth""", script);
+    }
+}

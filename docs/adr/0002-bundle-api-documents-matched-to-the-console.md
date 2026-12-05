@@ -74,8 +74,11 @@ operations and their shapes) changes inside patch series as well as between mino
 
 ## Later
 
-- 0.15: a daily check that only detects new or changed documents and updates one issue, the smoke-check script, and
-  digest pins. New documents still come in only through the owner's pull request.
+- 0.15 (built): a daily check, `.github/workflows/api-documents.yml`, that only detects new or changed documents from
+  names, blob shas and history, never reading one, and keeps one issue current; `add` classifies a document against
+  the nearest lower one; `verify` refuses a removed enum value or a changed path parameter, as it does a removed
+  operation, unless the manifest's `removals` say why; the smoke-check script; and digest pins. New documents still
+  come in only through the owner's pull request.
 - A local document file, or the console serving its own document, would cover a brand-new build without a release.
   Neither is planned.
 

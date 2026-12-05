@@ -25,6 +25,42 @@ public sealed partial class ReleaseTests
     }
 
     [Fact]
+    public void Both_dockerfiles_pin_each_base_image_by_digest_and_agree()
+    {
+        // A tag can be pushed again; the digest cannot. Dependabot moves the tag and the digest together.
+        foreach (var image in new[] { "sdk", "aspnet" })
+        {
+            var digests = Dockerfiles.Select(f => Digest(File.ReadAllText(Path.Combine(Root, f)), $@"^FROM\s+(?:--platform=\S+\s+)?mcr\.microsoft\.com/dotnet/{image}:\S+?"))
+                .ToList();
+            Assert.All(digests, d => Assert.True(d is not null, $"a Dockerfile pins dotnet/{image} by tag only: add @sha256:<digest>"));
+            Assert.Single(digests.Distinct());
+        }
+    }
+
+    [Fact]
+    public void Both_compose_files_pin_the_same_cloudflared_by_tag_and_digest()
+    {
+        var pins = new[] { "docker-compose.yml", Path.Combine("deploy", "compose.yaml") }
+            .Select(f => Regex.Match(File.ReadAllText(Path.Combine(Root, f)), @"(?m)^\s+image: (cloudflare/cloudflared:\d{4}\.\d+\.\d+@sha256:[0-9a-f]{64})\s*$"))
+            .ToList();
+        Assert.All(pins, m => Assert.True(m.Success, "cloudflared must be pinned as cloudflare/cloudflared:<version>@sha256:<digest>"));
+        Assert.Single(pins.Select(m => m.Groups[1].Value).Distinct());
+    }
+
+    [Fact]
+    public void Dependabot_moves_cloudflared_in_both_compose_folders()
+    {
+        // The docker ecosystem reads only Dockerfiles; images in compose files are the docker-compose ecosystem's.
+        var compose = Assert.Single(DependabotUpdates(), u => u.Ecosystem == "docker-compose");
+        Assert.Equal(["/", "/deploy"], YamlList(compose.Block, "directories").Order(StringComparer.Ordinal));
+        Assert.Matches(@"(?m)^    groups:\s*$", compose.Block);
+        // cloudflared's versions are dates, so a new year is a "major": it must not be ignored. The server's own image is
+        // moved by tools/release.sh, not Dependabot.
+        Assert.DoesNotContain("version-update:semver-major", compose.Block);
+        Assert.Matches(@"dependency-name:\s*""?[^""\n]*unifi-mcp", compose.Block);
+    }
+
+    [Fact]
     public void The_image_runtime_is_not_older_than_the_aspnet_packages_the_server_is_built_and_tested_with()
     {
         var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
@@ -756,6 +792,14 @@ public sealed partial class ReleaseTests
         var m = Regex.Match(text, $@"(?m)^FROM\s+(?:--platform=\S+\s+)?mcr\.microsoft\.com/dotnet/{image}:(\S+?)(?:@sha256:[0-9a-f]{{64}})?(?:\s|$)");
         Assert.True(m.Success, $"{dockerfile} has no FROM mcr.microsoft.com/dotnet/{image}");
         return m.Groups[1].Value;
+    }
+
+    /// <summary>The sha256 digest pinned right after the first line matching <paramref name="prefix"/>; null when it has none.</summary>
+    private static string? Digest(string text, string prefix)
+    {
+        var m = Regex.Match(text, $@"(?m){prefix}(?:@sha256:([0-9a-f]{{64}}))?(?:\s|$)");
+        Assert.True(m.Success, $"no line matches {prefix}");
+        return m.Groups[1].Success ? m.Groups[1].Value : null;
     }
 
     [GeneratedRegex("""<PackageReference Include="Microsoft\.(?:AspNetCore\.[\w.]+|Data\.Sqlite)" Version="(10\.\d+\.\d+)" />""")]

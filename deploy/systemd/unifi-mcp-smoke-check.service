@@ -1,0 +1,27 @@
+# The owner's scheduled smoke check (README, Owner's Fleet setup): tools/smoke-check.sh against the LAN listener that
+# deploy/compose.yaml publishes on this host's loopback only. Started by unifi-mcp-smoke-check.timer; a failed run
+# starts unifi-mcp-smoke-alert.service, which mails the owner.
+# Install: sudo install -D -m 755 tools/smoke-check.sh /usr/local/lib/unifi-mcp/smoke-check.sh, and put the value of
+# the MCP_LAN_ACCESS_TOKEN owner key in /etc/unifi-mcp/smoke-token (root, mode 600).
+# Install it only on a host where no untrusted local user or process runs: it sends that token to whatever answers on
+# 127.0.0.1:20742, and while the container is stopped any local process can listen there and take it.
+[Unit]
+Description=unifi-mcp smoke check (healthz, initialize, tools/list, unifi_status)
+Wants=network-online.target
+After=network-online.target
+OnFailure=unifi-mcp-smoke-alert.service
+
+[Service]
+Type=oneshot
+# The token reaches the check as a credential: a file only this unit can read, never its command line or environment.
+LoadCredential=smoke-token:/etc/unifi-mcp/smoke-token
+Environment=SMOKE_TOKEN_FILE=%d/smoke-token
+ExecStart=/usr/local/lib/unifi-mcp/smoke-check.sh http://127.0.0.1:20742 lan
+TimeoutStartSec=3min
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX

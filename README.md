@@ -104,6 +104,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   - `run/mcp.sock`, optional tailnet access: reached through `tailscale serve`, which stamps `Tailscale-User-Login`; the server
     checks it against an allow-list. The public socket ignores that header. The tunnel container mounts only
     `run-public`, so it can't reach this socket and send a login of its choosing.
+- In both Compose files the tunnel container is on a network of its own (`tunnel`), not the server's, so it can't open
+  the server's TCP ports either (the LAN listener, the setup page): the two share the public socket's folder and nothing
+  else. Both networks still reach the internet. `tests/compose/socket-isolation.sh` checks this on a running host.
 - At startup the server removes only a stale socket at either path. A file, a link or a socket someone still listens
   on is left alone and the server stops with a message naming the path; so does a second server on the same folders.
 - The LAN listener ([guide 4](#guide-4-claude-code-across-your-lan)) is off unless `MCP_LAN_LISTEN` is set. It serves only
@@ -620,6 +623,22 @@ docker compose pull && docker compose up -d
 To build from your checkout instead of pulling the published image, uncomment `build: .` and `pull_policy: build` in
 `docker-compose.yml`, then `docker compose up -d --build`. For guide 1, `git pull` and run `dotnet run` again.
 
+To check a running server from outside, after an update or any time, run `tools/smoke-check.sh` from a checkout on any
+machine with bash and curl. In order, it calls `/healthz` and names the listener that answered, then runs MCP
+`initialize`, `tools/list` and `unifi_status` (which reads the console). It prints one pass or fail line per check, exits
+non-zero if any failed, and changes nothing. Give it the address and, in `SMOKE_TOKEN`, the token that address takes:
+`MCP_ACCESS_TOKEN` for the public address, `MCP_LAN_ACCESS_TOKEN` for the LAN listener (guide 4). The token is never an
+argument, so it stays out of your shell history; read it without echoing it:
+
+```sh
+read -rs SMOKE_TOKEN && export SMOKE_TOKEN
+tools/smoke-check.sh http://192.168.1.20:7420 lan
+```
+
+The second argument is optional: the listener `/healthz` must name (`public`, `lan` or `tailnet`). The script needs a token,
+so a server that takes neither (sign-in only) can be checked only as far as `/healthz`, with
+`curl -fsS <address>/healthz`.
+
 To check a release image before you run it, with the GitHub CLI: the first command checks it was built and signed by
 this repository's release workflow for the tag `v<version>`, the second checks its SBOM (what it contains) was signed
 the same way. A tag can move (`latest` does with every release), so the commands resolve the tag to a digest once and check that
@@ -1020,6 +1039,42 @@ deploy until step 3 is done; the tailnet side keeps working throughout.
 3. Owner, Cloudflare Zero Trust: edit the route for `<host>`, Service URL `unix:/run/unifi-mcp-public/public.sock`.
 4. Check: the logs have no `Public socket not bound` line, and `https://<host>/healthz` answers `ok`. The tailnet route
    (`tailscale serve` on `run/mcp.sock`) needs no change. The old `run/public.sock` can be deleted.
+
+#### The scheduled smoke check
+
+A systemd timer on fleet-mini runs `tools/smoke-check.sh` every half hour against the LAN listener, which
+`deploy/compose.yaml` publishes on the host's loopback only (`127.0.0.1:20742`), and mails you when a run fails: at most
+once in six hours for one failure, and again at once if it fails after passing. The units are in `deploy/systemd/`.
+
+> **Install the timer only on a host where no untrusted local user or process runs.** The check sends the LAN token to
+> whatever answers on `127.0.0.1:20742`. While the container is stopped (a deploy, a restart, a crash), any local process
+> can listen on that port, and the next run hands it the token, which works on the LAN listener. On fleet-mini, where
+> only you and Fleet run things, that is acceptable; on a shared host, leave the timer off. The units are opt-in: nothing
+> installs them but you.
+
+1. Owner, before the deploy that brings the listener (Fleet refuses to deploy while a declared key is unset): make a
+   token and keep it for step 3, then `fleet-key set MCP_LAN_ACCESS_TOKEN` with it and
+   `fleet-key allow MCP_LAN_ACCESS_TOKEN unifi-mcp`. `openssl rand -hex 32` makes one; it must be at least 32 characters.
+2. Deploy (the owner merges the release). Check `curl -s -D - -o /dev/null http://127.0.0.1:20742/healthz` on
+   fleet-mini answers 200 with `Unifi-Mcp-Listener: lan`.
+3. Owner, on fleet-mini, from a checkout of the release:
+
+   ```sh
+   sudo install -D -m 755 tools/smoke-check.sh /usr/local/lib/unifi-mcp/smoke-check.sh
+   sudo install -D -m 755 tools/smoke-alert.sh /usr/local/lib/unifi-mcp/smoke-alert.sh
+   sudo install -m 644 deploy/systemd/unifi-mcp-smoke-* /etc/systemd/system/
+   sudo install -d -m 700 /etc/unifi-mcp
+   sudo bash -c 'umask 077; read -rs t; printf "%s\n" "$t" > /etc/unifi-mcp/smoke-token'   # paste the token from step 1
+   echo 'SMOKE_ALERT_TO=you@example.com' | sudo tee /etc/unifi-mcp/smoke-alert.env >/dev/null
+   sudo systemctl daemon-reload && sudo systemctl enable --now unifi-mcp-smoke-check.timer
+   ```
+
+4. The alert needs a working `mail` command on fleet-mini, for example `bsd-mailx` with `msmtp-mta` relaying through
+   your mail provider. Test it with `echo test | mail -s test you@example.com`, then run the check once by hand:
+   `sudo systemctl start unifi-mcp-smoke-check.service && journalctl -u unifi-mcp-smoke-check.service -n 10`.
+   To test the alert itself, `sudo systemctl start unifi-mcp-smoke-alert.service`.
+
+After a release that changes either script, install it again (step 3's first two lines).
 
 #### Allow-list behaviour
 

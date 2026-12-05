@@ -10,9 +10,8 @@ namespace ApiDocumentsTool;
 /// copy (developer.ui.com, then apidoc-cdn.ui.com) and falls back to the community mirror, pinned to the commit that
 /// last changed the file. The bundle keeps one document per contract: a new contract adds a file; the same contract
 /// only maps the version, and swaps the kept file when this copy is official and the kept one is not, or is a newer
-/// copy from the same kind of source. It works out the manifest's lists for the bundle as it would be and, if a copy that
-/// would go marks a field secret that nothing would then hide, refuses and changes nothing; otherwise it writes the
-/// bundle and runs <see cref="Verifier"/>. The result is a change for the maintainer to
+/// copy from the same kind of source. It then regenerates the manifest's lists, fails if the copy that went marked a
+/// field secret that nothing now hides, and runs <see cref="Verifier"/>. The result is a change for the maintainer to
 /// review in a pull request; nothing here commits or merges.
 /// </summary>
 public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter output)
@@ -56,8 +55,38 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         var fetched = await FetchOfficialAsync(version, ct);
         if (fetched is null && serving is not null)
         {
-            output.WriteLine($"{version} is already served by {serving.Version} ({serving.SourceText}), and there is still no official copy; nothing to do.");
-            return 0;
+            if (serving.Version != version || serving.IsOfficial)
+            {
+                output.WriteLine($"{version} is already served by {serving.Version} ({serving.SourceText}), and there is still no official copy; nothing to do.");
+                return 0;
+            }
+            // This version's own community copy: the daily check reports when the mirror's file changes, and this takes it
+            // again so the change is classified and reviewed. Most such changes are reformatting.
+            var again = await FetchMirrorAsync(version, ct);
+            if (again is null || again.File.Blob == serving.Blob)
+            {
+                output.WriteLine(again is null
+                    ? $"{version}: the mirror no longer has it, and there is no official copy; the pinned copy stays."
+                    : $"{version} is already served by its own community copy, and the mirror's copy is unchanged; nothing to do.");
+                return 0;
+            }
+            output.WriteLine($"{version}: the mirror's copy changed since it was pinned (blob {serving.Blob} is now {again.File.Blob}).");
+            // Other versions this copy serves would take a new contract with it, never checked against their consoles.
+            var aliases = versions.Where(v => v.Value == version && v.Key != version).Select(v => v.Key).ToList();
+            if (aliases.Count > 0 && DocumentComparison.Compare(folder.Read(version), again.File) is { SameContract: false } change)
+            {
+                output.WriteLine($"Refused: the new copy has a different contract, and {version}.json also serves {string.Join(", ", aliases)}, "
+                                 + "whose consoles would get it unchecked. Nothing was changed.");
+                foreach (var line in change.Lines()) output.WriteLine("  " + line);
+                // Not "run add for the alias": its copy has this pinned contract, so add would map it straight back, and an alias
+                // that is the oldest version cannot be added once it is out of the versions map. The way on is by hand.
+                output.WriteLine($"The pinned copy stays. To take the new one, first give {(aliases.Count == 1 ? "that version" : "each of those versions")} "
+                                 + "a document entry of its own by hand: its own copy in openapi/network, an entry in manifest.json's documents, "
+                                 + $"and itself as its value in versions. Then run regenerate and verify, and run add {version} again.");
+                return 1;
+            }
+            output.WriteLine("Taking it again.");
+            fetched = again;
         }
         fetched ??= await FetchMirrorAsync(version, ct);
         if (fetched is null)
@@ -74,6 +103,8 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
 
         var entry = new ManifestDocument(version, fetched.Source, fetched.Url, fetched.Commit, file.Blob, file.Sha256, file.Contract,
             DateTime.UtcNow.ToString("yyyy-MM-dd"));
+        // Read before any file below is replaced or removed.
+        var comparisons = await ClassifyAsync(documents, version, fetched, ct);
         // An official copy of a version a community copy already is: replace that entry first, keeping what maps to it.
         // Copies of one version should share a contract; when they do not, say so loudly for the review.
         var previous = documents.FirstOrDefault(d => d.Version == version);
@@ -93,7 +124,10 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         {
             documents.Add(entry);
             kept = version;
-            output.WriteLine($"{version}: a new contract; added {version}.json ({entry.SourceText}).");
+            output.WriteLine(previous is null
+                ? $"{version}: a new contract; added {version}.json ({entry.SourceText})."
+                : $"{version}: this copy ({entry.SourceText}) replaces the one pinned before, "
+                  + (previous.Contract == file.Contract ? "with the same contract." : "with a different contract."));
         }
         else if (Better(entry, same))
         {
@@ -109,6 +143,12 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             kept = same.Version;
             output.WriteLine($"{version}: the same contract as {same.Version} ({same.SourceText}), which stays; only the versions map changes.");
         }
+        foreach (var (title, comparison) in comparisons)
+        {
+            output.WriteLine();
+            output.WriteLine(title);
+            foreach (var line in comparison.Lines()) output.WriteLine("  " + line);
+        }
         // The entry this copy replaced is gone, and another document keeps its contract: every version it served moves
         // to the document that stays.
         if (kept != version && previous is not null)
@@ -123,6 +163,7 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
             Versions = Generator.Ordered(versions),
             Renames = manifest?.Renames ?? [],
             RedactionExceptions = manifest?.RedactionExceptions ?? [],
+            Removals = manifest?.Removals ?? [],
             Generated = new GeneratedLists([], new Dictionary<string, IReadOnlyList<SecretField>>()),
         };
         // The lists come from the bundle as it would be, this copy read from memory, before anything on disk changes:
@@ -145,6 +186,42 @@ public sealed class Intake(BundleFolder folder, HttpClient http, TextWriter outp
         var problems = Verifier.Run(folder);
         foreach (var problem in problems) output.WriteLine($"verify: {problem}");
         return problems.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The comparisons the review needs: with the nearest lower document, with the copy of this version it replaces, and,
+    /// for an official copy, with the mirror's copy of the same version when the mirror has one.
+    /// </summary>
+    private async Task<List<(string Title, DocumentComparison Comparison)>> ClassifyAsync(List<ManifestDocument> documents, string version,
+        Fetched fetched, CancellationToken ct)
+    {
+        var parsed = NetworkVersion.Parse(version);
+        var result = new List<(string, DocumentComparison)>();
+        if (documents.Where(d => d.Parsed < parsed).MaxBy(d => d.Parsed) is { } lower)
+            result.Add(($"Compared with {lower.Version}, the nearest lower document:", DocumentComparison.Compare(folder.Read(lower.Version), fetched.File)));
+        if (documents.FirstOrDefault(d => d.Version == version) is not null)
+            result.Add(("Compared with the copy it replaces:", DocumentComparison.Compare(folder.Read(version), fetched.File)));
+        if (fetched.Source == ManifestDocument.Official)
+        {
+            Fetched? mirror = null;
+            try { mirror = await FetchMirrorAsync(version, ct); }
+            catch (Exception e) when (e is HttpRequestException or InvalidDataException or JsonException
+                || (e is OperationCanceledException && !ct.IsCancellationRequested))
+            {
+                output.WriteLine($"Could not compare with the mirror's copy of {version}: {e.Message}");
+            }
+            // The mirror's copy is only compared, never taken in: nothing wrong with it may stop the official copy coming in.
+            // The server's reading (missing components or paths, say) is what fails on a copy that is no usable document.
+            if (mirror is not null)
+            {
+                try { result.Add(($"The official copy compared with the mirror's copy of {version}:", DocumentComparison.Compare(mirror.File, fetched.File))); }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    output.WriteLine($"Could not compare with the mirror's copy of {version}: it does not read as an API document ({e.Message}).");
+                }
+            }
+        }
+        return result;
     }
 
     /// <summary>Official over community; between two of the same kind, the newer version.</summary>
