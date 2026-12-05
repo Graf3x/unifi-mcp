@@ -60,9 +60,13 @@ public sealed class SmokeCheckTests
         if (tokenFile is not null) start.Environment["SMOKE_TOKEN_FILE"] = ApiDocumentsWorkflowTests.ToBash(tokenFile);
         using var p = Process.Start(start)!;
         var stdout = p.StandardOutput.ReadToEndAsync();
-        var stderr = p.StandardError.ReadToEnd();
-        Assert.True(p.WaitForExit(60_000), "the smoke check did not finish");
-        return (p.ExitCode, (stdout.Result + stderr).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        var stderr = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(60_000))
+        {
+            p.Kill(entireProcessTree: true);
+            Assert.Fail("the smoke check did not finish");
+        }
+        return (p.ExitCode, (stdout.Result + stderr.Result).Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
     internal static string Bash()
