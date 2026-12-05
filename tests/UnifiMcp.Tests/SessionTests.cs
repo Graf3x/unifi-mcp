@@ -229,6 +229,30 @@ public class SessionTests
         Assert.All(between, c => Assert.Equal(": keep-alive\n\n", c.Text));
     }
 
+    // The MCP route answers /mcp, /mcp/ and any case of either, so the keep-alive must cover every spelling.
+    [Theory]
+    [InlineData("/mcp")]
+    [InlineData("/mcp/")]
+    [InlineData("/MCP/")]
+    [InlineData("/Mcp")]
+    public async Task The_keep_alive_fills_a_held_form_stream_on_every_spelling_of_the_path(string path)
+    {
+        await using var h = await StartAsync(keepAlive: TimeSpan.FromMilliseconds(300));
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+
+        var args = JsonSerializer.Serialize(Body());
+        using var call = Raw.Post($$$"""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"{{{Tool}}}","arguments":{{{args}}}}}""", Harness.Login, sessionId);
+        call.RequestUri = new Uri(path, UriKind.Relative);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await h.Http.SendAsync(call, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(cts.Token));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(await Raw.ReadUntilAsync(reader, l => l.Contains("elicitation/create"), cts.Token), "no form");
+        Assert.True(await Raw.ReadUntilAsync(reader, l => l == ": keep-alive", cts.Token), "no keep-alive after the form");
+        await cts.CancelAsync();
+    }
+
     [Fact]
     public void The_keep_alive_comes_well_inside_a_proxys_100_second_idle_cut() =>
         Assert.InRange(McpHost.KeepAlive, TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(50));
@@ -506,6 +530,14 @@ internal static class Raw
         if (login is not null) req.Headers.Add(CallerPolicy.LoginHeader, login);
         if (sessionId is not null) req.Headers.Add("Mcp-Session-Id", sessionId);
         return req;
+    }
+
+    /// <summary>Reads lines until one matches; false when the stream ends first.</summary>
+    public static async Task<bool> ReadUntilAsync(StreamReader reader, Func<string, bool> match, CancellationToken ct)
+    {
+        while (await reader.ReadLineAsync(ct) is { } line)
+            if (match(line)) return true;
+        return false;
     }
 
     /// <summary>Reads a held tools/call stream up to the server's elicitation/create request.</summary>

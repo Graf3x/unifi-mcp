@@ -109,7 +109,8 @@ public static class SessionBinding
 
     private static string Prefix(Listener listener) => listener.ToString().ToLowerInvariant() + ":";
 
-    private static bool IsMcp(PathString path) =>
+    /// <summary>The MCP endpoint, as routing matches it: <c>/mcp</c> or <c>/mcp/</c>, in any case.</summary>
+    internal static bool IsMcp(PathString path) =>
         path.Equals("/mcp", StringComparison.OrdinalIgnoreCase) || path.Equals("/mcp/", StringComparison.OrdinalIgnoreCase);
 }
 

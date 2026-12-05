@@ -101,10 +101,13 @@ internal sealed class SseKeepAliveStream : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
 
-    /// <summary>Wraps every POST to <c>/mcp</c>; the wrapper only ever writes on a started text/event-stream response.</summary>
+    /// <summary>
+    /// Wraps every POST to the MCP endpoint, on every spelling routing accepts (<see cref="SessionBinding.IsMcp"/>); the
+    /// wrapper only ever writes on a started text/event-stream response.
+    /// </summary>
     public static void Use(WebApplication app, TimeSpan interval) => app.Use(async (ctx, next) =>
     {
-        if (!HttpMethods.IsPost(ctx.Request.Method) || ctx.Request.Path != "/mcp")
+        if (!HttpMethods.IsPost(ctx.Request.Method) || !SessionBinding.IsMcp(ctx.Request.Path))
         {
             await next();
             return;
