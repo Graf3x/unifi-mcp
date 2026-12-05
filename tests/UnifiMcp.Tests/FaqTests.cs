@@ -492,6 +492,18 @@ public class FaqTests
     }
 
     [Fact]
+    public async Task An_ipv6_additional_subnet_is_skipped_and_leaves_no_client_unknown()
+    {
+        await using var h = await Harness.StartAsync();
+        SeedOffice(h.Unifi, "2001:db8::1/64", "198.51.100.1/24");
+        var (text, isError) = await h.CallAsync("who_is_on_network_faq");
+        Assert.False(isError, text);
+        Assert.Contains("## Office (VLAN 10, 192.0.2.1/24 + 198.51.100.1/24): 2 client(s)", text);
+        Assert.DoesNotContain("## Network unknown", text);
+        Assert.Contains("## No matching network", text);
+    }
+
+    [Fact]
     public async Task An_additional_subnet_with_spaces_around_it_counts()
     {
         await using var h = await Harness.StartAsync();

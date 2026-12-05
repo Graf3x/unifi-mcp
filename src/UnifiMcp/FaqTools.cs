@@ -286,6 +286,8 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                         {
                             var text = e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : e.GetRawText();
                             if (ParseSubnet(text) is { } subnet) extra.Add(subnet);
+                            // An IPv6 subnet is readable, just not one an IPv4 client can be on: skipped, not unknown.
+                            else if (IsIpv6Subnet(text)) continue;
                             else if (text.Length > 0) unreadable.Add(text);
                         }
                 }
@@ -357,6 +359,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         text?.Split('/') is [var address, var bits] && ToUInt(address) is not null && Prefix(bits) is { } prefix
             ? (IPAddress.Parse(address), prefix)
             : null;
+
+    private static bool IsIpv6Subnet(string text) =>
+        text.Split('/') is [var address, var bits] && int.TryParse(bits, out var n) && n is >= 0 and <= 128
+        && IPAddress.TryParse(address, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
 
     /// <summary>A prefix length 1 to 32, written as a number or as a contiguous dotted mask.</summary>
     private static int? Prefix(string bits)
