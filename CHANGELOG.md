@@ -121,6 +121,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Codex reads this repository's Claude Code plugin marketplace too, and from it added a server at the literal address
+  `${user_config.url}` (and, from `unifi-token`, without the token). Each plugin now has a Codex manifest,
+  `.codex-plugin/plugin.json`, that brings the `getting-started` skill and no server; the server is added with
+  `codex mcp add`. `tools/release.sh` moves its version with the rest.
 - The Tailscale Funnel route works. tailscaled sends Funnel requests to the public socket with `Host: localhost` and the
   real name in `X-Forwarded-Host`, so the connector refused every one with 421. With a ts.net `MCP_PUBLIC_BASE_URL`, it
   now takes the host from `X-Forwarded-Host` and nothing else: tailscaled's HTTP proxy strips a client's copy and sets

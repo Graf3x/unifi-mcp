@@ -27,7 +27,8 @@ and point them to the setup page link in the server's startup log; don't guess v
 
 - **401**: the token is wrong or missing. With the `unifi-token` plugin, the user fixes it with
   `/plugin configure unifi-token@unifi-mcp` and restarts Claude Code. With the `unifi` plugin on the connector's address,
-  they sign in again from `/mcp`.
+  they sign in again from `/mcp`. In Codex, the bearer token variable that `codex mcp get unifi` names
+  must hold the token where Codex starts; on the connector's address they sign in again with `codex mcp login unifi`.
 - **403** on a tailnet address: their Tailscale login is not in `MCP_ALLOWED_LOGINS`.
 - **503**: the server runs but the connector is not configured; its startup log line names what is missing.
 - **No answer**: the address or port is wrong, or the server is down (`docker compose ps` on its host).
@@ -35,7 +36,7 @@ and point them to the setup page link in the server's startup log; don't guess v
 ## Rules
 
 - Never ask the user to paste the UniFi API key, a token or a sign-in code into the chat. Each belongs in the server's
-  `.env` or a plugin form.
+  `.env`, a plugin form or an environment variable.
 - A write needs the owner's approval on a confirmation form that shows the whole change. Don't call a write tool to see
   what happens, and don't set `confirm` unless the user asked for that exact change.
 - Answers name the user's clients and carry their addresses: keep them to what the user asked.

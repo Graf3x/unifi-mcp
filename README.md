@@ -545,6 +545,11 @@ restart Claude Code. With `unifi` on the connector's address, run `/mcp` and cho
 browser shows the same sign-in page as in Claude, and the code is on the setup page. Each release moves the plugins'
 version, so `/plugin update` picks up a new skill.
 
+Codex reads this marketplace too (`codex plugin marketplace add Graf3x/unifi-mcp`), but it has no form to ask for
+the address or keep a token, so in Codex each plugin brings only the `getting-started` skill. Add the server itself
+with `codex mcp add unifi --url <address>`, and for a token `--bearer-token-env-var <variable>` naming an
+environment variable that holds it.
+
 ### Unraid
 
 The template in `unraid/unifi-mcp.xml` runs the published image with the token-only LAN listener of
