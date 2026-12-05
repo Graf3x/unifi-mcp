@@ -116,15 +116,18 @@ public static class WriteApproval
                                                + "form had ended before they approved it, so nobody would have seen the result. "
                                                + "If the owner still wants this change, call the tool again; they will be asked again."));
             }
-            var how = answer.IsAccepted ? "not approved: accepted without approve set to true"
-                : string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase) ? "cancelled on form" : "declined by form";
+            var cancelled = string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase);
+            var how = answer.IsAccepted ? "not approved: accepted without approve set to true" : cancelled ? "cancelled on form" : "declined by form";
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
             // An accept without the tick is not a no: the owner may have missed the box, or the client answered by itself.
             return new Stop(ToolText.Ok(answer.IsAccepted
                 ? $"The form came back without Approve ticked, so nothing was sent ({op.Method} {path}). "
                   + "Ask the owner whether to try again."
-                : $"The owner declined this change. Nothing was sent ({op.Method} {path}). "
-                  + "Do not retry it unless the owner asks you to."));
+                // A client can decline or cancel a form without showing it (Codex does under some approval settings), so
+                // this does not say the owner saw it.
+                : $"The form was {(cancelled ? "cancelled" : "declined")}, by the owner or by their client "
+                  + $"without showing it, so nothing was sent ({op.Method} {path}). Do not retry it unless the owner asks you to; "
+                  + "if they say they saw no form, their client did not show it."));
         }
 
         // A session: the form goes out from here, under an id of its own, and only the answer to it counts. Whatever

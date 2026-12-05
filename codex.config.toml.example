@@ -1,10 +1,7 @@
 # unifi-mcp for Codex: the CLI, the IDE extension and the Codex app all read ~/.codex/config.toml.
 # Copy the [mcp_servers.unifi] table into it and keep the one url line for your route. Checked against Codex 0.174.0.
-# Codex reads only, for now: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form
-# only on 2026-07-28, so it refuses Codex's writes (see the README's Codex section).
-# Don't turn on Codex's under-development `[features] mcp_2026_07_28` for this server. With it on, Codex reaches the
-# approval form, and under Full access (approval `never` with full disk access, or no sandbox) it accepts the form
-# without showing it, so writes run unseen.
+# Each write asks the owner on the approval form, which Codex shows on its session (see the README's Codex section).
+# Leave Codex's under-development `[features] mcp_2026_07_28` off: Codex shows the form without it.
 # Each `codex mcp add unifi` replaces this table: keep one route.
 
 [mcp_servers.unifi]

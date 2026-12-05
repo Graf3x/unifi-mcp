@@ -39,12 +39,10 @@ and point them to the setup page link in the server's startup log; don't guess v
 
 - Never ask the user to paste the UniFi API key, a token or a sign-in code into the chat. Each belongs in the server's
   `.env`, a plugin form or the client's own settings.
-- A write needs the owner's approval on a confirmation form that shows the whole change. The server offers the form only
-  on MCP 2026-07-28, and Codex connects on 2025-06-18 by default, so Codex today can't show it. A client that can't show
-  the form is refused writes unless the owner turned on the confirm fallback (`getting_started` says). With the fallback
+- A write needs the owner's approval on a confirmation form that shows the whole change: they set approve
+  to true (a checkbox in Claude, True in Codex) and accept. `getting_started` says whether this client can show it. A client that can't show the form is
+  refused writes unless the owner turned on the confirm fallback (`getting_started` says). With the fallback
   on, the write runs only when called again with `confirm` set to the tool's name: show the user the preview and wait
   for their yes first. Don't call a write tool to see what happens, and don't set `confirm` unless the user asked for
   that exact change.
-- Don't suggest turning on Codex's under-development `[features] mcp_2026_07_28` for this server: with it, Codex
-  reaches the form, and under Full access it accepts the form without showing it, so writes run unseen.
 - Answers name the user's clients and carry their addresses: keep them to what the user asked.

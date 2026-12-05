@@ -623,9 +623,10 @@ public sealed partial class SetupPageTests
         Assert.DoesNotContain("--bearer-token-env-var", codex); // no token set: Codex signs in instead
         Assert.Contains("codex mcp login unifi", codex);
         Assert.Contains("the code appears at the top of this page", codex);
-        Assert.Contains("<p class=\"aside\">Codex reads only: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so it refuses Codex's writes.</p>", codex);
-        Assert.Contains("Don't turn on Codex's under-development <code>[features] mcp_2026_07_28</code> for this server.", codex);
-        Assert.Contains("it accepts the form without showing it, so writes run unseen.", codex);
+        Assert.Contains("Each write asks you on the approval form, which Codex shows on its session", codex);
+        Assert.Contains("Leave Codex's under-development <code>[features] mcp_2026_07_28</code> off: Codex shows the form without it.", codex);
+        Assert.DoesNotContain("reads only", codex);
+        Assert.DoesNotContain("run unseen", codex);
         Assert.Contains($"href=\"#{SetupHtml.CodexSection}\"", codex); // into this page's guide, not out to GitHub
         Assert.Contains("Connect Claude", page);
     }
@@ -722,15 +723,16 @@ public sealed partial class SetupPageTests
         Assert.Equal(login, headers[CallerPolicy.LoginHeader]);
     }
 
+    // Codex shows the form, so the confirm fallback, for clients without one, changes nothing in its panel.
     [Fact]
-    public async Task With_the_confirm_fallback_on_the_codex_panel_warns_that_the_model_approves_its_own_writes()
+    public async Task With_the_confirm_fallback_on_the_codex_panel_still_says_each_write_asks_on_the_form()
     {
         await using var s = await StartAsync(tweak: x => x with { AllowConfirmFallback = true });
         await s.UnlockAsync();
         var codex = Codex(await s.Http.GetStringAsync("/setup"));
-        Assert.Contains("<p class=\"aside warn\">By default Codex connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28. With the confirm fallback on, the model approves its own writes there.</p>", codex);
-        Assert.DoesNotContain("refuses Codex's writes", codex);
-        Assert.Contains("[features] mcp_2026_07_28", codex);
+        Assert.Contains("Each write asks you on the approval form, which Codex shows on its session", codex);
+        Assert.DoesNotContain("confirm fallback", codex);
+        Assert.DoesNotContain("approves its own writes", codex);
     }
 
     [Theory]

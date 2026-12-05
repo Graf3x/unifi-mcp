@@ -27,7 +27,8 @@ follow [Semantic Versioning](https://semver.org/).
   2025-06-18) gets an MCP session, and the confirmation form reaches it as `elicitation/create`; it used to be refused
   every write. 2026-07-28 requests (Claude) stay stateless and get the form in the result as before. A session belongs
   to the caller and listener that opened it, ends after 30 idle minutes (200 idle sessions at most) and on a restart,
-  after which the client gets 404 and starts a new one. `docs/adr/0003` records the decision.
+  after which the client gets 404 and must start a new one (Codex is still to be checked doing so on its own).
+  `docs/adr/0003` records the decision.
 - `getting_started` says, when writes are on, whether the client asking can show the owner's form.
 - A daily check of the API documents (`.github/workflows/api-documents.yml`, 08:20 UTC or by hand). It compares the
   manifest with the community mirror's file names, blob shas and history and with Ubiquiti's list of official versions,
@@ -63,26 +64,27 @@ follow [Semantic Versioning](https://semver.org/).
   (`--bearer-token-env-var`), `http_headers` in `config.toml` for guide 1, `http_headers_helper` for an editor or app
   that can't see the token's variable (with a way to store the token that keeps it out of shell history), and
   `output_token_limit` as a guard on `call_read_operation`'s budget: the default already fits with OpenAI's catalog
-  models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says plainly that Codex reads
-  only for now: by default it connects on MCP 2025-06-18, and the server offers the approval form only on 2026-07-28,
-  so it refuses Codex's writes. It warns not to turn on Codex's under-development `mcp_2026_07_28` feature, under
-  which Codex in Full access accepts the form without showing it, and that with the confirm fallback on, Codex's
-  `approvals_reviewer = "auto_review"` leaves no person in the loop. It says this repository's marketplace brings
-  Codex the skill and not the server. `codex.config.toml.example` has the same blocks, and the README's guide table
+  models, and the setting holds for any model or a lowered `tool_output_token_limit`. It says how Codex takes the
+  approval form on its session under each approval setting (shown with `on-request` or `untrusted`; with `never` the
+  call is refused or the form declined unless a client takes input in Full access; cancelled by `codex exec`; never
+  accepted for the owner), that with `approvals_reviewer = "auto_review"` an AI reviewer answers
+  Codex's own prompt but not the server's form, and to leave the under-development `mcp_2026_07_28` feature off.
+  It says this repository's marketplace brings Codex the skill and not the server. `codex.config.toml.example` has the same blocks, and the README's guide table
   has a row for Codex.
 - The setup page has a Connect Codex panel next to Connect Claude, with the command or `config.toml` lines for the
   server's own settings. It names the token's environment variable, never the token, with separate variables for
   `MCP_ACCESS_TOKEN` (`UNIFI_MCP_TOKEN`) and the plain-HTTP LAN listener's token (`UNIFI_MCP_LAN_TOKEN`), and says
-  what happens to Codex's writes (refused, or approved by the model itself when the confirm fallback is on), with the
-  same warning about `mcp_2026_07_28`.
+  that each write asks the owner on the form, and that under approval `never` or in `codex exec` nothing is sent.
 
 ### Changed
 
 - The setup page and the sign-in pages no longer assume the client is Claude: the ports are "To clients", the checks
   say "a client", and a failed Google sign-in says to go back to the application. The `getting-started` skill (the
-  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that Codex today
-  can't reach the approval form (it connects on MCP 2025-06-18 by default), so its writes are refused unless the owner
-  turned on the confirm fallback.
+  same copy in both plugins) covers Codex too: signing in again with `codex mcp login unifi`, and that Codex shows the
+  approval form too, unless its approval is `never` or it runs as `codex exec`.
+- A declined or cancelled form no longer tells the model the owner declined: a client can decline a form without
+  showing it (Codex does under approval `never` and in `codex exec`), so the result says the form was declined or
+  cancelled by the owner or by their client, and that if the owner saw no form, their client did not show it.
 - `ToolContractTests` holds every tool's Codex name, `mcp__unifi__<tool>`, to 64 characters of `[A-Za-z0-9_]`. That is
   our own limit, tighter than Codex's 128, so no name is ever rewritten on its way to the model.
 - The confirmation form has one field, `approve`, that the owner must tick. An accept without it (no content, `{}`, the

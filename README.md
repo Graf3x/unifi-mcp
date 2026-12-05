@@ -33,8 +33,8 @@ on your network next to one UniFi Network console, and it only reads unless you 
 It is built with .NET 10 and the official `ModelContextProtocol` SDK. It bundles 14 API documents, 10.0.162 to 11.1.58,
 in `openapi/network/`, and at startup uses the one that fits your console's version, or the newest official one,
 11.0.97, when it can't read it ([FAQ](#faq)). Claude Code can also connect directly, on the same machine, over your tailnet or across your
-LAN, and clients that send a fixed header can use an access token. OpenAI's Codex reads from it on the same routes
-([Codex](#codex-cli-ide-extension-and-app)). Each release image must start healthy as a non-root
+LAN, and clients that send a fixed header can use an access token. OpenAI's Codex uses it on the same routes, and asks
+you on the same form before a write ([Codex](#codex-cli-ide-extension-and-app)). Each release image must start healthy as a non-root
 user on a read-only filesystem, on amd64 and arm64, before any tag points at it.
 
 <picture>
@@ -164,7 +164,8 @@ There are four ways to run it. Pick the one that matches where you use Claude; e
 | You sign in with | A name you allow, sent as a header | A one-time code from the server's log | A Google account on an allow-list | A token you generate, sent as a header |
 | Reachable from the internet | No | Only through the tunnel or Funnel | Only through the tunnel or Funnel | Not if your router or firewall keeps port 7420 to the LAN: it is published on every host address |
 
-Codex (CLI, IDE extension and app) works with every guide, for reads only: see [Codex](#codex-cli-ide-extension-and-app).
+Codex (CLI, IDE extension and app) works with every guide, and asks you on the same form before a write: see
+[Codex](#codex-cli-ide-extension-and-app).
 
 Placeholders used throughout: `192.168.1.1` is your console, `192.168.1.20` is the machine that runs the server,
 `unifi.example.com` is the hostname you pick, and `you@example.com` is your address.
@@ -556,23 +557,38 @@ environment variable that holds it; [Codex](#codex-cli-ide-extension-and-app) ha
 
 ### Codex: CLI, IDE extension and app
 
-OpenAI's Codex reads from this server on every route above. The CLI, the IDE extension and the Codex app share one
-file, `~/.codex/config.toml`, so a server you add once is there in all three. This was checked against Codex 0.174.0.
+OpenAI's Codex uses this server on every route above. The CLI, the IDE extension and the Codex app share one file,
+`~/.codex/config.toml`, so a server you add once is there in all three. This was checked against Codex 0.174.0.
 Codex changes quickly, and it ignores a key it doesn't know, or one in the wrong table, without a message (unless
 started with `--strict-config`). If a setting below seems to have no effect, compare it with that version's keys.
 
-**Codex reads only, for now.** By default Codex connects on MCP revision 2025-06-18, and the server offers the owner's
-approval form only to clients on revision 2026-07-28, so with writes on it refuses every write from Codex. A change that
-lets Codex show the form is in progress and will be reviewed before it lands. Until then, don't turn on
-`UNIFI_ALLOW_CONFIRM_FALLBACK` to get writes in Codex: it would let the model approve its own writes, on every client
-that can't show the form. Codex's `approvals_reviewer = "auto_review"` would take away the last person in that
-loop: it hands Codex's own prompt before a tool that changes something to an AI reviewer instead of you. It doesn't
-touch the server's approval form, which Codex still shows you.
+**Codex asks you on the form.** Codex connects with the initialize handshake (MCP revision 2025-06-18 by default), so
+the server gives it a session, and a write's confirmation form arrives on that session while the call waits
+([Writes](#writes)). Codex shows approve as a True/False choice: choose True and accept to send the change. Whether you
+see the form depends on how Codex runs:
 
-**Don't turn on Codex's `mcp_2026_07_28` feature for this server.** It is under development and off by default. With
-`[features] mcp_2026_07_28 = true`, Codex connects on 2026-07-28 and reaches the approval form. In Full access
-(approval `never` with full disk access, or no sandbox) Codex then accepts the form without showing it, so writes run
-unseen.
+- With approval `on-request` (the default) or `untrusted`, Codex asks you before it calls a write tool, then shows the
+  form.
+- With approval `never` in a sandbox, Codex refuses the write tool's call itself, so no form is sent.
+- In Full access (approval `never` together with full disk access or no sandbox), Codex calls the tool without asking,
+  and shows the form only in a client that takes form input in that mode. Codex's own terminal UI doesn't, and declines
+  the form.
+- `codex exec` cancels every form without showing it, and a granular approval policy with MCP elicitations turned off
+  declines it.
+
+Nothing is sent when Codex declines or cancels the form, and the model is told the form came back declined or
+cancelled, not that you said no. Codex never accepts this form for you: it has a field to fill in, and an accept
+without approve set to true would send nothing anyway. This was read from Codex 0.174.0's source; a write through
+Codex has not yet been tried against a live console.
+
+**Codex's own prompt is not your approval.** Before it calls a tool that changes something, Codex may ask you itself.
+With `approvals_reviewer = "auto_review"`, an AI reviewer answers that prompt instead of you. That reviewer answers
+only forms a server marks as a tool approval, and this server's form has no such mark, so it still comes to you and
+needs your True. Codex shows the form, so it never needs `UNIFI_ALLOW_CONFIRM_FALLBACK`, and the fallback doesn't
+apply to it.
+
+**Leave Codex's `mcp_2026_07_28` feature off.** It is under development and off by default, and Codex shows the form
+without it. With it on, Codex takes the form in the tool's result instead, which hasn't been checked with this server.
 
 **This repository's plugin marketplace brings Codex the skill, not the server.** `codex plugin marketplace add
 Graf3x/unifi-mcp` and `codex plugin add unifi@unifi-mcp` (or `unifi-token@unifi-mcp`) give Codex the `getting-started`
@@ -893,8 +909,8 @@ in smaller steps.
 The form needs a client that declares form elicitation. On MCP revision 2026-07-28 (Claude) it comes back in the tool's
 answer. A client that starts with the initialize handshake (Codex, on 2025-06-18) gets a session, and the form arrives
 on it while the call waits; if that call's connection is gone by the time you answer, nothing is sent, and the model
-must call the tool again. Sessions end after 30 idle minutes and when the server restarts; the client then starts a new
-one ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation is
+must call the tool again. Sessions end after 30 idle minutes and when the server restarts; the client gets 404 and
+must start a new one, which Codex is still to be checked doing on its own ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation is
 refused every write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on

@@ -208,11 +208,14 @@ public sealed partial class DistributionTests
         Assert.Contains(SetupHtml.CodexAdd("https://unifi.example.com/mcp", SetupHtml.CodexTokenVariable) + "\n", section);
         Assert.Contains("codex mcp login unifi", section);
         Assert.Contains("Codex 0.174.0", section);
-        Assert.Contains("**Codex reads only, for now.**", section);
-        Assert.Contains("**Don't turn on Codex's `mcp_2026_07_28` feature for this server.**", section);
+        Assert.Contains("**Codex asks you on the form.**", section);
+        Assert.Contains("**Leave Codex's `mcp_2026_07_28` feature off.**", section);
+        // Codex takes the form on its session: nothing says its writes are refused, or that it accepts the form unseen.
+        Assert.DoesNotContain("reads only", section);
+        Assert.DoesNotContain("run unseen", section);
         // Codex reads this repository's marketplace, but its plugins add no server (.codex-plugin/plugin.json).
         Assert.Contains("**This repository's plugin marketplace brings Codex the skill, not the server.**", section);
-        // An AI reviewer in place of Codex's own prompt leaves the confirm fallback with no person at all.
+        // auto_review answers Codex's own prompt, not the server's form: the section says so.
         Assert.Contains("`approvals_reviewer = \"auto_review\"`", section);
         Assert.Contains("sudo tailscale serve --bg --https=7420 unix:$PWD/run/mcp.sock\n", section);
         // The token file is made new under umask 077: an existing file would keep its old, perhaps readable, mode.

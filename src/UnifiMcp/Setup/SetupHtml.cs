@@ -261,10 +261,10 @@ public static class SetupHtml
     }
 
     /// <summary>
-    /// Codex (the CLI, the IDE extension and the app share one config.toml) reads on every route. It adds the server with
-    /// <c>codex mcp add</c>, or in config.toml where it must send a fixed header. By default Codex connects on MCP
-    /// 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so the panel says what happens to
-    /// its writes, and warns against the Codex feature that changes that.
+    /// Codex (the CLI, the IDE extension and the app share one config.toml) uses every route. It adds the server with
+    /// <c>codex mcp add</c>, or in config.toml where it must send a fixed header. Codex connects with the initialize
+    /// handshake and gets a session, so each write asks the owner on the form there; the panel says so, and to leave
+    /// Codex's under-development 2026-07-28 feature off.
     /// </summary>
     private static string ConnectCodex(Settings s, int g, ConnectorState connector, string guideHref)
     {
@@ -324,10 +324,10 @@ public static class SetupHtml
             if (!connector.Ready) sb.Append("<p class=\"aside warn\">The connector isn't ready yet; the Connector check says why.</p>");
         }
         if (ready) sb.Append("<p>Then ask Codex to call <code>getting_started</code>.</p>");
-        sb.Append(s.AllowConfirmFallback
-            ? "<p class=\"aside warn\">By default Codex connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28. With the confirm fallback on, the model approves its own writes there.</p>"
-            : "<p class=\"aside\">Codex reads only: by default it connects on MCP 2025-06-18, and this server offers the owner's approval form only on 2026-07-28, so it refuses Codex's writes.</p>");
-        sb.Append("<p class=\"aside warn\">Don't turn on Codex's under-development <code>[features] mcp_2026_07_28</code> for this server. With it on, Codex reaches the approval form, and under Full access (approval <code>never</code> with full disk access, or no sandbox) it accepts the form without showing it, so writes run unseen.</p>");
+        // Codex declares form elicitation and gets a session, so each write asks the owner on the form; the confirm
+        // fallback, for clients without one, never applies to it.
+        sb.Append("<p class=\"aside\">Each write asks you on the approval form, which Codex shows on its session: choose True for approve and accept to send it. With Codex's approval set to <code>never</code>, or in <code>codex exec</code>, the call is refused or the form declined without showing it, and nothing is sent.</p>");
+        sb.Append("<p class=\"aside\">Leave Codex's under-development <code>[features] mcp_2026_07_28</code> off: Codex shows the form without it.</p>");
         var external = guideHref.StartsWith('#') ? "" : " rel=\"noopener\" target=\"_blank\"";
         sb.Append($"<p class=\"aside\">The IDE extension and the app read the same <code>config.toml</code>. <a href=\"{E(guideHref)}\"{external}>The Codex guide</a> has every route, and what to do when the app can't see the token's variable.</p>");
         sb.Append("</aside>");
