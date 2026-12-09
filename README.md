@@ -87,6 +87,11 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   allow entry points.
 - `client_path_faq` shows the path to the gateway and opens port details in full screen. Other hosts get the same
   answer as text, with "In port" and "Link to next" columns and a line identifying the weakest measured link.
+- `who_is_on_network_faq` shows a short summary in the conversation (how many clients, those in no network, and the
+  busiest networks), and in full screen a table of every client that sorts by any column and filters by name, IP, MAC,
+  the device it connects through, or network, without asking the console again. A client with a MAC can be sent to
+  Claude to trace its path or diagnose it. Large networks show how many clients the view holds and how to narrow the
+  request; the text lists them all. Other hosts get the same answer as text.
 - 4 guide tools: `getting_started`, `unifi_status`, `search_operations`, `describe_operation`.
 
 ## Safety

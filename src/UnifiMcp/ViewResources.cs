@@ -7,10 +7,15 @@ using ModelContextProtocol.Server;
 namespace UnifiMcp;
 
 /// <summary>List sizes for one attempt to fit a view. Rebuilds use the same facts and make no console reads.</summary>
-internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20, int ConnectedPerPort = 5, int PortNames = ViewText.Name)
+internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20, int ConnectedPerPort = 5, int PortNames = ViewText.Name,
+    int Clients = 300, int Networks = 60, int ClientNames = ViewText.Name)
 {
-    /// <summary>The next, smaller attempt. Port and connected names stop at 16 characters, so one name per port survives.</summary>
-    public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2), Math.Max(1, ConnectedPerPort / 2), Math.Max(16, PortNames / 2));
+    /// <summary>
+    /// The next, smaller attempt. Port and connected names stop at 16 characters, so one name per port survives. The
+    /// client table gives up rows first: its names are cut only once it is down to ten rows, and stop at 16 characters too.
+    /// </summary>
+    public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2), Math.Max(1, ConnectedPerPort / 2), Math.Max(16, PortNames / 2),
+        Math.Max(10, Clients / 2), Math.Max(10, Networks / 2), Clients > 10 ? ClientNames : Math.Max(16, ClientNames / 2));
 }
 
 internal sealed record PathTokens(IReadOnlyList<string> Flag, IReadOnlyList<string> Duplex);
@@ -47,6 +52,7 @@ public static class ViewResources
 {
     public const string DeviceDiagnosticsUri = "ui://unifi-network/device-diagnostics.html";
     public const string ClientPathUri = "ui://unifi-network/client-path.html";
+    public const string ClientsUri = "ui://unifi-network/clients.html";
     public const string MimeType = "text/html;profile=mcp-app";
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
     public const string ViewMetaKey = "unifi-network/view";
@@ -75,7 +81,8 @@ public static class ViewResources
     /// <summary>One row per view: its URI, resource name and title, and the logical name of its embedded page.</summary>
     internal static IReadOnlyList<(string Uri, string Name, string Title, string LogicalName)> Views { get; } =
         [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html"),
-         (ClientPathUri, "client-path", "Client path view", "views/client-path.html")];
+         (ClientPathUri, "client-path", "Client path view", "views/client-path.html"),
+         (ClientsUri, "clients", "Who is on the network view", "views/clients.html")];
 
     /// <summary>A view's page as a host receives it: one document, the shared bridge spliced in where its marker was.</summary>
     internal static string Page(string logicalName) => Splice(Embedded(logicalName), Embedded(BridgeName));

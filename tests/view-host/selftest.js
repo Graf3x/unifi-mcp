@@ -25,7 +25,7 @@
    Scripted input: the bridge takes only the user's own input (isTrusted), for its gesture latch and for a click that
    asks for another display mode, and every event a script makes is untrusted. So that a scenario can act as the user,
    the runner patches each frame's copy of the bridge to take an event the self-test marked as well (MARKED below):
-   t.tap, t.key and t.activate mark the events they dispatch, and a bare click() is never marked. A scenario with
+   t.tap, t.key, t.activate and t.type mark the events they dispatch, and a bare click() is never marked. A scenario with
    { trusted: true } runs the bridge as served, where no scripted event counts. Real-input scenarios (S.real) also run
    it as served: they run only with ?input=real, and each waits for input from outside the page (a person, or a
    browser driver's click or key press, which are trusted), saying what to do in #prompt and in
@@ -399,6 +399,14 @@
         ["mousedown", "mouseup", "click"].forEach(function (type) {
           node.dispatchEvent(marked(new frame.contentWindow.MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })));
         });
+      },
+      /* The user's typing in a text box: a marked key, the new value with its input event and, with commit, the
+         change event that Enter or leaving the box fires. Under { trusted: true } none of them counts. */
+      type: function (node, text, commit) {
+        node.dispatchEvent(marked(new frame.contentWindow.KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true })));
+        node.value = text;
+        node.dispatchEvent(marked(new frame.contentWindow.Event("input", { bubbles: true })));
+        if (commit) node.dispatchEvent(marked(new frame.contentWindow.Event("change", { bubbles: true })));
       },
       /* Real-input scenarios: what the driver is to do now (null when nothing). */
       prompt: function (text) {

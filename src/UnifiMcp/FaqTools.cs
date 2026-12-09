@@ -62,53 +62,103 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
 
     [McpServerTool(Name = "who_is_on_network_faq", Title = "Who is on this network", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] Who is on a network: connected clients grouped by network (matched by IPv4 subnet) with IP, MAC, type and the device they connect through. Omit network for all of them.")]
+    [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.ClientsUri + "\"}")]
     public Task<CallToolResult> WhoIsOnNetwork(
         [Description("Network name (partial match) or VLAN number. Omit for every network.")] string? network = null,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        CancellationToken ct = default) => Answer.RunAsync(async a =>
+        CancellationToken ct = default)
     {
-        var id = (await console.FindSiteAsync(siteId, ct)).Id;
-        // What the answer needs comes first, within the answer's budget: the clients, then only the networks asked for,
-        // and the device names (which only label the table) last.
-        var clients = await a.Step("Connected clients", () => console.GetAllAsync($"/v1/sites/{id}/clients", ct));
-        if (clients is null) return;
-        var nets = await NetworksAsync(a, id, ct, (name, vlan) =>
-            network is null || name.Contains(network, StringComparison.OrdinalIgnoreCase) || vlan.ToString() == network.Trim());
-        var devices = await a.Step("Devices", () => DevicesAsync(id, ct)) ?? new();
-
-        if (nets.All is null && network is not null)
+        var stamp = ViewResources.Stamp(time);
+        var query = new ClientsQuery(network, siteId);
+        ClientsView Screen(string kind) => new(kind, query.SiteId, stamp.BuiltAt, stamp.Seq, query, ViewText.Clip(query.Network, ViewText.Name));
+        Func<ViewCaps, ViewPayload>? build = null;
+        return Answer.RunAsync(async a =>
         {
-            a.Line($"Who is on '{network}' could not be checked: {nets.Gap}.");
-            return;
-        }
-        var shown = nets.All ?? [];
-        var read = nets.Read;
-        // Each client is on one network, ranked as dhcp_reservation_faq ranks them, so an address in one network's
-        // additional subnet and another's primary one is listed and counted once.
-        var homes = clients.Select(c => (Client: c, Home: Home(Ip(c), read).Net)).ToList();
-        if (network is not null && shown.Count == 0)
-            a.Line(nets.Listed ? $"No network matches '{network}'." : $"No network listed matches '{network}', but {nets.Gap}, so it may be one of the others.").Line();
-        foreach (var n in shown)
-        {
-            if (n.Details is null)
+            const int maxArgument = 200;
+            if (network?.Length > maxArgument || siteId?.Length > maxArgument)
             {
-                a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line("Its details could not be read, so which clients are on it could not be checked.").Line();
-                continue;
+                query = new ClientsQuery(null, null);
+                throw new UnifiError($"The {(network?.Length > maxArgument ? "network" : "siteId")} argument must be at most {maxArgument} characters.");
             }
-            var members = homes.Where(c => ReferenceEquals(c.Home, n)).Select(c => c.Client).ToList();
-            a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
-            a.Line(ClientTable(members, devices));
-            if (n.Unreadable is { Count: > 0 })
-                a.Line($"{string.Join(", ", n.UnreadableText)} could not be read, so clients on {(n.Unreadable.Count == 1 ? "it" : "them")} are not listed here.").Line();
-        }
+            var id = (await console.FindSiteAsync(siteId, ct)).Id;
+            query = query with { SiteId = id };
+            void Say(string message) => build = _ => new(Screen("message") with { Message = ViewText.Clip(message, ViewText.Note) });
+            // What the answer needs comes first, within the answer's budget: the clients, then only the networks asked for,
+            // and the device names (which only label the table) last.
+            var clients = await a.Step("Connected clients", () => console.GetAllAsync($"/v1/sites/{id}/clients", ct));
+            if (clients is null)
+            {
+                Say("The connected clients could not be read, so there is no list to show.");
+                return;
+            }
+            var nets = await NetworksAsync(a, id, ct, (name, vlan) =>
+                network is null || name.Contains(network, StringComparison.OrdinalIgnoreCase) || vlan.ToString() == network.Trim());
+            var devices = await a.Step("Devices", () => DevicesAsync(id, ct));
 
-        if (network is not null) return;
-        var unmatched = homes.Where(c => c.Home is null).Select(c => c.Client).ToList();
-        if (unmatched.Count == 0) return;
-        a.Line(nets.Complete
-            ? "## No matching network (VPN, or outside every known subnet)"
-            : $"## Network unknown (in no subnet that could be read; {nets.Gap})").Line(ClientTable(unmatched, devices));
-    });
+            if (nets.All is null && network is not null)
+            {
+                var unread = $"Who is on '{network}' could not be checked: {nets.Gap}.";
+                a.Line(unread);
+                Say(unread);
+                return;
+            }
+            var shown = nets.All ?? [];
+            var read = nets.Read;
+            if (network is not null && shown.Count == 0)
+            {
+                var none = nets.Listed ? $"No network matches '{network}'." : $"No network listed matches '{network}', but {nets.Gap}, so it may be one of the others.";
+                a.Line(none).Line();
+                Say(none);
+                return;
+            }
+            // Each client is on one network, ranked as dhcp_reservation_faq ranks them, so an address in one network's
+            // additional subnet and another's primary one is listed and counted once. The text's tables and the view are
+            // written from the same rows, in the same order.
+            var homes = clients.Select(c => (Row: Row(c, devices), Home: Home(Ip(c), read).Net)).ToList();
+            var groups = new List<NetworkGroup>();
+            var rows = new List<ClientRow>();
+            var unreadable = new List<string>();
+            foreach (var n in shown)
+            {
+                if (n.Details is null)
+                {
+                    a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line("Its details could not be read, so which clients are on it could not be checked.").Line();
+                    groups.Add(new NetworkGroup(n.Name, n.Vlan, null, false, 0));
+                    continue;
+                }
+                var members = homes.Where(c => ReferenceEquals(c.Home, n)).Select(c => c.Row with { Network = n.Name, Vlan = n.Vlan }).ToList();
+                a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
+                a.Line(ClientTable(members));
+                groups.Add(new NetworkGroup(n.Name, n.Vlan, n.Subnets, true, members.Count));
+                rows.AddRange(members);
+                if (n.Unreadable is { Count: > 0 })
+                {
+                    var gap = $"{string.Join(", ", n.UnreadableText)} could not be read, so clients on {(n.Unreadable.Count == 1 ? "it" : "them")} are not listed here.";
+                    a.Line(gap).Line();
+                    unreadable.Add(gap);
+                }
+            }
+
+            // The view's notes, most telling first: what the group of clients in no network means, then what the table
+            // could not show, then the subnets that could not be read.
+            var notes = new List<string>();
+            var screen = Screen("clients");
+            var unmatched = network is null ? homes.Where(c => c.Home is null).Select(c => c.Row).ToList() : [];
+            if (unmatched.Count > 0)
+            {
+                var (label, why) = nets.Complete
+                    ? ("No matching network", "VPN, or outside every known subnet")
+                    : ("Network unknown", $"in no subnet that could be read; {nets.Gap}");
+                a.Line($"## {label} ({why})").Line(ClientTable(unmatched));
+                rows.AddRange(unmatched);
+                notes.Add($"{label}: {why}.");
+                screen = screen with { Unmatched = unmatched.Count, UnmatchedLabel = label };
+            }
+            if (devices is null) notes.Add("Device names could not be read, so Via shows the console's device ids.");
+            notes.AddRange(unreadable);
+            build = caps => ClientsReading.Fit(screen, groups, rows, notes, network is not null, caps);
+        }, view: caps => build?.Invoke(caps), onFatal: msg => Screen("message") with { Message = ViewText.Clip(msg, ViewText.Note) });
+    }
 
     [McpServerTool(Name = "client_path_faq", Title = "Client network path", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] What path a client takes: finds the client by name, IP or MAC and walks its uplinks device by device to the gateway, then names the switch and port it is plugged into (or its AP, on Wi-Fi), with each reported link speed and duplex and the weakest link.")]
@@ -402,8 +452,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         return new Networks(result, list.Complete);
     }
 
-    private async Task<Dictionary<string, string>> DevicesAsync(string site, CancellationToken ct) =>
-        (await console.GetAllAsync($"/v1/sites/{site}/devices", ct)).ToDictionary(d => TextOrNull(d, "id") ?? "", d => TextOrNull(d, "name") ?? "?");
+    /// <summary>The site's devices by id: the name that labels a client's Via, and the MAC a view may ask about.</summary>
+    private async Task<Dictionary<string, (string Name, string? Mac)>> DevicesAsync(string site, CancellationToken ct) =>
+        (await console.GetAllAsync($"/v1/sites/{site}/devices", ct)).ToDictionary(d => TextOrNull(d, "id") ?? "",
+            d => (TextOrNull(d, "name") ?? "?", PathReading.Mac(d, "macAddress")));
 
     private static string DescribePool(Net net, string? ip, Match match)
     {
@@ -422,12 +474,20 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         return header + $"DHCP server pool {start} to {stop}. The client's address is {(inside ? "inside" : "outside")} the pool.";
     }
 
-    private static string ClientTable(List<JsonElement> clients, Dictionary<string, string> devices) =>
-        Answer.Table(["Client", "IP", "MAC", "Type", "Via"], clients.Select(c =>
-        {
-            var via = TextOrNull(c, "uplinkDeviceId");
-            return new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "", TextOrNull(c, "type") ?? "?", via is null ? "" : devices.GetValueOrDefault(via, via) };
-        }));
+    /// <summary>
+    /// A client as the console wrote it, with the device it connects through: the device's name, or the id the console
+    /// gave when the device list does not name it (or could not be read). The caller sets its network.
+    /// </summary>
+    private static ClientRow Row(JsonElement c, Dictionary<string, (string Name, string? Mac)>? devices)
+    {
+        var via = TextOrNull(c, "uplinkDeviceId");
+        var device = via is not null && devices is not null && devices.TryGetValue(via, out var found) ? found : ((string Name, string? Mac)?)null;
+        return new(TextOrNull(c, "name") ?? "?", PathReading.Id(c), Ip(c), TextOrNull(c, "macAddress"), TextOrNull(c, "type") ?? "?", null, null,
+            via is null ? null : device?.Name ?? via, device?.Mac);
+    }
+
+    private static string ClientTable(IEnumerable<ClientRow> rows) =>
+        Answer.Table(["Client", "IP", "MAC", "Type", "Via"], rows.Select(r => new[] { r.Name, r.Ip ?? "", r.Mac ?? "", r.Type, r.Via ?? "" }));
 
     /// <summary>
     /// The network an address is on: one it is in by its primary subnet comes before one it is in by an additional

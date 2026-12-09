@@ -20,10 +20,16 @@ public class ViewTests
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         Assert.Equal(writes ? 47 : 15, tools.Count);
         var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
-        Assert.Equal(["client_path_faq", "device_diagnostics_faq"], withView.Select(t => t.Name).Order());
+        Assert.Equal(["client_path_faq", "device_diagnostics_faq", "who_is_on_network_faq"], withView.Select(t => t.Name).Order());
         foreach (var t in withView)
         {
-            Assert.Equal(t.Name == "client_path_faq" ? "ui://unifi-network/client-path.html" : Uri, t.Meta!["ui"]!["resourceUri"]!.GetValue<string>());
+            var expected = t.Name switch
+            {
+                "client_path_faq" => "ui://unifi-network/client-path.html",
+                "who_is_on_network_faq" => "ui://unifi-network/clients.html",
+                _ => Uri,
+            };
+            Assert.Equal(expected, t.Meta!["ui"]!["resourceUri"]!.GetValue<string>());
             Assert.Null(t.Meta["ui/resourceUri"]);
             Assert.Null(t.OutputSchema);
         }
@@ -377,6 +383,64 @@ public class ViewTests
     [InlineData("-75")] [InlineData("1000")] [InlineData("\"half\"")] [InlineData("\"slow link\"")] [InlineData("\"half duplex\"")]
     public void The_path_page_holds_no_link_rules(string rule) =>
         Assert.DoesNotContain(rule, ViewResources.Embedded("views/client-path.html"));
+
+    private const string ClientsPage = "views/clients.html";
+
+    // D2: the client table takes no part in the election (two tables in one conversation are both right). It names no
+    // channel, so the bridge opens none, and it has no older copy to lock.
+    [Fact]
+    public void The_clients_page_takes_no_part_in_the_election()
+    {
+        var page = ViewResources.Embedded(ClientsPage);
+        Assert.Contains("{ metaKey: META_KEY, displayModes: [\"inline\", \"fullscreen\"] }", page);
+        foreach (var word in new[] { "channel:", "CHANNEL", "unifi-network/views/v1", "onSuperseded", "app.elect(" }) Assert.DoesNotContain(word, page);
+    }
+
+    // P6a in the clients page, pinned as text. What leaves the page (D9) is built from a MAC and a UUID that passed the
+    // page's own check and from whole numbers, never from a name or the filter's text; a row gets its actions only with
+    // such an identifier, on the site the answer resolved, where the host takes messages; the model hears of the table
+    // only after the user's own sort or filter. Nothing is hidden outside the conversation, and the table scrolls in a
+    // box of its own only under a height the host states.
+    [Theory]
+    [InlineData("function mac(s) { return typeof s === \"string\" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }")]
+    [InlineData("function uuid(s) { return typeof s === \"string\" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }")]
+    [InlineData("function whole(n) { return Number.isSafeInteger(n) && n >= 0 ? n : null; }")]
+    [InlineData("function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id.toLowerCase() : null; }")]
+    [InlineData("var address = mac(c.mac) ? c.mac.toLowerCase().replace(/-/g, \":\") : null, id = uuid(c.id) ? c.id.toLowerCase() : null;")]
+    [InlineData("if (!r.key || !app.canMessage() || !site()) { td.textContent = r.name; return; }")]
+    [InlineData("send(\"Trace the network path of the client with \" + (r.address ? \"MAC \" + r.address : \"id \" + r.id) + \" on site \" + site() + \".\", b);")]
+    [InlineData("send(\"Show client diagnostics for the client with MAC \" + r.address + \" on site \" + site() + \".\", b);")]
+    [InlineData("if (!app.isUserEvent(event) || !site() || !body) return;")]
+    [InlineData("var text = \"The user is looking at the client table: \" + shown + \" of \" + total + \" clients\" +")]
+    [InlineData("(group && group.vlan !== null ? \", network VLAN \" + group.vlan : chip === \"none\" ? \", clients in no network\" : \"\") +")]
+    [InlineData("(filtering() ? \", filtered by text\" : \"\") +")]
+    [InlineData("b.addEventListener(\"click\", function (e) { if (!b.hasAttribute(\"data-pending\") && app.isUserEvent(e)) click(e, b); });")]
+    [InlineData("html:not([data-fill]):not([data-display=\"fullscreen\"]) { overflow:hidden; }")]
+    [InlineData("html[data-fill=\"1\"] .tablebox { flex:1 1 12rem; min-height:12rem; overflow:auto; }")]
+    [InlineData("@media (any-pointer: coarse) { button,input { min-width:44px; min-height:44px; } }")]
+    [InlineData("html[data-touch=\"1\"] :is(button,input) { min-width:44px; min-height:44px; }")]
+    [InlineData("html[data-host-colours=\"1\"] thead, html[data-host-colours=\"1\"] th { background:var(--color-background-primary); }")]
+    public void The_clients_page_sends_only_checked_identifiers_and_hides_nothing_full_screen(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(ClientsPage));
+
+    // The page works on the rows it was given: it calls no tool. What the clients in no network are called is the
+    // server's word (ClientsView.UnmatchedLabel), and the page knows no client type. Its one timer is the "still
+    // waiting" note, it sends from one place each, and it cancels no press.
+    [Fact]
+    public void The_clients_page_calls_no_tool_and_holds_no_network_rules()
+    {
+        var page = ViewResources.Embedded(ClientsPage);
+        foreach (var word in new[] { "callTool", "tools/call", "No matching network", "Network unknown", "VPN", "TELEPORT", "WIRED", "WIRELESS" })
+            Assert.DoesNotContain(word, page);
+        Assert.Equal(1, Count(page, "setTimeout("));
+        Assert.Contains("}, 60000);", page);
+        Assert.Equal(1, Count(page, "app.sendMessage("));
+        Assert.Equal(1, Count(page, "app.updateContext("));
+        Assert.Equal(1, Count(page, "requestDisplayMode("));
+        Assert.Contains("app.requestDisplayMode(\"fullscreen\", event).then(function (r) {", page);
+        foreach (var word in new[] { "preventDefault", "stopPropagation", "stopImmediatePropagation", "returnValue", "mousedown", "pointerdown", "touchstart", "mouseup", "pointerup" })
+            Assert.DoesNotContain(word, page);
+    }
 
     // An answer that arrives after the user moved on (another tile, Back, a new result from the host) must not replace
     // the screen, nor one that arrives after the host cancelled the call or tore the view down. Each of those starts a

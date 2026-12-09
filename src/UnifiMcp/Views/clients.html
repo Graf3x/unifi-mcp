@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Who is on the network</title>
+<style>
+  :root {
+    --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
+    --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
+  }
+  :root[data-theme="light"] {
+    --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  /* In the conversation the host sizes the frame to the page, so nothing may scroll there. Full screen the page scrolls:
+     the document itself when the host states no height, the body under a stated cap, and under a stated height the
+     table in its own box, below controls that stay in sight. Nothing is ever hidden full screen. */
+  html:not([data-fill]):not([data-display="fullscreen"]) { overflow:hidden; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  html[data-fill="1"] body, html[data-fill="1"] #app { display:flex; flex-direction:column; }
+  html[data-fill="1"] #app { flex:1 1 auto; }
+  html[data-fill="1"] .tablebox { flex:1 1 12rem; min-height:12rem; overflow:auto; }
+  h1,h2,p,ul { margin:0; }
+  h1 { font-size:15px; font-weight:600; }
+  header,.actions,.controls { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+  header { justify-content:space-between; }
+  .stamp,.subtle { color:var(--muted); }
+  #app { display:grid; gap:8px; min-width:0; }
+  #app > * { min-width:0; }
+  #status:not(:empty) { padding:.5rem 0; }
+  .skeleton { min-height:38px; padding:.75rem; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+  .summary,.note { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+  html[data-display="fullscreen"] .note { display:block; }
+  .asked { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .actions,.controls { gap:6px; }
+  button,input { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%; }
+  button { padding:.4em .7em; cursor:pointer; overflow-wrap:anywhere; }
+  button[aria-disabled="true"] { cursor:default; border-style:dashed; }
+  button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  input { padding:.4em .6em; width:26rem; }
+  input::placeholder { color:var(--muted); opacity:1; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; min-width:0; width:100%; }
+  .chip { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    border:1px solid var(--border); border-radius:999px; padding:.2em .7em; background:var(--surface); }
+  span.chip { border-style:dashed; }
+  li.more { align-self:center; color:var(--muted); }
+  button.chip[aria-pressed="true"] { border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); font-weight:600; }
+  .tablebox { min-width:0; }
+  table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
+  th:nth-child(1) { width:24%; } th:nth-child(2) { width:15%; } th:nth-child(3) { width:17%; }
+  th:nth-child(4) { width:11%; } th:nth-child(5) { width:17%; } th:nth-child(6) { width:16%; }
+  /* The header stays in sight over the rows, so it needs a ground of its own: the page's, or the host's under its colours. */
+  thead,th { background:var(--ground); }
+  html[data-host-colours="1"] thead, html[data-host-colours="1"] th { background:var(--color-background-primary); }
+  th { position:sticky; top:0; z-index:1; }
+  .sort { white-space:nowrap; }
+  .pick { text-align:left; font-weight:600; }
+  .pick::before { content:"▸ "; } .pick[aria-expanded="true"]::before { content:"▾ "; }
+  td .actions { margin-top:.35rem; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  @media (max-width:479px) { button,input { min-width:44px; min-height:44px; } }
+  @media (any-pointer: coarse) { button,input { min-width:44px; min-height:44px; } }
+  html[data-touch="1"] :is(button,input) { min-width:44px; min-height:44px; }
+  /* Six columns do not fit a narrow frame, so there each client is a block of labelled lines, and the column headers a
+     row of sort buttons. The parts keep their table roles, which are stated in the markup. */
+  @media (max-width:559px) {
+    input { width:100%; }
+    table,thead,tbody,tr,th,td { display:block; }
+    thead { position:sticky; top:0; z-index:1; border-bottom:1px solid var(--border); }
+    thead tr { display:flex; flex-wrap:wrap; gap:4px; padding:.35rem 0; }
+    th { position:static; width:auto !important; padding:0; border:0; }
+    tbody tr { padding:.5rem 0; border-bottom:1px solid var(--border); }
+    td { display:grid; grid-template-columns:5.5em minmax(0, 1fr); gap:.5rem; padding:0; border:0; }
+    td::before { content:attr(data-label); color:var(--muted); }
+    td:first-child { display:block; font-weight:600; }
+    td:first-child::before { content:none; }
+    td.none { display:none; }
+  }
+</style>
+</head>
+<body>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META_KEY = "unifi-network/view";
+  /* No election (D2): two copies of this table are both right, so the page names no channel and locks nothing. */
+  var app = createApp({ name: "unifi-clients", version: "1" }, { metaKey: META_KEY, displayModes: ["inline", "fullscreen"] });
+  var root = document.getElementById("app"), status = document.getElementById("status");
+  var COLUMNS = [["name", "Name", "name"], ["ip", "IP", "IP"], ["mac", "MAC", "MAC"], ["type", "Type", "type"], ["network", "Network", "network"], ["via", "Via", "via"]];
+  var FEW = 8;
+  var model = null, context = {}, rows = [], groups = [], notes = [], total = 0, unmatched = 0, label = "";
+  var expanded = false, answered = false, waiting = null, navigation = 0, sending = false;
+  var sortKey = null, sortDown = false, chip = null, allChips = false, selected = null, announced = null, shown = 0;
+  var search = null, body = null, count = null, clear = null, cut = null;
+
+  function element(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function action(key, text, click, cls) {
+    var b = element("button", text, cls);
+    b.type = "button";
+    b.dataset.key = key;
+    b.addEventListener("click", function (e) { if (!b.hasAttribute("data-pending") && app.isUserEvent(e)) click(e, b); });
+    return b;
+  }
+  function pending(b, value) {
+    b.toggleAttribute("data-pending", value);
+    if (value) b.setAttribute("aria-disabled", "true");
+    else b.removeAttribute("aria-disabled");
+  }
+  /* D9: what may leave the page. A MAC and a UUID are sent only when they are exactly one, in one spelling; a count or
+     a VLAN only as a whole number. Names, addresses and the filter's text are drawn, and never sent. */
+  function mac(s) { return typeof s === "string" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }
+  function whole(n) { return Number.isSafeInteger(n) && n >= 0 ? n : null; }
+  function words(s) { return typeof s === "string" ? s : ""; }
+  function item(o) { return o !== null && typeof o === "object"; }
+  function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id.toLowerCase() : null; }
+  function full() { return context.displayMode === "fullscreen"; }
+  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+  function stamp(iso) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
+    function local(date, fields) {
+      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
+    }
+    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
+      options.month = "short"; options.day = "numeric"; options.year = "numeric";
+    }
+    return "As of " + local(d, options) + (now - d > 600000 ? " (older than 10 minutes)" : "");
+  }
+  function invalidate() { navigation++; sending = false; clearTimeout(waiting); status.textContent = ""; }
+  function show(m) {
+    invalidate();
+    model = m; expanded = false; sortKey = null; sortDown = false; chip = null; allChips = false; selected = null; announced = null; search = null;
+    var seen = {};
+    rows = (Array.isArray(m.clients) ? m.clients : []).filter(item).map(function (c, i) {
+      var address = mac(c.mac) ? c.mac.toLowerCase().replace(/-/g, ":") : null, id = uuid(c.id) ? c.id.toLowerCase() : null;
+      var key = address || id;
+      if (key) { seen[key] = (seen[key] || 0) + 1; if (seen[key] > 1) key += "/" + seen[key]; }
+      return { index: i, key: key, address: address, id: id, name: words(c.name) || "?", ip: words(c.ip), mac: words(c.mac), type: words(c.type),
+        network: typeof c.network === "string" ? c.network : null, vlan: whole(c.vlan), via: words(c.via) };
+    });
+    groups = (Array.isArray(m.networks) ? m.networks : []).filter(item).map(function (g) {
+      return { name: words(g.name) || "?", vlan: whole(g.vlan), known: g.known !== false, count: whole(g.count) || 0 };
+    });
+    notes = (Array.isArray(m.notes) ? m.notes : []).filter(function (n) { return typeof n === "string" && n; });
+    total = Math.max(whole(m.total) || 0, rows.length);
+    unmatched = whole(m.unmatched) || 0;
+    label = words(m.unmatchedLabel);
+    root.removeAttribute("aria-busy");
+    draw();
+  }
+  function blank(text) {
+    invalidate(); model = null; root.removeAttribute("aria-busy"); root.textContent = text;
+  }
+  function data(result) { return result && result._meta && result._meta[META_KEY]; }
+  function answerText(result) {
+    var text = result && Array.isArray(result.content) && result.content.find(function (b) { return b.type === "text"; });
+    return text ? text.text : "The answer is in the text of this reply.";
+  }
+
+  function chipText(g) { return g.name + (g.vlan === null ? "" : " · VLAN " + g.vlan) + " · " + (g.known ? g.count : "subnet unknown"); }
+  /* The networks with the most clients first, at most this many; a tie keeps the answer's order. */
+  function busiest(most) {
+    return groups.map(function (g, i) { return i; }).sort(function (a, b) { return groups[b].count - groups[a].count || a - b; }).slice(0, most);
+  }
+  function networksLeft(drawn) { return Math.max(whole(model.networkTotal) || 0, groups.length) - drawn; }
+
+  /* A missing value sorts last either way, and equal values keep the answer's order. Numbers inside a value count as
+     numbers (192.168.1.5 before 192.168.1.12, "Desk 2" before "Desk 10"), except in a MAC, whose pairs are hex. */
+  function compare(a, b) {
+    var x = a[sortKey], y = b[sortKey], d;
+    if (!x || !y) return x ? -1 : y ? 1 : a.index - b.index;
+    if (sortKey === "mac") { x = x.toLowerCase(); y = y.toLowerCase(); d = x < y ? -1 : x > y ? 1 : 0; }
+    else d = x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+    return (sortDown ? -d : d) || a.index - b.index;
+  }
+  function filtering() { return !!(search && search.value.trim()); }
+  /* The loaded rows the filter box and the chosen network leave, in the chosen order. Nothing is fetched. */
+  function visible() {
+    var q = search ? search.value.trim().toLowerCase() : "", hex = q.replace(/[:.-]/g, "");
+    var group = typeof chip === "number" ? groups[chip] : null;
+    var out = rows.filter(function (r) {
+      if (chip === "none" ? r.network !== null : group && !(r.network === group.name && r.vlan === group.vlan)) return false;
+      if (!q) return true;
+      return [r.name, r.ip, r.mac, r.via].some(function (v) { return v.toLowerCase().indexOf(q) >= 0; }) ||
+        (hex.length > 1 && /^[a-f0-9]+$/.test(hex) && r.mac.toLowerCase().replace(/[:-]/g, "").indexOf(hex) >= 0);
+    });
+    return sortKey ? out.sort(compare) : out;
+  }
+  /* Tells the model what the table shows after the user's own sort or filter: counts, a VLAN number and this page's own
+     words, never a name or the filter's text. */
+  function announce(event) {
+    if (!app.isUserEvent(event) || !site() || !body) return;
+    var group = typeof chip === "number" ? groups[chip] : null, column = COLUMNS.find(function (c) { return c[0] === sortKey; });
+    var text = "The user is looking at the client table: " + shown + " of " + total + " clients" +
+      (group && group.vlan !== null ? ", network VLAN " + group.vlan : chip === "none" ? ", clients in no network" : "") +
+      (filtering() ? ", filtered by text" : "") +
+      (column ? ", sorted by " + column[2] + (sortDown ? " descending" : " ascending") : "") + ", on site " + site() + ".";
+    if (text === announced) return;
+    announced = text;
+    app.updateContext(text);
+  }
+  function send(message, b) {
+    if (sending) return;
+    var from = navigation;
+    sending = true; pending(b, true);
+    app.sendMessage(message).then(function () {
+      if (from === navigation) status.textContent = "Sent to Claude.";
+    }, function (e) {
+      if (from === navigation) status.textContent = e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.";
+    }).finally(function () { if (from === navigation) { sending = false; draw(); } });
+  }
+
+  function countsLine() {
+    var parts = [plural(total, "client")];
+    if (unmatched > 0 && label) parts.push(label + ": " + unmatched);
+    var unknown = whole(model.unknownSubnets) || 0;
+    if (unknown > 0) parts.push("Subnet unknown: " + plural(unknown, "network"));
+    if (rows.length < total) parts.push(rows.length + " in this view");
+    return parts.join(" · ");
+  }
+  function asked() { if (words(model.network)) root.append(element("p", "Network asked for: " + model.network, "asked subtle")); }
+  function summary() {
+    root.append(element("p", countsLine(), "summary"));
+    asked();
+    var top = busiest(4);
+    if (top.length) {
+      var list = element("ul", null, "chips");
+      top.forEach(function (i) { list.append(element("li", chipText(groups[i]), "chip")); });
+      var more = networksLeft(top.length);
+      if (more > 0) list.append(element("li", "+" + plural(more, "network"), "more"));
+      root.append(list);
+    }
+    if (notes.length) root.append(element("p", notes[0], "note subtle"));
+  }
+
+  function nameCell(td, r) {
+    if (!r.key || !app.canMessage() || !site()) { td.textContent = r.name; return; }
+    var open = selected === r.key;
+    var pick = action("row:" + r.key, r.name, function () { selected = open ? null : r.key; draw(); }, "pick");
+    pick.setAttribute("aria-expanded", String(open));
+    td.append(pick);
+    if (!open) return;
+    var actions = element("div", null, "actions");
+    var trace = action("trace:" + r.key, "Trace path", function (e, b) {
+      send("Trace the network path of the client with " + (r.address ? "MAC " + r.address : "id " + r.id) + " on site " + site() + ".", b);
+    });
+    trace.setAttribute("aria-label", "Trace path of " + r.name);
+    pending(trace, sending);
+    actions.append(trace);
+    if (r.address) {
+      var diagnose = action("diagnose:" + r.key, "Diagnose", function (e, b) {
+        send("Show client diagnostics for the client with MAC " + r.address + " on site " + site() + ".", b);
+      });
+      diagnose.setAttribute("aria-label", "Diagnose " + r.name);
+      pending(diagnose, sending);
+      actions.append(diagnose);
+    }
+    td.append(actions);
+  }
+  function rowNode(r) {
+    var tr = element("tr");
+    tr.setAttribute("role", "row");
+    COLUMNS.forEach(function (c) {
+      var td = element("td");
+      td.setAttribute("role", "cell");
+      td.dataset.label = c[1];
+      if (c[0] === "name") nameCell(td, r);
+      else td.textContent = c[0] !== "network" ? r[c[0]] : r.network === null ? label : r.network + (r.vlan === null ? "" : " (VLAN " + r.vlan + ")");
+      if (!td.textContent) td.className = "none";
+      tr.append(td);
+    });
+    return tr;
+  }
+  /* The rows and the line that counts them: all that changes while the user types in the filter box. */
+  function fill() {
+    var list = visible();
+    shown = list.length;
+    body.replaceChildren.apply(body, list.map(rowNode));
+    count.textContent = shown === rows.length && rows.length === total ? plural(total, "client")
+      : "Showing " + shown + " of " + plural(rows.length, "client") + (rows.length < total ? " in this view; " + total + " in total" : "");
+    clear.hidden = !filtering() && chip === null;
+    fit();
+  }
+  /* An expanded card may pass the host's cap in the conversation, where the host cuts it off: say so above the table. */
+  function fit() {
+    if (!cut) return;
+    var cap = context.containerDimensions && context.containerDimensions.maxHeight;
+    cut.hidden = true;
+    cut.hidden = !(expanded && !full() && Number.isFinite(cap) && cap > 0 && document.body.offsetHeight > cap);
+  }
+  function table(actions) {
+    cut = element("p", "The host may cut this card off below. Filter the table, or ask Claude about one network.", "cut subtle");
+    cut.hidden = true;
+    root.append(cut);
+    if (actions.childNodes.length) root.append(actions);
+    notes.forEach(function (n) { root.append(element("p", n, "note subtle")); });
+    asked();
+    var controls = element("div", null, "controls");
+    if (!search) {
+      search = element("input");
+      search.type = "search";
+      search.dataset.key = "filter";
+      search.placeholder = "Filter by name, IP, MAC or via";
+      search.setAttribute("aria-label", "Filter clients by name, IP, MAC or via");
+      search.setAttribute("autocomplete", "off");
+      search.spellcheck = false;
+      search.addEventListener("input", function () { if (body) fill(); });
+      search.addEventListener("change", announce);
+    }
+    clear = action("clear", "Clear filters", function (e) { search.value = ""; chip = null; draw(); search.focus({ preventScroll:true }); announce(e); });
+    controls.append(search, clear);
+    var chips = element("div", null, "chips"), drawn = allChips ? groups.map(function (g, i) { return i; }) : busiest(FEW).sort(function (a, b) { return a - b; });
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", "Networks");
+    function choice(key, value, text) {
+      var b = action("chip:" + key, text, function (e) { chip = chip === value ? null : value; draw(); announce(e); }, "chip");
+      b.setAttribute("aria-pressed", String(chip === value));
+      chips.append(b);
+    }
+    drawn.forEach(function (i) {
+      if (groups[i].known) choice(i, i, chipText(groups[i]));
+      else chips.append(element("span", chipText(groups[i]), "chip"));
+    });
+    if (unmatched > 0 && label) choice("none", "none", label + " · " + unmatched);
+    if (groups.length > FEW) chips.append(action("chips", allChips ? "Fewer networks" : "+" + plural(groups.length - drawn.length, "network"), function () { allChips = !allChips; draw(); }));
+    if (chips.childNodes.length) controls.append(chips);
+    root.append(controls);
+    var left = networksLeft(groups.length);
+    if (left > 0) root.append(element("p", "+" + plural(left, "network") + " not in this view", "subtle"));
+    count = element("p", null, "count subtle");
+    count.setAttribute("role", "status");
+    root.append(count);
+    if (rows.some(function (r) { return r.key; }) && !(app.canMessage() && site()))
+      root.append(element("p", "This host can't send a question from here; ask Claude about a client by its MAC.", "subtle"));
+    var box = element("div", null, "tablebox"), grid = element("table"), head = element("thead"), line = element("tr");
+    grid.setAttribute("role", "table");
+    grid.setAttribute("aria-label", "Connected clients");
+    head.setAttribute("role", "rowgroup");
+    line.setAttribute("role", "row");
+    COLUMNS.forEach(function (c) {
+      var th = element("th"), on = sortKey === c[0];
+      th.setAttribute("role", "columnheader");
+      th.setAttribute("scope", "col");
+      th.setAttribute("aria-sort", on ? (sortDown ? "descending" : "ascending") : "none");
+      var b = action("sort:" + c[0], c[1], function (e) { sortDown = on && !sortDown; sortKey = c[0]; draw(); announce(e); }, "sort");
+      if (on) { var arrow = element("span", sortDown ? " ▼" : " ▲"); arrow.setAttribute("aria-hidden", "true"); b.append(arrow); }
+      th.append(b);
+      line.append(th);
+    });
+    head.append(line);
+    body = element("tbody");
+    body.setAttribute("role", "rowgroup");
+    grid.append(head, body);
+    box.append(grid);
+    root.append(box);
+    fill();
+  }
+  function toggle(actions) {
+    if (full() || (!rows.length && !groups.length)) return;
+    if (!expanded && app.canDisplay("fullscreen")) {
+      actions.append(action("toggle", "Open full view", function (event, b) {
+        var from = navigation;
+        pending(b, true);
+        app.requestDisplayMode("fullscreen", event).then(function (r) {
+          if (from === navigation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";
+        }, function () { if (from === navigation) status.textContent = "The host did not open the full view."; })
+          .finally(function () { if (from === navigation) { pending(b, false); if (!app.canDisplay("fullscreen")) draw(); } });
+      }));
+    } else {
+      actions.append(action("toggle", expanded ? "Show less" : "Show all", function () { expanded = !expanded; draw(); }));
+    }
+  }
+  function draw() {
+    if (!model) return;
+    var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
+    root.replaceChildren();
+    body = count = clear = cut = null;
+    var head = element("header");
+    head.append(element("h1", "Who is on the network"), element("span", stamp(model.builtAt), "stamp"));
+    root.append(head);
+    var actions = element("div", null, "actions");
+    if (model.view === "message") root.append(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
+    else {
+      toggle(actions);
+      if (full() || expanded) table(actions);
+      else {
+        summary();
+        if (actions.childNodes.length) root.append(actions);
+      }
+    }
+    if (focused) {
+      var next = Array.from(root.querySelectorAll("button, input")).find(function (n) { return n.dataset.key === focused; });
+      if (next) next.focus({ preventScroll:true });
+    }
+  }
+  app.onContext(function (next) {
+    var changedMode = context.displayMode !== next.displayMode;
+    context = next;
+    if (changedMode) expanded = false;
+    draw();
+  });
+  app.onInput(function () {
+    if (answered) return;
+    blank(""); root.setAttribute("aria-busy", "true");
+    root.append(element("span", "Waiting for the answer…", "sr-only"));
+    for (var i = 0; i < 4; i++) root.append(element("div", null, "skeleton"));
+    waiting = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    answered = true;
+    var m = data(r);
+    if (m && (m.view === "message" || (m.view === "clients" && Array.isArray(m.clients)))) show(m);
+    else blank(answerText(r));
+  });
+  app.onCancelled(function (c) { answered = true; blank("The call was cancelled." + (c.reason ? " " + c.reason : "")); });
+  app.onFailed(function () { blank("This view couldn't connect to Claude. The answer is in the text of this reply."); });
+  app.onTeardown(function () { blank(""); });
+})();
+</script>
+</body>
+</html>
