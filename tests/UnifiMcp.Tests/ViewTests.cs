@@ -20,12 +20,13 @@ public class ViewTests
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         Assert.Equal(writes ? 47 : 15, tools.Count);
         var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
-        Assert.Equal(["client_path_faq", "device_diagnostics_faq", "who_is_on_network_faq"], withView.Select(t => t.Name).Order());
+        Assert.Equal(["client_path_faq", "device_diagnostics_faq", "system_log", "who_is_on_network_faq"], withView.Select(t => t.Name).Order());
         foreach (var t in withView)
         {
             var expected = t.Name switch
             {
                 "client_path_faq" => "ui://unifi-network/client-path.html",
+                "system_log" => "ui://unifi-network/system-log.html",
                 "who_is_on_network_faq" => "ui://unifi-network/clients.html",
                 _ => Uri,
             };
@@ -190,7 +191,7 @@ public class ViewTests
     [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
     [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
     [InlineData("Math.min(100, Math.max(0, insets[side]))")]
-    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token };")]
+    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe };")]
     public void The_bridge_filters_what_a_host_may_style(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
 

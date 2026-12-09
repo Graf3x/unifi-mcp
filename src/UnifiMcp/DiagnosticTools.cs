@@ -25,6 +25,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
     [Description("[Logs] The console's System Log, newest first: client connects, disconnects and roams, blocked threats, admin logins, AP channel changes and radar, WAN packet loss and failover, device alerts. "
                  + "Use it to answer 'what happened' and 'when'. Filters run on the console: category (e.g. CLIENT_DEVICES, UNIFI_DEVICES, SECURITY, INTERNET_AND_WAN, AUDIT), event (e.g. CLIENT_ROAMED, THREAT_BLOCKED), severity (LOW, MEDIUM, HIGH, VERY_HIGH) and search (a name, IP or MAC). "
                  + "Called without filters it also returns counts per category and event for the window, so a second call can filter precisely. Times are in the console's time zone.")]
+    [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.SystemLogUri + "\"}")]
     public Task<CallToolResult> SystemLog(
         [Description("How far back to look, in hours (1 to 720). Default 24.")] int hours = 24,
         [Description("Comma-separated categories, e.g. 'SECURITY' or 'CLIENT_DEVICES,UNIFI_DEVICES'.")] string? category = null,
@@ -32,36 +33,61 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
         [Description("Comma-separated severities: LOW, MEDIUM, HIGH, VERY_HIGH.")] string? severity = null,
         [Description("Text the console matches against each event, e.g. a client name, IP or MAC.")] string? search = null,
         [Description("Events per page (1 to 200). Default 50.")] int limit = 50,
-        [Description("Page number, starting at 0.")] int page = 0,
+        [Description("Page number, starting at 0.")] long page = 0,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        CancellationToken ct = default) => Answer.RunAsync(async a =>
+        [Description("End of the window in Unix milliseconds, for reading more pages of an earlier answer. Omit for now.")] long? until = null,
+        CancellationToken ct = default)
     {
-        var site = await reads.SiteAsync(siteId, ct);
-        var zone = await site.TimeZoneAsync(ct);
-        var query = LogQuery(hours, limit, page, List(category), List(@event), List(severity), search);
-        var (result, window) = await site.SystemLogAsync(query, ct);
-        var events = Items(result, "data").Take(query.PageSize).ToList();
-        var total = Long(result, "total_element_count") ?? events.Count;
-        var pages = Long(result, "total_page_count") ?? 1;
-
-        var filters = new[] { ("category", category), ("event", @event), ("severity", severity), ("search", search) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2)).ToList();
-        a.Write($"# System log: {total} event(s) in the last {window.Hours} h");
-        a.Line(filters.Count == 0 ? "" : " matching " + string.Join(", ", filters.Select(f => $"{f.Item1} '{f.Item2}'")));
-        a.Line($"Showing {events.Count} (page {page} of {Math.Max(pages, 1)}, newest first). Times are console local time ({zone.Name}).");
-        if ((page + 1L) * query.PageSize < total)
-            a.Line($"More: call again with page={page + 1}, or narrow with category, event, severity or search.");
-        a.Line().Line(LogTable(events, zone.Zone));
-
-        if (filters.Count == 0 && page == 0)
+        var stamp = ViewResources.Stamp(time);
+        LogQueryEcho? echo = null;
+        LogView? view = null;
+        return Answer.RunAsync(async a =>
         {
-            if (await a.Step("Counts", () => site.SystemLogCountAsync(window, ct)) is { } counts)
+            foreach (var (name, value) in new[] { ("category", category), ("event", @event), ("severity", severity), ("search", search), ("siteId", siteId) })
+                if (value?.Length > 200) throw new UnifiError($"The {name} argument must be at most 200 characters.");
+            var query = LogQuery(hours, limit, page, List(category), List(@event), List(severity), search) with { UntilMs = until };
+            echo = new LogQueryEcho(query.Hours, category, @event, severity, search, query.PageSize, query.PageNumber, until, siteId);
+            var now = time.GetUtcNow().ToUnixTimeMilliseconds();
+            if (until < now - MaxHours * 3_600_000L || until > now + 300_000)
+                throw new UnifiError("The until argument must be within the past 720 hours or at most five minutes ahead.");
+            // Every page offset echoed to a JavaScript host must remain an exact integer, including after rescaling.
+            if (query.PageNumber >= 9_007_199_254_740_991L / query.PageSize)
+                throw new UnifiError("The page number is too large for this page size.");
+            var site = await reads.SiteAsync(siteId, ct);
+            echo = echo with { SiteId = site.Id };
+            var zone = await site.TimeZoneAsync(ct);
+            var (result, window) = await site.SystemLogAsync(query, ct);
+            var entries = Entries(Items(result, "data").Take(query.PageSize), zone.Zone);
+            var reported = Long(result, "total_element_count");
+            var offset = query.PageNumber * query.PageSize;
+            var total = reported ?? (entries.Count == 0 ? 0 : offset + entries.Count);
+            var pages = Long(result, "total_page_count") ?? 1;
+            var filters = new[] { ("category", category), ("event", @event), ("severity", severity), ("search", search) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2)).ToList();
+            string least = reported is null ? "at least " : "";
+            a.Write($"# System log: {least}{total} event(s) in the last {window.Hours} h");
+            a.Line(filters.Count == 0 ? "" : " matching " + string.Join(", ", filters.Select(f => $"{f.Item1} '{f.Item2}'")));
+            a.Line($"Showing {entries.Count} (page {query.PageNumber} of {Math.Max(pages, 1)}, newest first). Times are console local time ({zone.Name}).");
+            if (offset + query.PageSize < total || (reported is null && entries.Count == query.PageSize))
+                a.Line($"More: call again with page={query.PageNumber + 1}, or narrow with category, event, severity or search.");
+            a.Line().Line(LogTable(entries));
+
+            LogCounts? counts = null;
+            if (query.PageNumber == 0 && await a.Step("Counts", () => site.SystemLogCountAsync(window, ct), reportFailure: filters.Count == 0) is { } raw)
             {
-                a.Line("## Counts in this window");
-                a.Line("Categories: " + Counts(counts, "categories"));
-                a.Line("Events: " + Counts(counts, "events"));
+                counts = new LogCounts(Counts(raw, "categories"), Counts(raw, "events"));
+                if (filters.Count == 0)
+                {
+                    static string Show(IReadOnlyList<NameCount> list) => string.Join(", ", list.Select(c => $"{c.Name} {c.Count}"));
+                    a.Line("## Counts in this window");
+                    a.Line("Categories: " + Show(counts.Categories));
+                    a.Line("Events: " + Show(counts.Events));
+                }
             }
-        }
-    });
+            echo = echo with { Until = window.To };
+            view = new(site.Id, stamp.BuiltAt, stamp.Seq, echo, window.Hours, window.From, window.To, query.PageNumber, total,
+                pages, zone.Name, entries, counts, reported is null);
+        }, caps => view?.Fit(caps), why => new { view = "message", siteId = echo?.SiteId, query = echo, builtAt = stamp.BuiltAt, seq = stamp.Seq, message = ViewText.Clip(why, ViewText.Note) });
+    }
 
     [McpServerTool(Name = "internet_health_faq", Title = "Internet and WAN health", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] Is the internet connection healthy: each WAN link and whether it is active or backup, the ISP and plan, the gateway's availability and latency monitors, "
@@ -289,7 +315,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
     // --- the system log ---------------------------------------------------------------------------------------------
 
     /// <summary>A page over the last <paramref name="hours"/>; <see cref="ConsoleReads"/> sets the window by the host's clock when it asks the console.</summary>
-    private static SystemLogQuery LogQuery(int hours, int limit, int page, string[] categories, string[] events, string[] severities, string? search) =>
+    private static SystemLogQuery LogQuery(int hours, int limit, long page, string[] categories, string[] events, string[] severities, string? search) =>
         new(Math.Clamp(hours, 1, MaxHours), Math.Clamp(limit, 1, 200), Math.Max(page, 0),
             categories.Length == 0 ? null : categories, events.Length == 0 ? null : events, severities.Length == 0 ? null : severities,
             string.IsNullOrWhiteSpace(search) ? null : search.Trim());
@@ -297,11 +323,19 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
     private static string[] List(string? csv) =>
         (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(s => s.ToUpperInvariant().Replace(' ', '_')).ToArray();
 
-    private static string LogTable(List<JsonElement> events, TimeZoneInfo zone) => events.Count == 0 ? "No events.\n" :
-        Answer.Table(["Time", "Severity", "Category", "Event", "Message"], events.Select(e => new[]
-        {
-            Millis(Long(e, "timestamp"), zone), Text(e, "severity"), Text(e, "category"), First(Text(e, "event"), Text(e, "key")), Message(e),
-        }));
+    private static List<LogEntry> Entries(IEnumerable<JsonElement> events, TimeZoneInfo zone) => events.Select(e =>
+    {
+        DateTimeOffset? at = Long(e, "timestamp") is >= -62135596800000 and <= 253402300799999 and var ms
+            ? TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone) : null;
+        return new LogEntry(TextOrNull(e, "id") ?? (NumberText(e, "id") is { Length: > 0 } number ? number : null),
+            at?.ToString("O", CultureInfo.InvariantCulture), at?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "?",
+            Text(e, "severity"), Text(e, "category"), First(Text(e, "event"), Text(e, "key")), Message(e));
+    }).ToList();
+
+    private static string LogTable(List<JsonElement> events, TimeZoneInfo zone) => LogTable(Entries(events, zone));
+
+    private static string LogTable(List<LogEntry> entries) => entries.Count == 0 ? "No events.\n" :
+        Answer.Table(["Time", "Severity", "Category", "Event", "Message"], entries.Select(e => new[] { e.Time, e.Severity, e.Category, e.Event, e.Message }));
 
     /// <summary>The console stores a template ("{CLIENT} roamed from {DEVICE_FROM}…") and its parameters; this fills it in.</summary>
     internal static string Message(JsonElement e)
@@ -325,8 +359,8 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
     [GeneratedRegex(@"\{([A-Z0-9_]+)\}")]
     private static partial Regex Placeholder();
 
-    private static string Counts(JsonElement counts, string name) =>
-        string.Join(", ", Items(counts, name).OrderByDescending(c => Long(c, "count") ?? 0).Select(c => $"{Text(c, "name")} {Text(c, "count")}"));
+    private static List<NameCount> Counts(JsonElement counts, string name) => Items(counts, name)
+        .Select(c => new NameCount(Text(c, "name"), Long(c, "count") ?? 0)).OrderByDescending(c => c.Count).ToList();
 
     // --- formatting: values are read by name through ConsoleJson, never by passing an object through ---------------
 

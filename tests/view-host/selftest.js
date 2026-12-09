@@ -258,6 +258,10 @@
     [[0.9], 0],
   ]);
 
+  window.SelfTest.table("dedupe", [
+    [[[{ id: "1", text: "same" }, { id: "2", text: "same" }, { id: "1" }, {}, {}, { id: "" }, { id: "" }]],
+      [{ id: "1", text: "same" }, { id: "2", text: "same" }, {}, {}, { id: "" }, { id: "" }]]
+  ]);
   window.SelfTest.table("token", [[["errors", ["errors"]], "errors"], [["PRIVATE_CUSTOMER", ["errors"]], "(other)"], [[null, []], "(other)"]]);
 
   /* --- the run ----------------------------------------------------------------------------------------------------- */

@@ -429,7 +429,7 @@ window.ViewHost = (function () {
   }
   var host = ViewHost.Host(frame, view, settings, line);
   var twoCopies = document.getElementById("twoCopies"), second = null, secondHost = null;
-  document.getElementById("copySubject").textContent = view === "device-diagnostics" ? "Core Switch" : view === "clients" ? "the same table" : "the selected path";
+  document.getElementById("copySubject").textContent = view === "device-diagnostics" ? "Core Switch" : view === "clients" ? "the same table" : view === "system-log" ? "the same log" : "the selected path";
 
   function load() {
     if (second) { secondHost.dispose(); second.remove(); second = null; secondHost = null; }

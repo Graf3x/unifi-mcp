@@ -63,6 +63,17 @@ function token(value, known) {
   return typeof value === "string" && Array.isArray(known) && known.indexOf(value) >= 0 ? value : "(other)";
 }
 
+/* Keep the first occurrence of each supplied identity. Rows without one can legitimately be identical. */
+function dedupe(rows) {
+  var seen = new Set();
+  return rows.filter(function (row) {
+    if (typeof row.id !== "string" || !row.id) return true;
+    if (seen.has(row.id)) return false;
+    seen.add(row.id);
+    return true;
+  });
+}
+
 function createApp(info, options) {
   "use strict";
   var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
@@ -534,4 +545,4 @@ function createApp(info, options) {
   };
 }
 /* DOM-free helpers, open to the development host's table cases; later phases add to it. */
-createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token };
+createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe };

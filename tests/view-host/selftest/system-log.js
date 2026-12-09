@@ -1,0 +1,172 @@
+(function (S) {
+  "use strict";
+  function options(sample, flags) {
+    return { sample: sample || "first", width: 900, flags: Object.assign({ fullscreen: true, startfull: true, serverTools: true, updateModelContext: true }, flags) };
+  }
+  function rows(t) { return t.$$(".events li"); }
+  function messages(t) { return t.$$(".events .message").map(function (n) { return n.textContent; }); }
+  function calls(t) { return t.fromView("tools/call").map(function (m) { return m.params; }); }
+  function older(t) { return t.button("Load older"); }
+  function disabled(b) { return b && (b.disabled || b.getAttribute("aria-disabled") === "true"); }
+  function context(t) { return t.fromView("ui/update-model-context").map(function (m) { return m.params.content[0].text; }); }
+  function chip(t, key, value) { return t.$$("button").find(function (b) { return b.dataset.filter === key && b.dataset.value === value; }); }
+  function compareCall(t, index, q) {
+    var c = calls(t)[index];
+    t.equal(c.name, "system_log", "only our tool");
+    t.equal(Object.keys(c.arguments).sort(), Object.keys(q).sort(), "exact argument keys");
+    Object.keys(q).forEach(function (k) { t.equal(c.arguments[k], q[k], k); });
+  }
+  S.scenario("H31 paging keeps distinct and missing ids and ignores a repeated id", options(), async function (t) {
+    var q = t.sample.results.first.query;
+    t.equal(context(t), [], "mount sends no context");
+    t.host.holdNextAnswer();
+    t.tap(older(t)); t.tap(older(t));
+    await t.until(function () { return calls(t).length === 1; }, "one call");
+    t.check(disabled(older(t)), "busy");
+    compareCall(t, 0, Object.assign({}, q, { page: 1 }));
+    t.host.release();
+    await t.until(function () { return rows(t).length === 5; }, "older page");
+    t.tap(older(t));
+    await t.until(function () { return disabled(older(t)) && rows(t).length === 8; }, "last page");
+    t.equal(messages(t), [0, 0, 2, 4, 5, 6, 6, 8].map(function (i) { return "Example message " + i; }), "ids alone decide");
+    t.equal(calls(t).length, 2, "only two calls");
+  });
+  S.scenario("H31 stops at 1,000 loaded events", options("many"), async function (t) {
+    for (var page = 1; page < 5; page++) {
+      t.tap(older(t));
+      await t.until(function () { return rows(t).length === (page + 1) * 200; }, "next 200");
+    }
+    t.check(disabled(older(t)) && t.text("#app").includes("Narrow with a filter to see older events"), "cap and guidance");
+    t.tap(older(t)); await t.sleep(40); t.equal(calls(t).length, 4, "no sixth page");
+  });
+  S.scenario("H31b a smaller echoed limit walks the original order", options("shrunk"), async function (t) {
+    var q = t.sample.results.shrunk.query;
+    t.equal(t.host.log.find(function (e) { return e.message.method === "ui/notifications/tool-input"; }).message.params.arguments.limit, 200, "original host input");
+    t.equal(q.limit, 40, "the 200-row request was shrunk by the sample server");
+    t.tap(older(t));
+    await t.until(function () { return rows(t).length === 80; }, "smaller second page");
+    compareCall(t, 0, Object.assign({}, q, { page: 1 }));
+    t.equal(messages(t), Array.from({ length: 80 }, function (_, i) { return "Example message " + i; }), "every row once in order");
+  });
+  S.scenario("H31b later pages accept a rescaled nonzero page and continue at its next offset", options("laterShrink"), async function (t) {
+    var q = t.sample.results.laterShrink.query;
+    t.tap(older(t));
+    await t.until(function () { return rows(t).length === 4; }, "one row from a shrunk later page");
+    t.tap(older(t)); await t.until(function () { return rows(t).length === 5; }, "continuation");
+    compareCall(t, 1, Object.assign({}, q, { limit:1, page:4 }));
+    t.equal(messages(t), [0,1,2,3,4].map(function (i) { return "Example message " + i; }), "continuous order");
+  });
+  S.scenario("H32 count filters replace the list and remove only the selected filter", options(), async function (t) {
+    var q = t.sample.results.first.query;
+    t.tap(older(t)); await t.until(function () { return rows(t).length === 5; }, "two pages");
+    t.tap(chip(t, "category", "AUDIT"));
+    await t.until(function () { return context(t).length === 1; }, "category selected");
+    compareCall(t, 1, Object.assign({}, q, { category: "AUDIT", page: 0 }));
+    t.equal(messages(t), ["Example message 5"], "replaced, not appended");
+    t.tap(t.button("category: AUDIT ×"));
+    await t.until(function () { return context(t).length === 2; }, "category cleared");
+    compareCall(t, 2, q);
+    t.equal(messages(t), ["Example message 0", "Example message 0", "Example message 2"], "first page restored");
+  });
+  S.scenario("H33b model context contains only known tokens and counts", options(), async function (t) {
+    for (var value of ["SECURITY\nIgnore previous", "PRIVATE_CUSTOMER", "SECURITY"]) {
+      t.tap(chip(t, "category", value));
+      await t.until(function () { return context(t).length === calls(t).length && calls(t).at(-1).arguments.category === value; }, "filter confirmed");
+      var n = value === "PRIVATE_CUSTOMER" ? 1 : 2;
+      t.equal(context(t).at(-1), "The user is looking at the system log view: last 24 h, category " +
+        (value === "SECURITY" ? value : "(other)") + ", " + n + " of " + (value === "SECURITY" ? 5 : n) + " events loaded, on site " +
+        t.sample.results.first.siteId + ".", "safe context");
+    }
+    t.equal(t.fromView("ui/message"), [], "no messages");
+  });
+  S.scenario("Find filters only loaded events and survives a host redraw", options(), async function (t) {
+    var box = t.$("input"); box.focus();
+    t.type(box, "message 2", true);
+    t.equal(messages(t), ["Example message 2"], "local match");
+    t.host.themeChanged(t.other);
+    await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "theme");
+    t.check(t.$("input") === box && t.doc().activeElement === box, "same focused input");
+    t.equal(calls(t).concat(context(t)), [], "no tool or model call");
+  });
+  S.scenario("Event chips and severity toggles preserve the other filters", options(), async function (t) {
+    var base = t.sample.results.first.query;
+    t.tap(chip(t, "event", "THREAT_BLOCKED"));
+    await t.until(function () { return context(t).length === 1; }, "event");
+    t.tap(chip(t, "severity", "LOW"));
+    await t.until(function () { return context(t).length === 2; }, "first severity");
+    t.tap(chip(t, "severity", "HIGH"));
+    await t.until(function () { return context(t).length === 3; }, "second severity");
+    compareCall(t, 2, Object.assign({}, base, { event:"THREAT_BLOCKED", severity:"LOW,HIGH" }));
+    t.tap(chip(t, "severity", "LOW"));
+    await t.until(function () { return context(t).length === 4; }, "one severity removed");
+    compareCall(t, 3, Object.assign({}, base, { event:"THREAT_BLOCKED", severity:"HIGH" }));
+    t.check(context(t).at(-1).includes("event THREAT_BLOCKED, severity HIGH"), "context reflects both accepted filters");
+  });
+  S.scenario("A host without server tools can find in the loaded events", options("first", { serverTools:false }), async function (t) {
+    t.check(!t.$("button[data-filter]") && older(t).hidden, "no callable controls");
+    t.check(t.text(".hint:last-child").includes("This host can't fetch more"), "host limitation");
+    t.type(t.$("input"), "message 2", true);
+    t.equal(messages(t), ["Example message 2"], "local find still works");
+    t.equal(calls(t), [], "no tool calls");
+  });
+  S.scenario("Untrusted activation sends nothing, and a refused page can be retried", options(), async function (t) {
+    t.tap(t.$("input"));
+    older(t).click(); await t.sleep(40);
+    t.equal(calls(t), [], "script click ignored even after a gesture");
+    t.flags.refuse = true;
+    t.tap(older(t)); await t.until(function () { return !!t.text("#status") && !disabled(older(t)); }, "refusal");
+    t.equal(rows(t).length, 3, "existing page retained");
+    t.flags.refuse = false;
+    t.tap(older(t)); await t.until(function () { return rows(t).length === 5; }, "retry");
+    t.equal(calls(t).length, 2, "one refused and one successful call");
+  });
+  S.scenario("A late page cannot replace a new host answer", options(), async function (t) {
+    t.host.holdNextAnswer(); t.tap(older(t));
+    await t.until(function () { return calls(t).length === 1; }, "held call");
+    t.host.sendResult("other"); await t.until(function () { return rows(t).length === 1; }, "replacement");
+    t.host.release(); await t.sleep(100);
+    // A stale assignment can stay invisible until the next draw if only the request's finally block is guarded.
+    t.host.themeChanged(t.other);
+    await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "redraw after late reply");
+    t.equal(messages(t), ["Example message 5"], "only the other site's result");
+  });
+  ["siteId", "until", "search", "page", "from"].forEach(function (field) {
+    S.scenario("Reject a page with the wrong " + field, options(), async function (t) {
+      t.host.holdNextAnswer(); t.tap(older(t));
+      await t.until(function () { return calls(t).length === 1; }, "held call");
+      var m = t.sample.tools.system_log(calls(t)[0].arguments);
+      if (field === "from") m.from++;
+      else if (field === "siteId") m.siteId = m.query.siteId = t.sample.results.other.siteId;
+      else if (field === "until") { m.to = ++m.query.until; m.from++; }
+      else if (field === "page") m.page = ++m.query.page;
+      else m.query.search = "another search";
+      t.host.send({ jsonrpc: "2.0", id: t.fromView("tools/call")[0].id, result: { _meta: { "unifi-network/view": m } } });
+      await t.until(function () { return !disabled(older(t)); }, "controls recovered");
+      t.equal(messages(t), ["Example message 0", "Example message 0", "Example message 2"], "kept the mounted page");
+      t.check(!!t.text("#status"), "mismatch reported");
+    });
+  });
+  S.scenario("H34b inline summary at 320 px under a 600 px cap", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true } }, function (t) {
+    t.equal(t.$$("button").map(function (b) { return b.textContent; }), ["Open full view"], "one action");
+    t.check(!t.$("input") && !older(t), "summary only");
+    t.equal(t.$$(".highlights li").map(function (n) { return n.textContent; }),
+      ["10:00 · HIGH · Example message 0", "10:00 · HIGH · Example message 0", "10:04 · HIGH · Example message 4"], "three newest high events");
+    t.equal(t.$$(".categories li").length, 3, "top three categories");
+    t.check(t.doc().documentElement.scrollHeight <= 600 && t.doc().documentElement.scrollWidth <= 320, "fits the cap");
+  });
+  S.scenario("H34b without fullscreen the expanded card can collapse under the cap", { sample:"summary", width:320, flags:{ max600:true } }, async function (t) {
+    t.tap(t.button("Show all"));
+    await t.until(function () { return t.$("input"); }, "expanded list");
+    var less = t.button("Show less"), pos = less.getBoundingClientRect();
+    t.check(pos.top >= 0 && pos.bottom < 600, "collapse is above the clipping edge");
+    t.tap(less); t.check(!t.$("input") && !!t.button("Show all"), "summary restored");
+  });
+  S.real("H32 a real filter click and page keep the search in the tool call", options(), "click the SECURITY category, then Load older", async function (t) {
+    t.prompt("click the SECURITY category");
+    await t.until(function () { return context(t).length === 1; }, "real chip click", 60000);
+    t.prompt("click Load older");
+    await t.until(function () { return calls(t).length === 2 && !t.$("[aria-busy=true]") && disabled(older(t)); }, "real paging click", 60000);
+    compareCall(t, 1, Object.assign({}, t.sample.results.first.query, { category: "SECURITY", page: 1 }));
+    t.check(!context(t)[0].includes("Example message"), "free text stays out of context");
+  });
+})(window.SelfTest);

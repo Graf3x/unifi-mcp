@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>System log</title>
+<style>
+  :root {
+    --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
+    --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
+  }
+  :root[data-theme="light"] {
+    --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  html:not([data-display="fullscreen"]) { overflow:hidden; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  [hidden] { display:none !important; }
+  header,.chips { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .65rem; }
+  header { justify-content:space-between; }
+  h1,h2,p,ol,ul { margin:0; }
+  h1 { font-size:1.05rem; }
+  h2 { font-size:1em; }
+  .stamp,.meta,.count,.hint { color:var(--muted); }
+  #app,section,.filters,.group { display:grid; gap:.55rem; min-width:0; }
+  .group { gap:.25rem; }
+  .chips,.highlights,.events { list-style:none; padding:0; }
+  .events li { padding:.55rem 0; border-bottom:1px solid var(--border); }
+  .events li:first-child { border-top:1px solid var(--border); }
+  .meta { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .6rem; }
+  .badge,.chip { padding:.12rem .5rem; border:1px solid var(--border); border-radius:1rem; }
+  .alert { color:var(--red); font-weight:600; }
+  button,input { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%; }
+  button { padding:.35em .7em; cursor:pointer; justify-self:start; }
+  button[aria-disabled="true"] { border-style:dashed; cursor:default; }
+  button[aria-pressed="true"] { border-color:var(--blue); font-weight:600; }
+  button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  input { width:25rem; padding:.4rem; }
+  label { display:grid; gap:.2rem; }
+  .highlights li,.categories li { min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .skeleton { min-height:38px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+  #status:not(:empty) { padding:.5rem 0; }
+  @media (max-width:479px), (any-pointer:coarse) { button,input { min-height:44px; min-width:44px; } }
+  html[data-touch="1"] :is(button,input) { min-height:44px; min-width:44px; }
+</style>
+</head>
+<body>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META = "unifi-network/view", MAX = 1000;
+  var app = createApp({ name:"unifi-system-log", version:"1" }, { metaKey:META, displayModes:["inline","fullscreen"] });
+  var root = document.getElementById("app"), status = document.getElementById("status");
+  var context = {}, model = null, counts = null, loaded = [], generation = 0, busy = false, answered = false, expanded = false, timer;
+  var fields = ["category", "event", "severity", "search"];
+
+  function el(tag, text, cls) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  }
+  function button(label, key, fn) {
+    var b = el("button", label);
+    b.type = "button"; b.dataset.key = key;
+    b.addEventListener("click", function (e) { if (app.isUserEvent(e) && !disabled(b)) fn(e); });
+    return b;
+  }
+  function disabled(b) { return b.getAttribute("aria-disabled") === "true"; }
+  function disable(b, value) { b.setAttribute("aria-disabled", String(value)); }
+  function whole(n) { return Number.isSafeInteger(n) && n >= 0; }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s); }
+  function valid(m) {
+    var q = m && m.query;
+    return m && m.view === "log" && q && uuid(m.siteId) && m.siteId === q.siteId &&
+      whole(q.hours) && q.hours >= 1 && q.hours <= 720 && m.hours === q.hours &&
+      whole(q.page) && m.page === q.page && whole(q.limit) && q.limit >= 1 && q.limit <= 200 && whole(q.page * q.limit) &&
+      Number.isSafeInteger(q.until) && m.to === q.until && m.from === q.until - q.hours * 3600000 && whole(m.total) &&
+      fields.every(function (f) { return q[f] === undefined || (typeof q[f] === "string" && q[f].length <= 200); }) &&
+      Object.keys(q).every(function (k) { return fields.includes(k) || ["page","limit","until","hours","siteId"].includes(k); }) &&
+      Array.isArray(m.items) && m.items.length <= q.limit && m.items.every(function (e) { return e && typeof e.message === "string"; });
+  }
+  function matches(m, q) {
+    return valid(m) && m.siteId === q.siteId && m.to === q.until && m.hours === q.hours &&
+      fields.every(function (f) { return m.query[f] === q[f]; }) && q.limit % m.query.limit === 0 &&
+      m.page * m.query.limit === q.page * q.limit;
+  }
+  function stamp(iso) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
+    function local(date, fields) {
+      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
+    }
+    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
+      options.month = "short"; options.day = "numeric"; options.year = "numeric";
+    }
+    return "As of " + local(d, options) + (now - d > 600000 ? " (older than 10 minutes)" : "");
+  }
+  var head = el("header"), asOf = el("span", "", "stamp");
+  head.append(el("h1", "System log"), asOf);
+  var summary = el("p"), compact = el("section"), categories = el("ul", null, "categories chips");
+  var highlights = el("ul", null, "highlights");
+  compact.append(categories, highlights);
+  var detail = el("section"), filters = el("div", null, "filters"), find = el("input");
+  find.type = "search"; find.maxLength = 200;
+  var label = el("label", "Find in loaded events"); label.append(find);
+  var count = el("p", "", "count"), events = el("ol", "", "events");
+  count.setAttribute("role", "status"); events.setAttribute("aria-label", "Loaded events");
+  var older = button("Load older", "older", function () { request(null); });
+  var hint = el("p", "", "hint"), note = el("p", "", "hint");
+  detail.append(filters, label, count, events, older, hint);
+  var toggle = button("Open full view", "toggle", function (event) {
+    if (!app.canDisplay("fullscreen")) { expanded = !expanded; draw(); return; }
+    var current = generation;
+    disable(toggle, true);
+    app.requestDisplayMode("fullscreen", event).then(function (r) {
+      if (current === generation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";
+    }, function () { if (current === generation) status.textContent = "The host did not open the full view."; })
+      .finally(function () { if (current === generation) { disable(toggle, false); draw(); } });
+  });
+  // Find is entirely local. No commit/change handler can send its value, including a browser commit during replacement.
+  find.addEventListener("input", function () { if (model && detail.isConnected) drawRows(); });
+
+  function rowsOf(key) {
+    var rows = counts && counts[key];
+    return Array.isArray(rows) ? rows.filter(function (r) { return r && typeof r.name === "string" && whole(r.count); }) : [];
+  }
+  function drawRows() {
+    var needle = find.value.trim().toLowerCase(), fragment = document.createDocumentFragment();
+    loaded.forEach(function (e) {
+      if (needle && ![e.time,e.severity,e.category,e.event,e.message].some(function (v) { return typeof v === "string" && v.toLowerCase().includes(needle); })) return;
+      var row = el("li"), meta = el("div", null, "meta");
+      meta.append(el("span", e.time), el("span", e.severity || "?", high(e) ? "badge alert" : "badge"), el("span", e.category), el("span", e.event));
+      row.append(meta, el("p", e.message, "message")); fragment.append(row);
+    });
+    var visible = fragment.childElementCount;
+    events.replaceChildren(fragment);
+    count.textContent = "This view has " + loaded.length + " of " + total() + " events." + (needle ? " " + visible + " match your search." : "");
+    if (!visible) events.append(el("li", needle ? "No loaded events match." : "No events."));
+  }
+  function high(e) { return e.severity === "HIGH" || e.severity === "VERY_HIGH"; }
+  function total() { return (model.partial ? "at least " : "") + model.total.toLocaleString(); }
+  function values(key) {
+    var raw = model.query[key];
+    return !raw ? [] : key === "search" ? [raw] : raw.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+  function remove(key, value) { return values(key).filter(function (v) { return v !== value; }).join(","); }
+  function group(title) {
+    var section = el("div", null, "group"), list = el("div", null, "chips");
+    section.append(el("h2", title), list); filters.append(section); return list;
+  }
+  function filterButton(list, key, value, text, next, active, clearing) {
+    if (!app.canCallTools() || next.length > 200) { list.append(el("span", text, "chip")); return; }
+    var b = button(text, JSON.stringify([key,value,!!clearing]), function () { request({ key:key, value:next }); });
+    b.className = "chip"; b.dataset.filter = key; b.dataset.value = value;
+    if (!clearing) b.setAttribute("aria-pressed", String(active));
+    disable(b, busy); list.append(b);
+  }
+  function drawFilters() {
+    filters.replaceChildren();
+    [["category","categories","Categories"],["event","events","Events"]].forEach(function (field) {
+      var bins = rowsOf(field[1]);
+      if (!bins.length) return;
+      var list = group(field[2]);
+      bins.forEach(function (r) {
+        var text = r.name + " · " + r.count.toLocaleString();
+        if (r.aggregate || !r.name || r.name.includes(",")) list.append(el("span", text, "chip"));
+        else filterButton(list, field[0], r.name, text, r.name, values(field[0]).includes(r.name), false);
+      });
+    });
+    var sev = group("Severity");
+    (model.tokens && Array.isArray(model.tokens.severity) ? model.tokens.severity : []).forEach(function (s) {
+      var set = values("severity"), match = set.find(function (v) { return v.toUpperCase() === s; });
+      filterButton(sev, "severity", s, s, match ? remove("severity", match) : set.concat(s).join(","), !!match, false);
+    });
+    var active;
+    fields.forEach(function (key) {
+      values(key).forEach(function (v) {
+        if (!active) active = group("Active filters");
+        filterButton(active, key, v, key + ": " + v + " ×", remove(key, v), true, true);
+      });
+    });
+  }
+  function canContinue() {
+    var q = model.query;
+    return model.partial ? model.items.length === q.limit : (q.page + 1) * q.limit < model.total;
+  }
+  function draw() {
+    if (!model) return;
+    var focus = document.activeElement.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
+    asOf.textContent = stamp(model.builtAt);
+    summary.textContent = "Last " + model.hours + " h · " + total() + " events · times in " + model.zone;
+    var panel = open ? detail : compact, old = open ? compact : detail;
+    if (!panel.isConnected) old.replaceWith(panel);
+    toggle.hidden = full;
+    toggle.textContent = app.canDisplay("fullscreen") ? "Open full view" : expanded ? "Show less" : "Show all";
+    if (open) {
+      drawFilters(); drawRows();
+      older.hidden = !app.canCallTools();
+      disable(older, busy || !canContinue() || loaded.length >= MAX);
+      hint.textContent = !app.canCallTools() ? "This host can't fetch more here; ask Claude." :
+        loaded.length >= MAX ? "Narrow with a filter to see older events." :
+        !counts && model.page === 0 ? "Counts for this window are unavailable." : "";
+    } else {
+      categories.replaceChildren();
+      rowsOf("categories").slice(0,3).forEach(function (c) { categories.append(el("li", c.name + " · " + c.count.toLocaleString(), "chip")); });
+      var important = loaded.filter(high);
+      highlights.replaceChildren();
+      (important.length ? important : loaded).slice(0,3).forEach(function (e) { highlights.append(el("li", e.time + " · " + e.severity + " · " + e.message)); });
+    }
+    note.textContent = expanded && !full ? "Ask about one category for a shorter list." : loaded.length > model.items.length ? "" : model.message || "";
+    note.hidden = !note.textContent;
+    if (expanded && !full) {
+      if (note.nextElementSibling !== toggle) note.after(toggle);
+    } else if (root.lastElementChild !== toggle) root.append(toggle);
+    if (focus && !root.contains(document.activeElement)) {
+      var next = Array.from(root.querySelectorAll("button")).find(function (b) { return b.dataset.key === focus; });
+      (next || find).focus({ preventScroll:true });
+    }
+  }
+  function tell() {
+    var q = model.query, text = "The user is looking at the system log view: last " + q.hours + " h";
+    ["category","event","severity"].forEach(function (key) {
+      var list = values(key);
+      if (list.length) text += ", " + key + " " + list.map(function (v) { return token(v, model.tokens && model.tokens[key]); }).join(",");
+    });
+    app.updateContext(text + ", " + loaded.length + " of " + (model.partial ? "at least " : "") + model.total +
+      " events loaded, on site " + model.siteId.toLowerCase() + ".");
+  }
+  function request(change) {
+    if (busy || !model || !app.canCallTools() || (!change && (!canContinue() || loaded.length >= MAX))) return;
+    var q = Object.assign({}, model.query, { page:change ? 0 : model.query.page + 1 });
+    if (change) { if (change.value) q[change.key] = change.value; else delete q[change.key]; }
+    var current = generation;
+    busy = true; status.textContent = ""; draw();
+    app.callTool("system_log", q).then(function (result) {
+      if (current !== generation) return;
+      var next = data(result);
+      if (result.isError || !matches(next, q)) {
+        status.textContent = result.isError ? answerText(result) : "The answer did not match the requested log page. Try again.";
+        return;
+      }
+      if (!change && next.partial) next.total = Math.max(model.total, next.total);
+      model = next;
+      if (change) { loaded = []; counts = next.counts; find.value = ""; }
+      loaded = dedupe(loaded.concat(next.items)).slice(0, MAX);
+      if (change) tell();
+    }, function (err) {
+      if (current === generation) status.textContent = err.code === "timeout" ? "No answer in 60 seconds. Try again." : "The host could not fetch that log page. Try again.";
+    }).finally(function () { if (current === generation) { busy = false; draw(); } });
+  }
+  function data(r) { return r && r._meta && r._meta[META]; }
+  function answerText(r) {
+    var block = r && Array.isArray(r.content) && r.content.find(function (b) { return b.type === "text"; });
+    return block ? block.text : "The answer is in the text of this reply.";
+  }
+  function reset() {
+    generation++; clearTimeout(timer); busy = expanded = false; model = counts = null; loaded = [];
+    disable(toggle, false); find.value = ""; status.textContent = ""; root.removeAttribute("aria-busy"); app.elect(null);
+  }
+  app.onContext(function (c) { if (context.displayMode !== c.displayMode) expanded = false; context = c; draw(); });
+  app.onInput(function () {
+    if (answered) return;
+    reset(); root.replaceChildren(el("p", "Waiting for the answer…")); root.setAttribute("aria-busy","true");
+    for (var i = 0; i < 3; i++) root.append(el("div", "", "skeleton"));
+    timer = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    answered = true; reset();
+    var m = data(r);
+    if (m && m.view === "message") {
+      asOf.textContent = stamp(m.builtAt); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
+    }
+    if (!valid(m)) { root.textContent = answerText(r); return; }
+    model = m; counts = m.counts; loaded = dedupe(m.items);
+    root.replaceChildren(head, summary, note, compact, toggle); draw();
+  });
+  app.onCancelled(function (c) { answered = true; reset(); root.textContent = "The call was cancelled." + (c.reason ? " " + c.reason : ""); });
+  app.onFailed(function () { reset(); root.textContent = "This view couldn't connect to Claude. The answer is in the text of this reply."; });
+  app.onTeardown(function () { reset(); root.replaceChildren(); });
+})();
+</script>
+</body>
+</html>

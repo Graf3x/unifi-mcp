@@ -8,7 +8,7 @@ namespace UnifiMcp;
 
 /// <summary>List sizes for one attempt to fit a view. Rebuilds use the same facts and make no console reads.</summary>
 internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20, int ConnectedPerPort = 5, int PortNames = ViewText.Name,
-    int Clients = 300, int Networks = 60, int ClientNames = ViewText.Name)
+    int Clients = 300, int Networks = 60, int ClientNames = ViewText.Name, int LogLimit = 200, int LogCounts = 50)
 {
     /// <summary>
     /// The next, smaller attempt. Port and connected names stop at 16 characters, so one name per port survives. The
@@ -22,6 +22,10 @@ internal sealed record PathTokens(IReadOnlyList<string> Flag, IReadOnlyList<stri
 
 internal static class ViewTokens
 {
+    internal static readonly LogTokens Log = new(
+        ["CLIENT_DEVICES", "UNIFI_DEVICES", "SECURITY", "INTERNET_AND_WAN", "AUDIT"],
+        ["CLIENT_ROAMED", "THREAT_BLOCKED", "CLIENT_CONNECTED_WIRED", "CLIENT_DISCONNECTED_WIRED", "ISP_PACKET_LOSS", "AP_CHANGED_CHANNELS", "AP_DETECTED_RADAR"],
+        ["LOW", "MEDIUM", "HIGH", "VERY_HIGH"]);
     internal static readonly PathTokens Path = new(
         [DeviceReading.Errors, DeviceReading.Flapping, DeviceReading.HalfDuplex, DeviceReading.SlowLink, DeviceReading.WeakSignal],
         ["full", "half", "unknown"]);
@@ -52,6 +56,7 @@ public static class ViewResources
 {
     public const string DeviceDiagnosticsUri = "ui://unifi-network/device-diagnostics.html";
     public const string ClientPathUri = "ui://unifi-network/client-path.html";
+    public const string SystemLogUri = "ui://unifi-network/system-log.html";
     public const string ClientsUri = "ui://unifi-network/clients.html";
     public const string MimeType = "text/html;profile=mcp-app";
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
@@ -82,7 +87,8 @@ public static class ViewResources
     internal static IReadOnlyList<(string Uri, string Name, string Title, string LogicalName)> Views { get; } =
         [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html"),
          (ClientPathUri, "client-path", "Client path view", "views/client-path.html"),
-         (ClientsUri, "clients", "Who is on the network view", "views/clients.html")];
+         (ClientsUri, "clients", "Who is on the network view", "views/clients.html"),
+         (SystemLogUri, "system-log", "System log view", "views/system-log.html")];
 
     /// <summary>A view's page as a host receives it: one document, the shared bridge spliced in where its marker was.</summary>
     internal static string Page(string logicalName) => Splice(Embedded(logicalName), Embedded(BridgeName));

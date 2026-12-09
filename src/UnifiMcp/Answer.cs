@@ -9,7 +9,7 @@ using ModelContextProtocol.Server;
 namespace UnifiMcp;
 
 /// <summary>A view and, when it holds only part of a list, the explanation for the text reader.</summary>
-internal sealed record ViewPayload(object Model, string? Narrowing = null, ViewCaps? UsedCaps = null);
+internal sealed record ViewPayload(object Model, string? Narrowing = null, ViewCaps? UsedCaps = null, ViewCaps? NextCaps = null);
 
 /// <summary>
 /// The answer of a composite tool: markdown written in steps. A step that fails is reported in the answer and the rest
@@ -90,9 +90,10 @@ internal sealed class Answer
             // may (names cut to 32 characters can be what they were at 64, and still be cut to 16), so only caps that
             // stop shrinking end the loop.
             var same = previous is not null && json.AsSpan().SequenceEqual(previous) && payload.Narrowing == previousNarrowing;
-            if (!same && Fit(json, payload.Narrowing) is { } result) return result;
+            var pageFloor = payload.NextCaps == caps;
+            if ((!same || pageFloor) && Fit(json, payload.Narrowing, pageFloor) is { } result) return result;
             // Halve the rows actually present. A sparse list may already be below half the starting cap.
-            var next = (payload.UsedCaps ?? caps).Halved();
+            var next = payload.NextCaps ?? (payload.UsedCaps ?? caps).Halved();
             if (view is null || caps == next) break;
             previous = json;
             previousNarrowing = payload.Narrowing;
@@ -104,7 +105,7 @@ internal sealed class Answer
         return onFatal?.Invoke(why) is { } small && Fit(SerializeView(small), why) is { } fallback
             ? fallback : TextResult(bodyText, fatal, notes, why, reserve: 0);
 
-        CallToolResult? Fit(byte[] json, string? reason)
+        CallToolResult? Fit(byte[] json, string? reason, bool pageFloor = false)
         {
             if (json.Length > ViewLimit) return null;
             var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes, reason);
@@ -112,7 +113,15 @@ internal sealed class Answer
             {
                 IsError = fatal, Content = text.Content, Meta = new JsonObject { [ViewResources.ViewMetaKey] = JsonNode.Parse(json) },
             };
-            return WireLength(result) <= ResultBudget ? result : null;
+            var length = WireLength(result);
+            if (length <= ResultBudget) return result;
+            if (!pageFloor) return null;
+
+            // One event plus its exact filter echoes can exceed the ordinary 8 KB reserve. At the last dividing
+            // limit, make room for that measured view rather than returning a message and losing the paging cursor.
+            var bounded = TextResult(bodyText, fatal, notes, reason, reserve: length - WireLength(text));
+            var floor = new CallToolResult { IsError = fatal, Content = bounded.Content, Meta = result.Meta };
+            return WireLength(floor) <= ResultBudget ? floor : null;
         }
     }
 
@@ -223,10 +232,10 @@ internal sealed class Answer
     }
 
     /// <inheritdoc cref="Step{T}"/>
-    public async Task<JsonElement?> Step(string name, Func<Task<JsonElement>> read)
+    public async Task<JsonElement?> Step(string name, Func<Task<JsonElement>> read, bool reportFailure = true)
     {
         try { return await read(); }
-        catch (Exception e) when (Failed(name, e))
+        catch (Exception e) when (Failed(name, e, reportFailure))
         {
             return null;
         }
@@ -252,7 +261,7 @@ internal sealed class Answer
     /// Writes the failure line for the console's refusal or for an answer of the wrong shape (what reading an
     /// unexpected JSON value throws) and says the step is over; any other exception is a bug and is left to escape.
     /// </summary>
-    private bool Failed(string name, Exception e)
+    private bool Failed(string name, Exception e, bool report = true)
     {
         var reason = e switch
         {
@@ -261,7 +270,7 @@ internal sealed class Answer
             _ => null,
         };
         if (reason is null) return false;
-        Line($"**{name} step failed:** {reason}").Line();
+        if (report) Line($"**{name} step failed:** {reason}").Line();
         return true;
     }
 }

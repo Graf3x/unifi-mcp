@@ -92,6 +92,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   the device it connects through, or network, without asking the console again. A client with a MAC can be sent to
   Claude to trace its path or diagnose it. Large networks show how many clients the view holds and how to narrow the
   request; the text lists them all. Other hosts get the same answer as text.
+- `system_log` shows recent high-severity events and category counts inline. Open the full view to filter by
+  category, event or severity, load older events, or find text in the events already loaded. Each page keeps the
+  original site and time window. Text callers can pass the same `until` (Unix milliseconds) to pin their own pages.
 - 4 guide tools: `getting_started`, `unifi_status`, `search_operations`, `describe_operation`.
 
 ## Safety

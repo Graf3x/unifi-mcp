@@ -7,6 +7,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `system_log` now shows event counts, filters and older pages in an interactive view. Its optional `until` argument
+  pins the end of the time window across calls.
+
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
   clients that sorts by any column and filters by text or network. A row with a MAC (or, to trace, a client ID) can
   ask Claude to trace its path or diagnose it. The view holds up to 300 clients and says how many it left out; the

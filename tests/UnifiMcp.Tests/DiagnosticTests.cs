@@ -11,7 +11,7 @@ namespace UnifiMcp.Tests;
 /// Fixtures follow the shapes a Network 11.0 console returns, with made-up values; secret-looking fields are seeded so
 /// the tests can prove they never reach a tool's answer.
 /// </summary>
-public class DiagnosticTests
+public partial class DiagnosticTests
 {
     private const string Classic = "/proxy/network/api/s/default";
     private const string V2 = "/proxy/network/v2/api/site/default";
