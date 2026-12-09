@@ -251,15 +251,18 @@
     });
   });
 
+  function notSize(m) { return m.method !== "ui/notifications/size-changed"; }
+
   S.scenario("H10 Refresh: one tools/call, locked for 10 s, the selected port kept; hovering sends nothing", { sample: "core" }, function (t) {
     var before;
     t.port(5).click();
     return t.until(function () { return t.fromView("ui/update-model-context").length === 2; }, "the context for port 5").then(function () {
-      before = t.fromView().length;
+      // size-changed may land at any time as the frame settles; only messages a hover could cause count.
+      before = t.fromView().filter(notSize).length;
       ["mouseover", "mouseenter", "mousemove"].forEach(function (type) { t.port(7).dispatchEvent(new MouseEvent(type, { bubbles: true })); });
       return t.sleep(200);
     }).then(function () {
-      t.equal(t.fromView().length, before, "hovering sends nothing");
+      t.equal(t.fromView().filter(notSize).length, before, "hovering sends nothing");
       t.$("#refresh").click();
       t.check(t.$("#refresh").disabled, "Refresh is disabled at once");
       return t.until(function () { return t.fromView("tools/call").length === 1 && t.fromView("ui/update-model-context").length === 3; }, "the refreshed device");
