@@ -26,6 +26,41 @@ public class ViewTests
         Assert.Null(withView[0].OutputSchema);
     }
 
+    // P4: device_diagnostics_faq also opens from Claude's Artifacts page (a global entry point, under the key Claude reads
+    // from the OpenAI extensions). Claude lists it only while the tool still names its view and the model may call it,
+    // so the whole _meta is pinned: the view, the entry point, and nothing else (no visibility, no flat legacy key).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Device_diagnostics_is_a_global_entry_point(bool writes)
+    {
+        await using var h = await Harness.StartAsync(writes: writes);
+        var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
+        var tool = tools.Single(t => t.Name == "device_diagnostics_faq");
+        Assert.Equal("[{\"type\":\"global\"}]", tool.Meta?["openai/ui"]?["entrypoints"]?.ToJsonString());
+        Assert.Equal(Uri, tool.Meta!["ui"]?["resourceUri"]?.GetValue<string>());
+        Assert.Null(tool.Meta["ui"]!["visibility"]);
+        Assert.Equal("{\"ui\":{\"resourceUri\":\"" + Uri + "\"},\"openai/ui\":{\"entrypoints\":[{\"type\":\"global\"}]}}", tool.Meta.ToJsonString());
+        // No other tool is an entry point: each one would be a tile of its own on the Artifacts page.
+        Assert.Equal(["device_diagnostics_faq"], tools.Where(t => t.Meta?["openai/ui"] is not null).Select(t => t.Name));
+    }
+
+    // D3: no view asks to be moved to the side panel on every call (Claude's preferredDisplayMode): not on the resource,
+    // not on a tool, and no page mentions it.
+    [Fact]
+    public async Task No_view_states_a_preferred_display_mode()
+    {
+        await using var h = await Harness.StartAsync(writes: true);
+        foreach (var view in ViewResources.Views)
+        {
+            var r = await h.Client.ReadResourceAsync(view.Uri);
+            Assert.DoesNotContain("preferredDisplayMode", Assert.IsType<TextResourceContents>(Assert.Single(r.Contents)).Meta?.ToJsonString() ?? "");
+            Assert.DoesNotContain("preferredDisplayMode", ViewResources.Page(view.LogicalName));
+        }
+        foreach (var t in await h.Client.ListToolsAsync())
+            Assert.DoesNotContain("preferredDisplayMode", t.ProtocolTool.Meta?.ToJsonString() ?? "");
+    }
+
     // A conforming host refuses a view's tools/call to a tool whose visibility lacks "app" (MCP Apps, "Visibility"), so
     // no view can reach a write. Read tools keep the default, ["model","app"], which the views need for their own calls.
     [Fact]
@@ -287,7 +322,7 @@ public class ViewTests
         Assert.Contains("\"bye\"", bridge);
         var page = ViewResources.Embedded(DevicePage);
         Assert.Contains("\"unifi-network/views/v1\"", page);
-        Assert.Contains("{ metaKey: META_KEY, channel: CHANNEL }", page);
+        Assert.Contains("{ metaKey: META_KEY, channel: CHANNEL, displayModes: [\"inline\", \"fullscreen\"] }", page);
     }
 
     // The bridge is spliced inside a script element, where "</script" would end it early.
@@ -344,6 +379,64 @@ public class ViewTests
     [InlineData("\"ui/request-display-mode\": 10000, \"ui/download-file\": 600000,")]
     public void The_bridge_keeps_protocol_hygiene(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
+
+    // P4 in the bridge, pinned as text. The handshake declares the display modes the page names. A mode may be asked for
+    // only when the page named it and the host's context lists it now (D10: COMPAT lets no host off this one), never
+    // from a superseded copy and never before the user has acted. What the host says of the height is kept apart: a
+    // fixed height fills the frame, a cap is only a cap, and both count only full screen.
+    [Theory]
+    [InlineData("var modes = options && Array.isArray(options.displayModes) ? options.displayModes.slice() : null;")]
+    [InlineData("appCapabilities: modes ? { availableDisplayModes: modes } : {}")]
+    [InlineData("if (phase !== \"ready\" || off[\"ui/request-display-mode\"] || !modes || modes.indexOf(mode) < 0) return false;")]
+    [InlineData("var offered = context && context.availableDisplayModes;")]
+    [InlineData("return Array.isArray(offered) && offered.indexOf(mode) >= 0;")]
+    [InlineData("if (superseded) return failure(\"superseded\", \"Another copy is active.\");")]
+    [InlineData("var refused = untimely() || (canDisplay(mode) ? null : unsupported(\"ui/request-display-mode\"));")]
+    [InlineData("return request(\"ui/request-display-mode\", { mode: mode }).then(function (result) {")]
+    [InlineData("root.dataset.display = full ? \"fullscreen\" : \"inline\";")]
+    [InlineData("if (full && stated(box.height)) root.dataset.fill = \"1\";")]
+    [InlineData("else if (full && stated(box.maxHeight)) {")]
+    [InlineData("else delete root.dataset.fill;")]
+    public void The_bridge_asks_for_a_display_mode_only_when_it_may(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
+
+    // P4 in the device page, pinned as text: the modes it declares; full screen is the host's word only; two columns only
+    // full screen and from 720 px of width; a cap on the height counts only in the conversation and is never a height to
+    // fill; a fixed height fills the frame, full screen only; and a locked control does nothing.
+    [Theory]
+    [InlineData("function fullscreen() { return !!hostContext && hostContext.displayMode === \"fullscreen\"; }")]
+    [InlineData("function canFull() { return app.canDisplay(\"fullscreen\") && !fullscreen(); }")]
+    [InlineData("var WIDE = 720;")]
+    [InlineData("function layout() { return narrow() ? (fullscreen() ? \"rows\" : \"few\") : fullscreen() && width() >= WIDE ? \"wide\" : \"face\"; }")]
+    [InlineData("return !fullscreen() && box && known(box.maxHeight) && box.maxHeight > 0 ? box.maxHeight : null;")]
+    [InlineData("html[data-fill=\"1\"], html[data-fill=\"1\"] body { height: 100%; }")]
+    [InlineData("html[data-fill=\"most\"] body { max-height: var(--most-height); }")]
+    [InlineData("html[data-display=\"fullscreen\"] .columns { display: grid;")]
+    [InlineData("if (button.hasAttribute(\"aria-disabled\")) return;")]
+    [InlineData("root.querySelectorAll(\"#refresh, .buttons button, .full\").forEach(updateAction);")]
+    public void The_device_view_lays_itself_out_for_the_display_mode(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(DevicePage));
+
+    // The view asks for full screen from one place, a click handler, and for nothing else: the way back to the
+    // conversation is the host's own control. A host takes the request only straight from the user's press, so no view
+    // and no bridge cancels a press or stops it on its way, and the page reaches the request only through the bridge.
+    [Fact]
+    public void The_view_never_asks_for_inline()
+    {
+        var page = ViewResources.Embedded(DevicePage);
+        Assert.DoesNotContain("requestDisplayMode(\"inline\")", page);
+        Assert.Equal(1, Count(page, "requestDisplayMode("));
+        Assert.Contains("app.requestDisplayMode(\"fullscreen\").then(function (answer) {", page);
+        Assert.DoesNotContain("ui/request-display-mode", page);
+        var bridge = ViewResources.Embedded(ViewResources.BridgeName);
+        Assert.Equal(1, Count(bridge, "request(\"ui/request-display-mode\""));
+        foreach (var word in new[] { "preventDefault", "stopPropagation", "stopImmediatePropagation", "returnValue" })
+        {
+            Assert.DoesNotContain(word, page);
+            Assert.DoesNotContain(word, bridge);
+        }
+        foreach (var word in new[] { "mousedown", "pointerdown", "touchstart", "mouseup", "pointerup" }) Assert.DoesNotContain(word, page);
+    }
 
     // Context reaches the model only from the user's own click: a tile or a candidate announces the device it opens,
     // and a device the host delivered never announces, with ports or without. A device's MAC goes to the model only

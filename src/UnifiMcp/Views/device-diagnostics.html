@@ -86,7 +86,11 @@
   .row .name { font-weight: 600; }
   .row .line { color: var(--muted); font-size: 12.5px; }
   .rows .panel { margin: 4px 0 8px; }
-  .more { width: 100%; min-height: 44px; margin-top: 6px; }
+  /* The foot of an inline card: at most two actions, "Show all" and "Open full view" (D12). */
+  .foot { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 6px; }
+  .foot .action { min-height: 44px; }
+  .more { flex: 1 1 150px; min-height: 44px; }
+  .cut { margin-bottom: 10px; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
   .look-up { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .look-slow { background: var(--orange); border-color: var(--orange); color: var(--on); }
   .look-fault { background: var(--red); border-color: var(--red); color: var(--on); }
@@ -115,6 +119,21 @@
   #app.superseded :is(.face, .tile) { border-style: dashed; }
   .cant { color: var(--muted); }
   p.cant { margin-bottom: 10px; }
+
+  /* Display modes (D12). The bridge writes on <html> where the host shows the view (data-display) and, full screen,
+     what the host says of the height (data-fill). A fixed height ("1"): the page is exactly as tall as its frame. A
+     cap ("most", --most-height): the page is as tall as its content, up to the cap. Either way the screen then scrolls
+     inside #app, with the notice above it and the status line below it staying in sight. With neither, and always in
+     the conversation, none of this applies: the page is as tall as its content, and the host is told that height.
+     #app's padding keeps a focus ring at its edge from being cut off by the scrolling box. */
+  html[data-fill="1"], html[data-fill="1"] body { height: 100%; }
+  html[data-fill="most"] body { max-height: var(--most-height); }
+  html[data-fill] body { display: flex; flex-direction: column; overflow: hidden; }
+  html[data-fill] #app { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 4px; margin: -4px; }
+  /* Two columns only full screen and from 720 px of width (the page draws .columns only then): the faceplate and its
+     legend on the left, the port's details on the right, staying in sight while a long faceplate scrolls. */
+  html[data-display="fullscreen"] .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); gap: 0 20px; align-items: start; }
+  html[data-display="fullscreen"] .columns .panel { position: sticky; top: 4px; margin-top: 0; }
 
   /* While the call runs: grey shapes of what is coming. They pulse only for someone who has not asked for less motion. */
   .sk { background: var(--border); border-radius: 5px; }
@@ -149,10 +168,13 @@
   "use strict";
   var TOOL = "device_diagnostics_faq", META_KEY = "unifi-network/view";
   var CHANNEL = "unifi-network/views/v1";
-  var app = createApp({ name: "unifi-device-diagnostics", version: "1" }, { metaKey: META_KEY, channel: CHANNEL });
+  /* The display modes the view can be shown in. It only ever asks for "fullscreen": the way back is the host's own. */
+  var app = createApp({ name: "unifi-device-diagnostics", version: "1" }, { metaKey: META_KEY, channel: CHANNEL, displayModes: ["inline", "fullscreen"] });
   var root = document.getElementById("app"), statusLine = document.getElementById("status");
   var notice = document.getElementById("notice");
-  var state = { model: null, devicesModel: null, selectedPort: null, allPorts: false };
+  /* picked: the port that is selected is the user's own choice, not the page's (the first fault). allPorts, allDevices:
+     the user opened the whole list. */
+  var state = { model: null, devicesModel: null, selectedPort: null, picked: false, allPorts: false, allDevices: false };
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -219,7 +241,7 @@
     superseded = older;
     root.classList.toggle("superseded", older);
     updateNotice();
-    root.querySelectorAll("#refresh, .buttons button").forEach(updateAction);
+    root.querySelectorAll("#refresh, .buttons button, .full").forEach(updateAction);
   });
   function replace(nodes) {
     redrawPanel = null;
@@ -230,49 +252,113 @@
 
   /* --- what the host says about the frame, and how old the data is ---------------------------------------------- */
 
-  /* The bridge puts the host's theme, style variables, safe area and word on touch on the page. The page itself takes
-     from the host's context only how wide its container is, whether it fills the screen, and the locale and time zone
-     to write a time in. */
+  /* The bridge puts the host's theme, style variables, safe area, word on touch and display mode on the page. The page
+     itself takes from the host's context only how wide its container is, whether it fills the screen, a cap on its
+     height, and the locale and time zone to write a time in. */
   var hostContext = null;
   var NARROW = 480;
-  /* Whether the port list stands in for the faceplate: the container's width as the host states it, else the window's,
-     less the safe area at its sides, is under 480 px. */
-  function narrow() {
+  var WIDE = 720;
+  /* The width the page is laid out for: the container's as the host states it, else the window's, less the safe area
+     at its sides. Both thresholds below are on this width, never on a height. */
+  function width() {
     var box = hostContext && hostContext.containerDimensions;
-    var width = box && known(box.width) ? box.width : window.innerWidth;
+    var stated = box && known(box.width) ? box.width : window.innerWidth;
     var style = document.documentElement.style;
-    return width - (parseFloat(style.getPropertyValue("--safe-left")) || 0) - (parseFloat(style.getPropertyValue("--safe-right")) || 0) < NARROW;
+    return stated - (parseFloat(style.getPropertyValue("--safe-left")) || 0) - (parseFloat(style.getPropertyValue("--safe-right")) || 0);
   }
-  /* How a device's ports are laid out: the faceplate; or, when narrow, the list, short while the view is inline (the
-     flagged ports, with "Show all") and whole when it fills the screen. */
-  function layout() { return !narrow() ? "face" : hostContext && hostContext.displayMode === "fullscreen" ? "rows" : "few"; }
-  /* The layout the device on screen was drawn for, null when it has no ports. When the host's context or the window
-     says another, the device is drawn again as it stands: nothing is told to the model, and the status line stays.
-     While the first answer is still awaited, the grey shapes follow the width the same way (waiting, further down). */
-  var drawnFor = null;
+  /* Whether the port list stands in for the faceplate: that width is under 480 px. */
+  function narrow() { return width() < NARROW; }
+  /* Whether the host shows the view full screen. Only the host's word counts (hostContext.displayMode; a side panel
+     says "fullscreen" too): not the answer to a request, and not the size of the window. */
+  function fullscreen() { return !!hostContext && hostContext.displayMode === "fullscreen"; }
+  /* How a device's ports are laid out. Narrow: the list, short while the view is inline (the flagged ports, with "Show
+     all") and whole when it fills the screen. Else the faceplate, with the port's details beside it ("wide", two
+     columns) only full screen and from 720 px, and under it otherwise. */
+  function layout() { return narrow() ? (fullscreen() ? "rows" : "few") : fullscreen() && width() >= WIDE ? "wide" : "face"; }
+  /* The height the host caps the view at in the conversation (containerDimensions.maxHeight), null when it states none
+     (D12). A cap is not a height to fill, and no cap does not mean a short card may grow without end: the page is
+     always as tall as its content, and under a cap it draws less to begin with (renderDevice, tilesFoot), so that what
+     it opens with fits. Full screen the bridge and the styles deal with the height, and nothing is left out. */
+  function cap() {
+    var box = hostContext && hostContext.containerDimensions;
+    return !fullscreen() && box && known(box.maxHeight) && box.maxHeight > 0 ? box.maxHeight : null;
+  }
+  /* Whether the page is now taller than the cap: the height the bridge reports to the host. */
+  function tooTall() { var most = cap(); return most !== null && document.body.offsetHeight > most; }
+  /* What the user opened themselves (a port, the whole list) may be taller than the cap, and the host may cut it off:
+     the card then says where everything is. */
+  function cutNote() {
+    var old = root.querySelector(".cut");
+    if (old) old.remove();
+    if (!tooTall()) return;
+    var bar = root.querySelector(":scope > .bar");
+    root.insertBefore(el("p", "cut", "The host may cut this card off below. The text of this reply has everything."), bar ? bar.nextSibling : root.firstChild);
+  }
+
+  /* Whether to draw a control that asks for full screen: the host offers that mode now (D10), and the view is not
+     already in it (the host has its own way back, so the view never asks for "inline"). */
+  function canFull() { return app.canDisplay("fullscreen") && !fullscreen(); }
+  var FULL = "Full screen", OPEN_FULL = "Open full view", STAYED = "The host kept this view where it is.";
+  /* A control that asks the host for full screen: "Full screen" in a device's header, "Open full view" at the foot of
+     a card. The request goes out inside this click handler, before anything asynchronous, because a host takes it only
+     straight from the user's press or key; and no handler here touches the press itself (nothing is cancelled), so the
+     host sees it and focus moves into the view. The layout does not follow the answer: it follows the host's context,
+     which the host changes when it moves the view. An answer that names another mode is the host declining, which is
+     not an error: a quiet line says the view stayed. A host that turns out not to take the request at all (-32601)
+     loses the controls. A superseded copy keeps its control, locked like the others. */
+  function fullButton(words) {
+    var button = el("button", "action full", words);
+    button.type = "button";
+    updateAction(button);
+    button.addEventListener("click", function () {
+      if (button.hasAttribute("aria-disabled")) return;
+      var token = navigation;
+      setStatus("");
+      app.requestDisplayMode("fullscreen").then(function (answer) {
+        if (token === navigation && answer.mode !== "fullscreen" && !fullscreen()) setStatus(STAYED, "quiet");
+      }, function (error) {
+        var code = error && error.code;
+        if (!app.canDisplay("fullscreen")) relayout();
+        else if (token === navigation && (typeof code === "number" || code === "timeout" || code === "invalid")) setStatus(STAYED, "quiet");
+      });
+    });
+    return button;
+  }
+
+  /* What a screen is drawn for, beyond its data: the layout, whether a full-screen control shows, and the cap with the
+     width it was fitted at. When the host's context or the window says another, the screen is drawn again as it
+     stands: nothing is told to the model, and the status line stays. While the first answer is still awaited, the grey
+     shapes follow the width the same way (waiting, further down). */
+  var drawnKey = null;
+  function frameKey() { var most = cap(); return [layout(), canFull(), most, most === null ? "" : width()].join("|"); }
   function relayout() {
     if (waiting) { if (waiting.shape !== skeletonShape(waiting.args)) drawSkeleton(); return; }
-    if (!(state.model && state.model.view === "device" && drawnFor !== null && drawnFor !== layout())) return;
+    if (!state.model || drawnKey === frameKey()) return;
     var held = focusHeld();
     draw(state.model, false);
     refocus(held);
   }
   /* A redraw for the layout replaces every node, so the keyboard's place is carried over to the node that stands for
      the one it was on. focusHeld says where it is, null when it is not in the view: on a port (by its index), on "Show
-     all", or on another button (by its words: Back, Refresh, Ask Claude why). refocus puts it back: on that port's new
-     button, or on "Show all" when the short list leaves the port out; from "Show all", which only the short list has,
-     on the first port; on the button with the same words. */
+     all", or on another button (by its words: Back, Refresh, Ask Claude why, a tile's). refocus puts it back: on that
+     port's new button, or on "Show all" when the short list leaves the port out; from "Show all", which only a short
+     list has, on the first port or tile; on the button with the same words. A full-screen control is gone once the
+     view is full screen (or the host stops offering it): focus then goes to the other one if it is drawn, from "Open
+     full view" to the list above it, and else to the first control of the screen, never out of the view. */
   function focusHeld() {
     var node = document.activeElement;
     if (!document.hasFocus() || !node || !root.contains(node)) return null;
     var entry = portButtons.filter(function (e) { return e.button === node; })[0];
-    return entry ? { port: entry.port.index } : node.classList.contains("more") ? { more: true } : { words: node.textContent };
+    return entry ? { port: entry.port.index } : node.classList.contains("more") ? { more: true } : { words: node.textContent, full: node.classList.contains("full") };
   }
   function refocus(held) {
     if (!held) return;
-    var more = root.querySelector(".more"), node;
-    if (held.more) node = more || (portButtons[0] && portButtons[0].button);
-    else if (held.words !== undefined) node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
+    var more = root.querySelector(".more"), top = (portButtons[0] && portButtons[0].button) || root.querySelector("button.tile"), node;
+    if (held.more) node = more || top;
+    else if (held.words !== undefined) {
+      node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
+      if (!node && held.full) node = root.querySelector("button.full") || (held.words === OPEN_FULL ? more || top : null) || root.querySelector("button:not(:disabled)");
+    }
     else {
       var entry = portButtons.filter(function (e) { return e.port.index === held.port; })[0];
       node = entry ? entry.button : more;
@@ -398,13 +484,41 @@
     return tile(d.name, lines, chips, d.mac);
   }
 
+  /* The foot of a screen of tiles, which the grid ends: "Open full view" where the host offers full screen; and, under
+     a cap on the height (D12), tiles are taken out until the screen fits (spare: the ones that may go, least urgent
+     first; one always stays), with "Show all" to open them in place. Once the user has opened them, the card is as
+     tall as it is, and says so if the cap is passed. */
+  function tilesFoot(grid, spare) {
+    var foot = el("div", "foot"), total = grid.childNodes.length;
+    if (canFull()) foot.appendChild(fullButton(OPEN_FULL));
+    if (foot.firstChild) root.appendChild(foot);
+    if (!state.allDevices && total > 1 && tooTall()) {
+      var more = el("button", "action more", "Show all " + total + " devices");
+      more.type = "button";
+      more.addEventListener("click", function () {
+        state.allDevices = true;
+        draw(state.model, false);
+        var top = root.querySelector("button.tile") || root.querySelector("button"); // the button is gone: focus moves to the grid it opened
+        if (top) top.focus({ preventScroll: true });
+      });
+      foot.insertBefore(more, foot.firstChild);
+      root.appendChild(foot);
+      for (var i = 0; i < spare.length && grid.childNodes.length > 1 && tooTall(); i++) spare[i].remove();
+    }
+    cutNote();
+  }
+
   function renderDevices(model) {
-    var grid = el("div", "tiles");
-    list(model.devices).forEach(function (d) { grid.appendChild(deviceTile(d)); });
+    var grid = el("div", "tiles"), devices = list(model.devices);
+    var tiles = devices.map(function (d) { return grid.appendChild(deviceTile(d)); });
     var nodes = app.canCallTools() ? [grid] : [el("p", "cant", CANT_FETCH), grid];
     var stamp = asOfLine(model);
     if (stamp) nodes.unshift(stamp);
     replace(nodes);
+    // Under a cap the devices with nothing to report go first, from the end; then the others, from the end.
+    function calm(d) { return d.online && !d.updateTo && list(d.issues).length === 0; }
+    var order = tiles.filter(function (t, i) { return calm(devices[i]); }).reverse().concat(tiles.filter(function (t, i) { return !calm(devices[i]); }).reverse());
+    tilesFoot(grid, order);
   }
 
   function renderMessage(model) {
@@ -414,9 +528,11 @@
     var candidates = list(model.candidates);
     if (candidates.length > 0) {
       var grid = el("div", "tiles");
-      candidates.forEach(function (c) { grid.appendChild(tile(c.name, [el("span", "line", c.ip || ""), el("span", "line", c.mac || "")], [], c.mac)); });
+      var tiles = candidates.map(function (c) { return grid.appendChild(tile(c.name, [el("span", "line", c.ip || ""), el("span", "line", c.mac || "")], [], c.mac)); });
       if (!app.canCallTools()) nodes.push(el("p", "cant", CANT_FETCH));
       nodes.push(grid);
+      replace(nodes);
+      return tilesFoot(grid, tiles.reverse());
     }
     replace(nodes);
   }
@@ -432,6 +548,7 @@
         navigation++;
         state.devicesModel = null;
         state.selectedPort = null;
+        state.picked = false;
         state.allPorts = false;
         show(earlier, false);
         app.updateContext("The user is looking at the device list in the device diagnostics view.");
@@ -587,19 +704,26 @@
     if (buttons.childNodes.length > 0) panel.appendChild(buttons);
   }
 
-  /* announce: the user's own click opened this device (a tile or a candidate), so the model is told what shows. */
-  function renderDevice(model, announce) {
+  /* announce: the user's own click opened this device (a tile or a candidate), so the model is told what shows.
+     fit: how much is left out so that the screen fits under a cap on its height (D12), 0 when nothing is, which is
+     always so without a cap. From 1 the page's own pick of a port is closed (a port the user picked stays open); from
+     2 to 5 the short list loses a row at a time, the least urgent first, down to one. The screen is drawn, measured,
+     and drawn again with one more left out while it is too tall and something is left to leave out. */
+  function renderDevice(model, announce, fit) {
     var device = model.device, ports = list(device.ports);
-    var nodes = [deviceHeader(model)];
-    drawnFor = null;
+    var bar = deviceHeader(model), nodes = [bar];
+    fit = fit || 0;
     if (ports.length === 0) {
       state.selectedPort = null;
+      if (canFull()) bar.appendChild(fullButton(FULL));
       replace(nodes);
+      cutNote();
       if (announce) tellModel(device, null);
       return;
     }
     var mode = layout();
-    drawnFor = mode;
+    var kept = fit > 0 && !state.picked ? null : state.selectedPort; // the port that stays selected
+    var collapsed = false; // the short list leaves ports out, and its foot carries the two actions
 
     var panel = el("section", "panel");
     panel.setAttribute("aria-label", "Port details");
@@ -638,12 +762,12 @@
         shape.appendChild(mark);
       }
       // A sentence about the port that was selected (a question Claude did not take) does not stay beside another one.
-      button.addEventListener("click", function () { setStatus(""); select(port, true); });
+      button.addEventListener("click", function () { setStatus(""); state.picked = true; select(port, true); cutNote(); });
       buttons.push({ port: port, button: button });
       return button;
     }
 
-    if (mode === "face") {
+    if (mode === "face" || mode === "wide") {
       /* Copper in blocks of six columns, odd numbers on top; five or fewer in one row; other connectors apart. */
       var face = el("div", "face");
       var copper = ports.filter(function (p) { return !p.connector || p.connector === "RJ45"; });
@@ -658,7 +782,6 @@
         others.forEach(function (p) { apart.appendChild(portButton(p, p.name || p.index)); });
         face.appendChild(apart);
       }
-      nodes.push(face);
 
       var legend = el("p", "legend");
       Object.keys(LOOKS).forEach(function (kind) {
@@ -671,23 +794,33 @@
       poe.appendChild(el("span", "swatch bar"));
       poe.appendChild(document.createTextNode("delivering PoE"));
       legend.appendChild(poe);
-      nodes.push(legend);
-      nodes.push(panel);
+      if (mode === "wide") {
+        var columns = el("div", "columns"), main = el("div", "main");
+        main.appendChild(face);
+        main.appendChild(legend);
+        columns.appendChild(main);
+        columns.appendChild(panel);
+        nodes.push(columns);
+      }
+      else nodes.push(face, legend, panel);
     } else {
       /* The list, in the server's order. Inline it is short: of more than five ports only the flagged ones show, five
-         at most (faults first, then slow ones, then the rest), and the port that is selected; "Show all" opens the
-         others in place. Each row says its state and flags in words, so the list has no legend. */
+         at most (faults first, then slow ones, then the rest; fewer when a cap on the height asks for it), and the
+         port that is selected; "Show all" opens the others in place. Each row says its state and flags in words, so
+         the list has no legend. */
       var shown = ports;
       if (mode === "few" && !state.allPorts && ports.length > 5) {
         var rank = function (p) { return p.look === "fault" ? 0 : p.look === "slow" ? 1 : 2; };
-        var worst = ports.filter(function (p) { return list(p.flags).length > 0; }).sort(function (a, b) { return rank(a) - rank(b); }).slice(0, 5);
-        shown = ports.filter(function (p) { return worst.indexOf(p) >= 0 || p.index === state.selectedPort; });
+        var worst = ports.filter(function (p) { return list(p.flags).length > 0; }).sort(function (a, b) { return rank(a) - rank(b); }).slice(0, Math.min(5, 6 - fit));
+        shown = ports.filter(function (p) { return worst.indexOf(p) >= 0 || p.index === kept; });
       }
       rows = el("div", "rows");
       shown.forEach(function (p) { rows.appendChild(portButton(p, null, true)); });
       if (shown.length === 0) nodes.push(el("p", "muted", "No port is flagged."));
       nodes.push(rows);
       if (shown.length < ports.length) {
+        collapsed = true;
+        var foot = el("div", "foot");
         var more = el("button", "action more", "Show all " + ports.length + " ports");
         more.type = "button";
         more.addEventListener("click", function () {
@@ -696,19 +829,30 @@
           var top = root.querySelector(".rows .port"); // the button is gone: focus moves to the list it opened
           if (top) top.focus({ preventScroll: true });
         });
-        nodes.push(more);
+        foot.appendChild(more);
+        if (canFull()) foot.appendChild(fullButton(OPEN_FULL));
+        nodes.push(foot);
       }
     }
+    // One control for full screen: at the foot of a short list ("Open full view"), else in the header.
+    if (canFull() && !collapsed) bar.appendChild(fullButton(FULL));
     replace(nodes);
     portButtons = buttons;
 
-    /* Keep the port that was selected; else the first fault; else the first slow port; else none. */
+    /* Keep the port that was selected; else the first fault; else the first slow port; else none. Under a cap that the
+       screen passes, the page's own pick is the first thing to go. */
     function first(kind) { return ports.filter(function (p) { return p.look === kind; })[0]; }
-    var chosen = ports.filter(function (p) { return p.index === state.selectedPort; })[0] || first("fault") || first("slow") || null;
+    var chosen = ports.filter(function (p) { return p.index === kept; })[0] || (fit > 0 ? null : first("fault") || first("slow") || null);
+    if (cap() !== null && fit < (collapsed ? 5 : 1)) {
+      select(chosen, false); // drawn to be measured: nothing is told yet
+      if (tooTall()) return renderDevice(model, announce, fit + 1);
+    }
     select(chosen, announce);
+    cutNote();
   }
 
   function draw(model, announce) {
+    drawnKey = frameKey();
     if (model.view === "devices") renderDevices(model);
     else if (model.view === "device" && model.device) renderDevice(model, announce);
     else renderMessage(model);
@@ -799,7 +943,9 @@
     settled();
     state.devicesModel = null;
     state.selectedPort = null;
+    state.picked = false;
     state.allPorts = false;
+    state.allDevices = false;
     var model = modelOf(result);
     if (model) show(model, false);
     else showText(textOf(result));
@@ -812,7 +958,9 @@
     state.model = null;
     state.devicesModel = null;
     state.selectedPort = null;
+    state.picked = false;
     state.allPorts = false;
+    state.allDevices = false;
     replace([]);
     setStatus("The call was cancelled.", "plain", cancel.reason);
   });

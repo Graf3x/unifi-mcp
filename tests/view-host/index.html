@@ -48,6 +48,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="downloadFile"> downloadFile</label>
   <label><input type="checkbox" id="inline"> display mode inline</label>
   <label><input type="checkbox" id="fullscreen"> display mode fullscreen</label>
+  <label><input type="checkbox" id="sidepanel"> side panel: full screen is 400 px wide</label>
   <label><input type="checkbox" id="falsecaps"> malformed: serverTools, message.text and updateModelContext.text as false</label>
 </fieldset>
 <fieldset id="context">
@@ -55,6 +56,8 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="hostcolours"> host colours (a Claude-like set, with values a view must refuse)</label>
   <label><input type="checkbox" id="safearea"> safe area 40 px top</label>
   <label><input type="checkbox" id="phone"> phone: 320 px, touch (reloads; the host says deviceCapabilities.touch, so the page as served has its 44 px targets)</label>
+  <label><input type="checkbox" id="max600"> inline max 600 (reloads; containerDimensions is the frame's width and maxHeight 600, and the frame is cut there)</label>
+  <label><input type="checkbox" id="startfull"> start full screen (reloads; as an entry point opens on the web)</label>
   <button id="withdraw" type="button">Withdraw styles</button>
 </fieldset>
 <fieldset id="behaviour">
@@ -64,6 +67,8 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="textonly"> text-only result</label>
   <label><input type="checkbox" id="nomessage"> refuse ui/message</label>
   <label><input type="checkbox" id="messagenever"> never answer ui/message</label>
+  <label><input type="checkbox" id="moderefuse"> modes refused (answer ui/request-display-mode with the current mode)</label>
+  <label><input type="checkbox" id="modenever"> never answer ui/request-display-mode</label>
   <label><input type="checkbox" id="slow"> answer tools/call after 3 s</label>
   <label><input type="checkbox" id="toolsnever"> never answer tools/call</label>
   <label><input type="checkbox" id="inputonly"> send tool-input, hold the result</label>
@@ -77,6 +82,8 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <button id="cancel" type="button">Cancel the call</button>
   <button id="teardown" type="button">Tear down</button>
   <button id="ping" type="button">Ping</button>
+  <button id="expand" type="button">Expand (the host's own button)</button>
+  <button id="close" type="button">Close full screen (the host's own bar)</button>
   <button id="clear" type="button">Clear the log</button>
 </fieldset>
 <iframe id="frame" title="The view" sandbox="allow-scripts"></iframe>
@@ -95,9 +102,11 @@ window.ViewHost = (function () {
      then how it behaves. It declares nothing by default (D10): a method whose capability is off gets -32601, so a view
      that forgets a gate shows here. */
   var OFFERS = ["serverTools", "message", "messagenotext", "updateModelContext", "downloadFile", "inline", "fullscreen", "falsecaps"];
-  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
-  /* What the host's context carries beyond the theme: its style variables, a safe area, a phone. */
-  var CONTEXT = ["hostcolours", "safearea", "phone"];
+  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "sidepanel", "moderefuse", "modenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
+  /* What the host's context carries beyond the theme: its style variables, a safe area, a phone, a cap on the inline
+     height, and a view that starts full screen. */
+  var CONTEXT = ["hostcolours", "safearea", "phone", "max600", "startfull"];
+  var MAX_INLINE = 600;
   var FLAGS = OFFERS.concat(BEHAVIOUR, CONTEXT);
   var DEFAULTS = {};
   FLAGS.forEach(function (k) { DEFAULTS[k] = false; });
@@ -202,13 +211,52 @@ window.ViewHost = (function () {
       return r;
     }
     function modes(flags) { return ["inline", "fullscreen"].filter(function (m) { return flags[m]; }); }
+    /* Where the host shows the view. In the conversation ("inline") the frame is as wide as the page's control says
+       and as tall as the view reports; with "inline max 600" the host states that cap and cuts the frame there, as
+       Claude does. Full screen, the host fixes the frame's size and states it: as large as the window lets it be, or
+       400 px wide as a side panel (which a host also calls "fullscreen"); what the view reports is then ignored.
+       settings().full, when a scenario gives one, is that size. */
+    var shown = "inline", inlineWidth = null;
+    function fullSize(s) {
+      return s.full || { width: s.flags.sidepanel ? 400 : Math.max(320, document.documentElement.clientWidth - 34), height: Math.max(320, window.innerHeight - 34) };
+    }
+    function inlineBox(s) { return s.flags.max600 ? { width: frame.clientWidth, maxHeight: MAX_INLINE } : null; }
+    /* Moves the view, and says so in a host-context-changed: the mode, and the container's size (none stated in the
+       conversation unless the host caps the height). */
+    function display(mode) {
+      var s = settings(), box;
+      if (mode === "fullscreen") {
+        if (shown !== "fullscreen") inlineWidth = frame.style.width;
+        box = fullSize(s);
+        frame.style.width = box.width + "px";
+        frame.style.height = box.height + "px";
+      } else {
+        if (inlineWidth !== null) frame.style.width = inlineWidth;
+        inlineWidth = null;
+        box = inlineBox(s);
+      }
+      shown = mode;
+      send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { displayMode: mode, containerDimensions: box } });
+    }
     /* The context the handshake carries. settings().context, when a scenario gives one, goes over the rest. */
     function context(s) {
       var c = { theme: s.theme, styles: { variables: s.flags.hostcolours ? HOST_COLOURS : PLAIN_STYLES } };
       if (modes(s.flags).length > 0) c.availableDisplayModes = modes(s.flags);
       if (s.flags.safearea) c.safeAreaInsets = { top: 40, right: 0, bottom: 0, left: 0 };
       if (s.flags.phone) { c.platform = "mobile"; c.deviceCapabilities = { touch: true, hover: false }; }
+      if (s.flags.startfull) { // the view opens full screen, in a frame the host has sized already
+        var box = fullSize(s);
+        inlineWidth = frame.style.width;
+        frame.style.width = box.width + "px";
+        frame.style.height = box.height + "px";
+        c.displayMode = "fullscreen";
+        c.containerDimensions = { width: box.width, height: box.height };
+      } else if (inlineBox(s)) {
+        c.displayMode = "inline";
+        c.containerDimensions = inlineBox(s);
+      }
       Object.keys(s.context || {}).forEach(function (k) { c[k] = s.context[k]; });
+      shown = c.displayMode === "fullscreen" ? "fullscreen" : "inline";
       return c;
     }
     function capabilities(flags) {
@@ -233,9 +281,11 @@ window.ViewHost = (function () {
         send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: set.input(model) } });
         if (!flags.inputonly) sendResult(); // else the result waits for sendResult(): the skeleton shows meanwhile
       } else if (m.method === "ui/notifications/size-changed") {
-        // As the reference host does: apply whatever the view reports, a width included.
+        if (shown === "fullscreen") return; // the host fixed the size: the view fills it
+        // As the reference host does: apply whatever the view reports, a width included. A host that caps the height
+        // cuts the frame there.
         if (m.params.width != null) frame.style.width = m.params.width + "px";
-        if (m.params.height != null) frame.style.height = Math.max(40, m.params.height) + "px";
+        if (m.params.height != null) frame.style.height = Math.max(40, flags.max600 ? Math.min(MAX_INLINE, m.params.height) : m.params.height) + "px";
       } // any other notification is ignored
     }
 
@@ -285,8 +335,13 @@ window.ViewHost = (function () {
       } else if (m.method === "ui/download-file" && flags.downloadFile) {
         answer(m.id, {});
       } else if (m.method === "ui/request-display-mode" && modes(flags).length > 0) {
+        // The answer is the mode the view is in afterwards ([R]): the one asked for when the host grants it, else the
+        // one it was in. A granted move is then made, and the view told of it in a host-context-changed.
         var mode = m.params && m.params.mode;
-        answer(m.id, { mode: modes(flags).indexOf(mode) >= 0 ? mode : "inline" });
+        if (flags.modenever) return; // the view's own timeout must end its wait
+        if (flags.moderefuse || modes(flags).indexOf(mode) < 0) return answer(m.id, { mode: shown });
+        answer(m.id, { mode: mode });
+        if (mode !== shown) display(mode);
       } else {
         // Not offered (its capability is off) or not serviced here at all: "Method not found", so nothing is masked.
         refuse(m.id, -32601, "Method not found");
@@ -297,7 +352,11 @@ window.ViewHost = (function () {
     return {
       log: log,
       send: send,
-      load: function (html) { frame.removeAttribute("src"); frame.srcdoc = html; },
+      load: function (html) { shown = "inline"; inlineWidth = null; frame.removeAttribute("src"); frame.srcdoc = html; },
+      /* The mode the host shows the view in, and a move the host makes itself (its own expand button, or the close in
+         its bar): the view is told, as after a request it granted. */
+      shown: function () { return shown; },
+      display: display,
       themeChanged: function (theme) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: theme } }); },
       /* host-context-changed with these fields only, as a host sends it: the fields that changed. */
       contextChanged: function (changed) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: changed }); },
@@ -399,7 +458,7 @@ window.ViewHost = (function () {
   }
   picks.sample.addEventListener("change", load);
   twoCopies.addEventListener("change", load);
-  picks.width.addEventListener("change", function () { frame.style.width = picks.width.value + "px"; });
+  picks.width.addEventListener("change", function () { if (host.shown() !== "fullscreen") frame.style.width = picks.width.value + "px"; });
   picks.theme.addEventListener("change", function () {
     document.body.className = picks.theme.value;
     host.themeChanged(picks.theme.value);
@@ -411,6 +470,8 @@ window.ViewHost = (function () {
     host.contextChanged({ safeAreaInsets: flags.safearea.checked ? { top: 40, right: 0, bottom: 0, left: 0 } : null });
   });
   flags.phone.addEventListener("change", load);
+  flags.max600.addEventListener("change", load);
+  flags.startfull.addEventListener("change", load);
   document.getElementById("withdraw").addEventListener("click", function () {
     flags.hostcolours.checked = false;
     host.contextChanged({ styles: {} });
@@ -421,6 +482,8 @@ window.ViewHost = (function () {
   document.getElementById("cancel").addEventListener("click", function () { host.cancel("The user stopped the call."); });
   document.getElementById("teardown").addEventListener("click", function () { host.request("ui/resource-teardown", {}); });
   document.getElementById("ping").addEventListener("click", function () { host.request("ping"); });
+  document.getElementById("expand").addEventListener("click", function () { host.display("fullscreen"); });
+  document.getElementById("close").addEventListener("click", function () { host.display("inline"); });
   document.getElementById("clear").addEventListener("click", function () { log.textContent = ""; });
   load();
 })();

@@ -17,7 +17,10 @@
    "context" says it.) ?only=<text> runs only the scenarios whose name contains it.
 
    A scenario's "context" (an object, or a function of the theme that returns one) goes into the host context the
-   handshake carries, over the host's own fields; t.host.contextChanged(fields) sends a change later.
+   handshake carries, over the host's own fields; t.host.contextChanged(fields) sends a change later. The host moves
+   the view between display modes when the view asks and the scenario's flags offer the mode, or when the scenario
+   says so (t.host.display(mode), the host's own button); t.settings.full = { width, height } is the size it gives a
+   full-screen view, else the window's.
 
    Scripted input: the bridge's gesture latch takes only the user's own input (isTrusted), and every event a script
    makes is untrusted. So that a scenario can act as the user, the runner patches each frame's copy of the bridge to

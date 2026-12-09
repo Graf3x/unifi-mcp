@@ -76,6 +76,9 @@ function createApp(info, options) {
      itself is the page's: it calls sendMessage and updateContext only from its own click and key handlers. */
   var acted = false;
   var GESTURES = ["pointerdown", "keydown", "click"];
+  /* The display modes the page says it can be shown in (options.displayModes), which the handshake declares as they
+     are. A page that names none declares none, and may ask for none. */
+  var modes = options && Array.isArray(options.displayModes) ? options.displayModes.slice() : null;
 
   function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
   function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
@@ -288,6 +291,29 @@ function createApp(info, options) {
     });
   }
 
+  /* Where the host shows the view, and what it says of the view's height (D12), on <html> for the page's layout.
+     data-display: "fullscreen" when the context's displayMode says so (a host's side panel says the same), else
+     "inline". Full screen, the two ways a host states a height are kept apart:
+     - a fixed one (containerDimensions.height, a number above 0) is data-fill="1": the page is to be exactly as tall
+       as its frame, and scroll inside itself;
+     - a cap (containerDimensions.maxHeight, when no height is fixed) is data-fill="most", with the cap in px as
+       --most-height: the page is as tall as its content up to the cap, and only then scrolls inside itself.
+     With neither, and always in the conversation, there is no data-fill: the page is as tall as its content and the
+     host is told that height. (What a cap means in the conversation is the page's own business: it has no scroll of
+     its own there.) */
+  function applyDisplay() {
+    var full = context.displayMode === "fullscreen", box = isObject(context.containerDimensions) ? context.containerDimensions : {};
+    function stated(px) { return typeof px === "number" && isFinite(px) && px > 0; }
+    root.dataset.display = full ? "fullscreen" : "inline";
+    root.style.removeProperty("--most-height");
+    if (full && stated(box.height)) root.dataset.fill = "1";
+    else if (full && stated(box.maxHeight)) {
+      root.dataset.fill = "most";
+      root.style.setProperty("--most-height", box.maxHeight + "px");
+    }
+    else delete root.dataset.fill;
+  }
+
   function merge(over) {
     var merged = {};
     [context, over].forEach(function (part) { Object.keys(part || {}).forEach(function (key) { merged[key] = part[key]; }); });
@@ -295,6 +321,7 @@ function createApp(info, options) {
     restyle();
     applyInsets(context.safeAreaInsets);
     applyTouch(context.deviceCapabilities);
+    applyDisplay();
     emit("context", context);
   }
   /* Height only. The page fills whatever width it is given, and a host applies a width it is told: one measured
@@ -380,7 +407,7 @@ function createApp(info, options) {
 
   /* A refused, unanswered or malformed handshake fails the page: it says so (onFailed) and sends nothing more. */
   var initializeId = nextId;
-  var ready = request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: info, appCapabilities: {} }).then(function (result) {
+  var ready = request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: info, appCapabilities: modes ? { availableDisplayModes: modes } : {} }).then(function (result) {
     if (!isObject(result)) throw failure("invalid", "The host's answer to ui/initialize is not an object.");
     return result;
   }).then(function (result) {
@@ -417,13 +444,25 @@ function createApp(info, options) {
     var host = initialized.hostInfo;
     return isObject(host) && typeof host.name === "string" && has(COMPAT, host.name + "|" + method);
   }
+  /* Whether the view may ask the host to show it in this display mode: the page declared the mode, and the host's
+     context lists it now (hostContext.availableDisplayModes, which a host may change while the view runs). No host is
+     let off this one: COMPAT does not cover it. */
+  function canDisplay(mode) {
+    if (phase !== "ready" || off["ui/request-display-mode"] || !modes || modes.indexOf(mode) < 0) return false;
+    var offered = context && context.availableDisplayModes;
+    return Array.isArray(offered) && offered.indexOf(mode) >= 0;
+  }
+  /* Why a request that acts for the user (it reaches the model, or moves the view) may not go, or null when it may:
+     never from a copy a newer one superseded, and never before the user has acted. */
+  function untimely() {
+    if (superseded) return failure("superseded", "Another copy is active.");
+    if (!acted) return failure("no-gesture", "Nothing reaches the model, and nothing moves the view, before the user acts.");
+    return null;
+  }
+  function unsupported(method) { return failure("unsupported", "The host does not offer " + method + "."); }
   /* Why a host-bound request may not go, or null when it may. */
   function refusal(method, toModel) {
-    if (superseded && (toModel || method === "ui/request-display-mode" || method === "ui/download-file"))
-      return failure("superseded", "Another copy is active.");
-    if (toModel && !acted) return failure("no-gesture", "Nothing reaches the model before the user acts.");
-    if (!allowed(method)) return failure("unsupported", "The host does not offer " + method + ".");
-    return null;
+    return (toModel ? untimely() : null) || (allowed(method) ? null : unsupported(method));
   }
 
   return {
@@ -443,6 +482,8 @@ function createApp(info, options) {
     /* Whether to draw controls that call tools, or that ask Claude. */
     canCallTools: function () { return allowed("tools/call"); },
     canMessage: function () { return allowed("ui/message"); },
+    /* Whether to draw a control that asks for this display mode. */
+    canDisplay: canDisplay,
     callTool: function (name, args) {
       var refused = refusal("tools/call", false);
       return refused ? Promise.reject(refused) : request("tools/call", { name: name, arguments: args });
@@ -458,6 +499,20 @@ function createApp(info, options) {
       if (refused) return Promise.resolve({ sent: false, code: refused.code });
       return request("ui/update-model-context", { content: [{ type: "text", text: text }] })
         .then(function () { return { sent: true }; }, function (error) { return { sent: false, code: error.code }; });
+    },
+    /* Asks the host to show the view in another display mode. Resolves with the host's { mode }: the mode the view is
+       in afterwards, which is not the one asked for when the host refused. The view's layout follows the host's
+       context (onContext), which the host changes when it moves the view, not this answer.
+       A host takes the request only straight from the user's press or key (Claude wants a recent one, and focus in the
+       view). So the page calls this in its click handler, before anything asynchronous, and the request is posted
+       before this returns: nothing here waits. */
+    requestDisplayMode: function (mode) {
+      var refused = untimely() || (canDisplay(mode) ? null : unsupported("ui/request-display-mode"));
+      if (refused) return Promise.reject(refused);
+      return request("ui/request-display-mode", { mode: mode }).then(function (result) {
+        if (!isObject(result) || typeof result.mode !== "string") throw failure("invalid", "The host's answer to ui/request-display-mode names no mode.");
+        return { mode: result.mode };
+      });
     },
   };
 }

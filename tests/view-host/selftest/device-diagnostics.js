@@ -1,6 +1,6 @@
 /* Self-test scenarios for the device diagnostics view (the faceplate plan's H1-H11, where they can be scripted, and the
-   MCP Apps plan's H12-H18 from P3a and H16-H17c from P3b, with what P3b's review added to them), loaded by selftest.js
-   for ?selftest=1&view=device-diagnostics.
+   MCP Apps plan's H12-H18 from P3a and H16-H17c from P3b, with what P3b's review added to them, H19 from P3c, and
+   H20-H24b from P4: display modes and the entry point), loaded by selftest.js for ?selftest=1&view=device-diagnostics.
 
    The host declares nothing by default (D10), so a scenario that clicks through to the console, asks Claude or tells
    the model names what the host offers (ALL, or caps({...}) for less). Clicks that may reach the model go through
@@ -2538,6 +2538,409 @@
     [[first, first], false],
   ]);
 
+  /* --- P4: display modes and the entry point (H20-H24b) ------------------------------------------------------------ */
+
+  var STAYED = "The host kept this view where it is.";
+  var CUT = "The host may cut this card off below. The text of this reply has everything.";
+  function modes(over) { return caps(Object.assign({ inline: true, fullscreen: true }, over || {})); }
+  function modeRequests(t) { return t.fromView("ui/request-display-mode"); }
+  function display(t) { return html(t).getAttribute("data-display"); }
+  function fill(t) { return html(t).getAttribute("data-fill"); }
+  function fullButtons(t) { return t.$$("button.full").map(function (b) { return b.textContent; }); }
+  function pressed(t) { var b = t.$("button.port[aria-pressed=\"true\"]"); return b ? b.getAttribute("aria-label") : null; }
+  function bodyHeight(t) { return t.doc().body.offsetHeight; }
+  /* Two columns: the port's details stand beside the faceplate, not under it. */
+  function beside(t) {
+    var face = t.$(".face"), panel = t.$(".panel");
+    if (!face || !panel) return false;
+    var f = face.getBoundingClientRect(), p = panel.getBoundingClientRect();
+    return p.left >= f.right && p.top < f.bottom;
+  }
+  function under(t) {
+    var face = t.$(".face"), panel = t.$(".panel");
+    return !!face && !!panel && panel.getBoundingClientRect().top >= face.getBoundingClientRect().bottom;
+  }
+  /* What the view posts, with the event its page was handling at that moment (window.event: the click, inside a click
+     handler; nothing once the handler has returned, in a promise's callback or a timer's). A host takes a display-mode
+     request only straight from the user's press, so the request must be posted while the click is still being handled.
+     The recorder is made in the frame's own realm, so that the message still comes from the frame. */
+  function probe(t) {
+    var seen = [], real = window.postMessage;
+    window.postMessage = new t.frame.contentWindow.Function("real", "host", "seen",
+      "return function (m) { if (m && m.method) seen.push({ method: m.method, during: self.event ? self.event.type : null, trusted: !!(self.event && self.event.isTrusted) }); return real.apply(host, arguments); };")(real, window, seen);
+    return {
+      stop: function () { window.postMessage = real; },
+      modes: function () { return seen.filter(function (m) { return m.method === "ui/request-display-mode"; }); },
+    };
+  }
+  function uncancelled(t, node, type) {
+    var Kind = type.indexOf("pointer") === 0 ? t.frame.contentWindow.PointerEvent : t.frame.contentWindow.MouseEvent;
+    var event = new Kind(type, { bubbles: true, cancelable: true });
+    return node.dispatchEvent(event) === true && !event.defaultPrevented;
+  }
+
+  S.scenario("H20 modes on: Full screen shows; one click asks once, inside the click, and the view fills the frame in two columns without the button", { sample: "core", flags: modes() }, async function (t) {
+    t.equal(t.fromView("ui/initialize")[0].params.appCapabilities, { availableDisplayModes: ["inline", "fullscreen"] }, "the modes the view declares");
+    t.equal(modeRequests(t).length, 0, "no request on load");
+    t.equal([display(t), fill(t)], ["inline", null], "inline to begin with");
+    t.equal(fullButtons(t), ["Full screen"], "one control, in the header");
+    var button = t.button("Full screen");
+    t.check(button.parentNode === t.$(".bar") && !locked(button) && !button.disabled, "it is in the header, and live");
+    t.check(t.$(".columns") === null && under(t), "inline: the details are under the faceplate");
+    t.check(["pointerdown", "mousedown", "mouseup", "pointerup"].every(function (type) { return uncancelled(t, button, type); }), "nothing cancels the press");
+    await t.sleep(50);
+    t.equal(modeRequests(t).length, 0, "a press alone asks for nothing");
+    var selected = pressed(t), told = contexts(t).length;
+    t.settings.full = { width: 900, height: 500 };
+    button.focus();
+    var watch = probe(t);
+    try {
+      t.tap(button);
+      t.equal(watch.modes(), [{ method: "ui/request-display-mode", during: "click", trusted: false }], "the request is posted while the click is handled");
+      await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the full view");
+    } finally { watch.stop(); }
+    var asked = modeRequests(t);
+    t.equal(asked.map(function (m) { return m.params; }), [{ mode: "fullscreen" }], "one request, for fullscreen");
+    t.equal(t.answerTo(asked[0].id).result, { mode: "fullscreen" }, "granted");
+    t.equal([t.frame.style.width, t.frame.style.height], ["900px", "500px"], "the host sized the frame");
+    t.equal(fill(t), "1", "a fixed height: the page fills it");
+    t.equal([html(t).clientHeight, bodyHeight(t)], [500, 500], "exactly as tall as the frame");
+    t.check(html(t).scrollHeight <= html(t).clientHeight, "the document itself does not scroll (" + html(t).scrollHeight + ")");
+    t.equal(getComputedStyle(t.$("#app")).overflowY, "auto", "the screen scrolls inside");
+    t.check(beside(t), "two columns: the details beside the faceplate");
+    t.equal(getComputedStyle(t.$(".columns .panel")).position, "sticky", "the details stay in sight");
+    t.equal(fullButtons(t), [], "no full-screen control while full screen");
+    t.check(t.doc().activeElement === t.$("#refresh"), "focus stays in the view, on the first control");
+    t.equal(pressed(t), selected, "the selected port is kept");
+    t.equal([contexts(t).length, said(t)], [told, ""], "nothing is told to the model, and nothing is said");
+    noSideways(t, "full screen at 900 px");
+    // The host's own close: back in the conversation, the control returns, and the frame follows the view again.
+    t.host.display("inline");
+    await t.until(function () { return display(t) === "inline" && t.button("Full screen") && !t.$(".columns"); }, "the conversation again");
+    t.equal(fill(t), null, "nothing fills the frame inline");
+    await t.until(function () { return t.frame.style.height !== "500px" && t.frame.style.height === bodyHeight(t) + "px"; }, "the frame to take the view's own height");
+    t.equal(modeRequests(t).length, 1, "the view never asked for the way back");
+    // A key press asks the same way.
+    t.key(t.button("Full screen"));
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen from a key");
+    t.equal(modeRequests(t).map(function (m) { return m.params.mode; }), ["fullscreen", "fullscreen"], "one request per activation, never for inline");
+  });
+
+  S.scenario("H20 nothing but the user's own press asks for full screen: not the load, not a scripted click (the bridge as served)", { sample: "core", flags: modes(), trusted: true }, async function (t) {
+    t.equal(fullButtons(t), ["Full screen"], "the control shows");
+    t.tap(t.button("Full screen"));
+    t.activate(t.button("Full screen"));
+    t.button("Full screen").click();
+    await t.sleep(300);
+    t.equal(modeRequests(t).length, 0, "no request");
+    t.equal([display(t), said(t)], ["inline", ""], "nothing moves, and nothing is said");
+  });
+
+  S.scenario("H20 the tiles: Open full view at the foot asks once, and the tiles fill the frame", { sample: "devices", flags: modes() }, async function (t) {
+    t.equal(fullButtons(t), ["Open full view"], "one control");
+    var button = t.button("Open full view");
+    t.check(button.parentNode === t.$(".foot") && t.$(".foot").previousElementSibling === t.$(".tiles") && t.$(".foot").childNodes.length === 1, "alone at the foot, under the tiles");
+    t.equal(t.$(".more"), null, "no cap: every tile shows, so no Show all");
+    button.focus();
+    var watch = probe(t);
+    try {
+      t.tap(button);
+      t.equal(watch.modes().map(function (m) { return m.during; }), ["click"], "posted while the click is handled");
+      await t.until(function () { return display(t) === "fullscreen" && fullButtons(t).length === 0; }, "the full view");
+    } finally { watch.stop(); }
+    t.equal(t.$$(".tile").length, 7, "the tiles");
+    t.equal(t.$(".foot"), null, "no foot without an action");
+    t.check(t.doc().activeElement === t.$$(".tile")[0], "focus moves to the first tile");
+    t.equal([modeRequests(t).length, t.fromView("tools/call").length, contexts(t).length], [1, 0, 0], "one request, and nothing else");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "a device, full screen");
+    t.check(t.frame.clientWidth < 720 || beside(t), "two columns when the window gives 720 px (" + t.frame.clientWidth + ")");
+    t.equal(fullButtons(t), [], "still no control");
+  });
+
+  S.scenario("H20 two columns only full screen and from 720 px of width: 719 is one column, 720 two; inline never; the height does not count", { sample: "core", width: 760, flags: modes() }, async function (t) {
+    function shape() { return t.$(".columns") ? (beside(t) ? "two" : "broken") : under(t) ? "one" : "none"; }
+    t.host.contextChanged({ containerDimensions: { width: 1400 } });
+    await t.sleep(100);
+    t.equal(shape(), "one", "inline, however wide the host says the container is");
+    t.frame.style.height = "500px";
+    t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 719, height: 500 } });
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen");
+    t.equal(shape(), "one", "full screen at 719 px");
+    t.host.contextChanged({ containerDimensions: { width: 720, height: 500 } });
+    await t.until(function () { return shape() === "two"; }, "two columns at 720 px");
+    t.host.contextChanged({ containerDimensions: { width: 600, height: 3000 } });
+    await t.until(function () { return shape() === "one"; }, "one column at 600 px wide, however tall");
+    t.host.contextChanged({ containerDimensions: { height: 500 } }); // no width stated: the window's
+    t.frame.style.width = "720px";
+    await t.until(function () { return shape() === "two"; }, "two columns at a 720 px window");
+    noSideways(t, "two columns at 720 px");
+    t.frame.style.width = "719px";
+    await t.until(function () { return shape() === "one"; }, "one column at a 719 px window");
+    t.frame.style.width = "760px";
+    await t.until(function () { return shape() === "two"; }, "two columns at 760 px");
+    t.host.contextChanged({ safeAreaInsets: { top: 0, right: 25, bottom: 0, left: 25 } }); // 760 less 2 x 25 is under 720
+    await t.until(function () { return shape() === "one"; }, "one column once the safe area takes 50 px");
+    t.host.contextChanged({ safeAreaInsets: null, displayMode: "inline" });
+    await t.until(function () { return display(t) === "inline"; }, "inline again");
+    t.equal(shape(), "one", "inline at 760 px");
+    t.equal([modeRequests(t).length, contexts(t).length], [0, 0], "the host moved the view: the view asked for nothing and told nothing");
+  });
+
+  S.scenario("H20 a fixed height fills the frame and scrolls inside; a cap is only a cap; with neither, and inline, the page is as tall as its content", { sample: "big", width: 760, flags: modes() }, async function (t) {
+    var app = t.$("#app");
+    function reported() { var s = t.fromView("ui/notifications/size-changed"); return s[s.length - 1].params.height; }
+    var natural = bodyHeight(t);
+    t.check(natural > 320, "the big device is taller than 320 px inline (" + natural + ")");
+    // Full screen, a fixed height.
+    t.frame.style.height = "320px";
+    t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 760, height: 320 } });
+    await t.until(function () { return fill(t) === "1" && t.$(".columns"); }, "the filled frame");
+    t.equal([html(t).clientHeight, bodyHeight(t)], [320, 320], "exactly the frame's height");
+    t.check(app.scrollHeight > app.clientHeight && html(t).scrollHeight <= 320, "the screen scrolls inside, the document does not (" + app.scrollHeight + " in " + app.clientHeight + ")");
+    t.equal(t.$$("button.port").length, 52, "nothing is left out");
+    t.check(t.$("#status").getBoundingClientRect().bottom <= 320 && t.$("#notice").parentNode === t.doc().body, "the status line stays in sight under the screen");
+    // The place in the scroll is kept when the layout is drawn again.
+    app.scrollTop = 60;
+    t.port(40).focus({ preventScroll: true });
+    t.host.contextChanged({ containerDimensions: { width: 700, height: 320 } });
+    await t.until(function () { return !t.$(".columns"); }, "one column at 700 px");
+    t.check(Math.abs(app.scrollTop - 60) <= 1 && t.doc().activeElement === t.port(40), "the scroll position and the keyboard's place are kept (" + app.scrollTop + ")");
+    // Full screen, a cap: as tall as the content up to the cap, never taller, and not stretched to it.
+    t.host.contextChanged({ containerDimensions: { width: 760, maxHeight: 320 } });
+    await t.until(function () { return fill(t) === "most"; }, "the capped frame");
+    t.equal(html(t).style.getPropertyValue("--most-height"), "320px", "the cap, in px");
+    t.equal(bodyHeight(t), 320, "content taller than the cap: the page stops at the cap");
+    t.check(app.scrollHeight > app.clientHeight, "and scrolls inside");
+    t.equal(t.$$("button.port").length, 52, "nothing is left out full screen");
+    t.frame.style.height = "3000px";
+    t.host.contextChanged({ containerDimensions: { width: 760, maxHeight: 3000 } });
+    await t.until(function () { return html(t).style.getPropertyValue("--most-height") === "3000px"; }, "a cap far above the content");
+    t.check(bodyHeight(t) < 1500 && app.scrollHeight <= app.clientHeight, "a cap is not a height to fill: the page is as tall as its content (" + bodyHeight(t) + ")");
+    // Full screen, no height stated.
+    t.host.contextChanged({ containerDimensions: { width: 760 } });
+    await t.until(function () { return fill(t) === null; }, "no height stated");
+    t.equal(html(t).style.getPropertyValue("--most-height"), "", "the cap is withdrawn");
+    t.check(bodyHeight(t) < 1500 && getComputedStyle(app).overflowY === "visible", "the page is as tall as its content");
+    // Inline, a fixed height: not filled (full screen only); the host is told the page's own height.
+    t.frame.style.height = "320px";
+    t.host.contextChanged({ displayMode: "inline", containerDimensions: { width: 760, height: 320 } });
+    await t.until(function () { return display(t) === "inline"; }, "inline");
+    t.equal(fill(t), null, "a fixed height inline fills nothing");
+    await t.until(function () { return reported() === bodyHeight(t) && bodyHeight(t) > 320; }, "the page's own height, reported");
+    // Inline, a cap the faceplate passes: the page's own pick goes first, and the card says when it is still cut.
+    t.equal(t.text(".panel h2"), "Port 31", "the page's own pick shows while nothing caps the height");
+    t.host.contextChanged({ containerDimensions: { width: 760, maxHeight: natural - 20 } });
+    await t.until(function () { return t.text(".panel") === "Pick a port to see its details."; }, "the pick to close under the cap");
+    t.check(bodyHeight(t) <= natural - 20 && t.$(".cut") === null, "the card fits under the cap, and says nothing of it");
+    t.equal(t.$$("button.port").length, 52, "the faceplate is whole");
+    t.tap(t.port(9)); // the user's own pick stays open, and the card says it may be cut
+    await t.until(function () { return t.text(".panel h2") === "Port 9"; }, "port 9");
+    t.check(bodyHeight(t) > natural - 20 && t.text(".cut") === CUT && t.$(".cut").previousElementSibling === t.$(".bar"), "over the cap by the user's own doing: the note, under the header");
+    t.host.contextChanged({ containerDimensions: { width: 760 } });
+    await t.until(function () { return t.$(".cut") === null; }, "the note to go with the cap");
+    t.equal(t.text(".panel h2"), "Port 9", "the user's pick is kept");
+  });
+
+  S.scenario("H21 modes off: no Full screen, no Open full view, on any screen; and a host that offers only inline gets none either", { sample: "devices", flags: ALL }, async function (t) {
+    t.equal(t.fromView("ui/initialize")[0].params.appCapabilities, { availableDisplayModes: ["inline", "fullscreen"] }, "the view still declares its modes");
+    t.equal([fullButtons(t), t.$(".foot")], [[], null], "the tiles: no control, no foot");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    t.equal(fullButtons(t), [], "a device: no control");
+    // The host starts to offer inline only, then fullscreen, then withdraws it: the control follows the context.
+    t.host.contextChanged({ availableDisplayModes: ["inline"] });
+    await t.sleep(100);
+    t.equal(fullButtons(t), [], "inline alone: no control");
+    t.host.contextChanged({ availableDisplayModes: ["inline", "fullscreen"] });
+    await t.until(function () { return fullButtons(t).length === 1; }, "the control once the host offers the mode");
+    t.button("Full screen").focus();
+    t.host.contextChanged({ availableDisplayModes: [] });
+    await t.until(function () { return fullButtons(t).length === 0; }, "the control to go with the offer");
+    t.check(t.doc().activeElement === t.button("Back"), "focus moves to the first control, not out of the view");
+    t.equal(modeRequests(t).length, 0, "no request, ever");
+  });
+
+  S.scenario("H21 modes off at 320 px: the short list's foot has Show all alone", { sample: "big", width: 320, flags: ALL }, function (t) {
+    t.equal(fullButtons(t), [], "no control");
+    t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 52 ports"], "the foot");
+    t.check(box(t.$(".more")).w >= t.$(".rows").getBoundingClientRect().width - 1, "Show all is as wide as the list");
+    return Promise.resolve();
+  });
+
+  S.scenario("H22 modes refused: the host answers with the mode the view is in; the layout stays inline, with a quiet line and no error", { sample: "core", flags: modes({ moderefuse: true }) }, async function (t) {
+    var button = t.button("Full screen");
+    button.focus();
+    t.tap(button);
+    await t.until(function () { return modeRequests(t).length === 1 && t.answerTo(modeRequests(t)[0].id); }, "the answer");
+    t.equal(t.answerTo(modeRequests(t)[0].id).result, { mode: "inline" }, "the host kept the view inline");
+    await t.until(function () { return said(t) !== ""; }, "the line");
+    t.equal([said(t), t.$("#status").className], [STAYED, "quiet"], "a quiet line, not a problem");
+    t.equal([display(t), fill(t), t.$(".columns")], ["inline", null, null], "the layout stays inline");
+    t.check(t.button("Full screen") === button && t.doc().activeElement === button && !locked(button), "the control stays as it was, with the keyboard on it");
+    t.tap(t.port(15));
+    t.equal(said(t), "", "the line goes with the next thing the user does");
+  });
+
+  S.scenario("H22 a host that lists the mode but does not serve the request (-32601): the controls go, and nothing is said", { sample: "core", flags: ALL, context: { availableDisplayModes: ["inline", "fullscreen"] } }, async function (t) {
+    var button = t.button("Full screen");
+    button.focus();
+    t.tap(button);
+    await t.until(function () { return fullButtons(t).length === 0; }, "the control to go");
+    t.equal(t.answerTo(modeRequests(t)[0].id).error.code, -32601, "Method not found");
+    t.equal([display(t), said(t), modeRequests(t).length], ["inline", "", 1], "inline, silent, asked once");
+    t.check(t.doc().activeElement === t.$("#refresh"), "focus moves to the first control");
+  });
+
+  S.scenario("H22 a host that never answers: the wait ends at the bridge's 10 s, the layout stays, a quiet line", { sample: "core", flags: modes({ modenever: true }), clock: FAST }, async function (t) {
+    t.tap(t.button("Full screen"));
+    await t.until(function () { return said(t) !== ""; }, "the line");
+    t.equal([said(t), t.$("#status").className, display(t), fullButtons(t)], [STAYED, "quiet", "inline", ["Full screen"]], "the view stays, and the control with it");
+  });
+
+  S.scenario("H23 side panel: full screen at 400 px is one column, the whole list, and nothing overflows", { sample: "big", width: 760, flags: modes({ sidepanel: true }) }, async function (t) {
+    t.check(t.$(".face") && !t.$(".rows"), "inline at 760 px: the faceplate");
+    t.tap(t.button("Full screen"));
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".rows"); }, "the side panel");
+    t.equal(t.frame.style.width, "400px", "the host's panel is 400 px wide");
+    t.equal([t.$(".columns"), t.$(".face"), t.$(".more"), t.$(".foot")], [null, null, null, null], "one column: the list, whole, with no foot");
+    t.equal(rowPorts(t).length, 52, "every port has its row");
+    t.equal(fill(t), "1", "the panel's height is fixed, and filled");
+    noSideways(t, "the side panel");
+    var app = t.$("#app");
+    t.check(app.scrollWidth <= app.clientWidth, "nothing overflows sideways inside the screen (" + app.scrollWidth + " > " + app.clientWidth + ")");
+    var wide = t.$$("#app *").filter(function (n) { return n.getBoundingClientRect().right > 400.5; });
+    t.equal(wide.length, 0, "no node passes the panel's right edge");
+    t.check(t.$(".panel").previousElementSibling.getAttribute("aria-pressed") === "true", "the details open under their row");
+    t.equal(fullButtons(t), [], "no control while full screen");
+  });
+
+  S.scenario("H24 entry point: opened with no arguments, full screen; grey tiles, then the tiles; nothing is asked or told", { sample: "devices", flags: modes({ inputonly: true, startfull: true }), start: skeletonUp }, async function (t) {
+    var input = t.host.log.filter(function (e) { return e.direction === "out" && e.message.method === "ui/notifications/tool-input"; });
+    t.equal(input.map(function (e) { return e.message.params.arguments; }), [{}], "tool-input with no arguments");
+    t.equal(t.$$(".skeleton .sk-tile").length, 6, "six grey tiles");
+    t.equal([display(t), fill(t)], ["fullscreen", "1"], "full screen from the start");
+    t.host.sendResult();
+    await t.until(function () { return t.$$(".tile").length === 7; }, "the tiles");
+    t.equal(t.$(".skeleton"), null, "the grey shapes are gone");
+    t.equal(fullButtons(t), [], "already full screen: no control");
+    t.equal([modeRequests(t).length, t.fromView("tools/call").length, contexts(t).length, said(t)], [0, 0, 0, ""], "nothing asked, called, told or said");
+    t.equal(bodyHeight(t), t.frame.clientHeight, "the tiles fill the frame");
+    noSideways(t, "the entry point");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "a tile opens its device");
+    t.check(t.frame.clientWidth < 720 || beside(t), "in two columns when the window gives 720 px (" + t.frame.clientWidth + ")");
+  });
+
+  S.scenario("H24b inline max 600 at 320 px: the big device fits under the cap with its flagged ports only, and Open full view beside Show all", { sample: "big", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var init = t.answerTo(t.fromView("ui/initialize")[0].id).result.hostContext;
+    t.equal(init.containerDimensions, { width: 320, maxHeight: 600 }, "the host states a width and a cap, no height");
+    t.check(html(t).scrollHeight <= 600 && bodyHeight(t) <= 600, "the page is no taller than the cap (" + html(t).scrollHeight + ")");
+    t.equal(fill(t), null, "a cap fills nothing");
+    t.equal(rowPorts(t), [9, 31], "the flagged ports only");
+    t.equal([t.$(".panel"), pressed(t)], [null, null], "the page's own pick is closed to fit");
+    t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 52 ports", "Open full view"], "the two actions at the foot");
+    t.equal(fullButtons(t), ["Open full view"], "one control for full screen");
+    t.equal(t.$(".cut"), null, "nothing is cut, so nothing says so");
+    t.equal(tooSmall(t.$$(".foot button")), [], "both actions are at least 44 x 44");
+    noSideways(t, "the capped card");
+    await t.until(function () { return t.frame.style.height === bodyHeight(t) + "px"; }, "the frame to take the page's height");
+    // The user's own pick opens, and stays open.
+    t.tap(t.port(31));
+    await t.until(function () { return t.text(".panel h2") === "Port 31"; }, "port 31");
+    t.check((bodyHeight(t) > 600) === (t.$(".cut") !== null), "the note shows exactly when the card passes the cap (" + bodyHeight(t) + ")");
+    // Show all opens the list in place; the host cuts the frame, and the card says where everything is.
+    t.tap(t.button("Show all 52 ports"));
+    await t.until(function () { return rowPorts(t).length === 52; }, "every row");
+    t.check(bodyHeight(t) > 600 && t.text(".cut") === CUT, "taller than the cap: the note");
+    t.check(t.$(".cut").getBoundingClientRect().bottom < 600, "the note is above the cut");
+    await t.until(function () { return t.frame.style.height === "600px"; }, "the host to cut the frame at its cap");
+    t.equal([t.$(".foot"), fullButtons(t)], [null, ["Full screen"]], "the foot is gone, and the header carries the control");
+    t.equal(t.text(".panel h2"), "Port 31", "the pick is kept");
+    // Full screen: the whole list, no cap, no note.
+    t.tap(t.button("Full screen"));
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen");
+    t.equal([t.$(".cut"), fullButtons(t)], [null, []], "no note and no control full screen");
+    t.equal(modeRequests(t).length, 1, "one request");
+  });
+
+  S.scenario("H24b inline max 600 at 320 px: the tiles are cut short to fit, the quiet ones first; Show all opens them in place", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var names = t.$$(".tile .name").map(function (n) { return n.textContent; });
+    t.check(names.length >= 1 && names.length < 7, "fewer than the seven tiles show (" + names.length + ")");
+    t.check(bodyHeight(t) <= 600, "the card fits under the cap (" + bodyHeight(t) + ")");
+    var all = t.sample.results.devices.devices;
+    function quiet(d) { return d.online && !d.updateTo && d.issues.length === 0; }
+    var loud = all.filter(function (d) { return !quiet(d); }).map(function (d) { return d.name; });
+    t.check(loud.slice(0, names.length).every(function (name) { return names.indexOf(name) >= 0; }) || loud.every(function (name) { return names.indexOf(name) >= 0; }),
+      "devices with something to report stay before quiet ones (" + names.join(", ") + ")");
+    t.equal(names, all.map(function (d) { return d.name; }).filter(function (name) { return names.indexOf(name) >= 0; }), "in the server's order");
+    t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 7 devices", "Open full view"], "the two actions at the foot");
+    t.equal(t.$(".cut"), null, "nothing is cut");
+    t.key(t.button("Show all 7 devices"));
+    await t.until(function () { return t.$$(".tile").length === 7; }, "every tile");
+    t.check(t.doc().activeElement === t.$$(".tile")[0], "focus moves to the first tile");
+    t.equal([t.$(".more"), fullButtons(t)], [null, ["Open full view"]], "Show all is gone; Open full view stays");
+    t.check(bodyHeight(t) > 600 && t.text(".cut") === CUT && t.$(".cut") === t.$("#app").firstElementChild, "taller than the cap: the note, first");
+    t.equal([t.fromView("tools/call").length, modeRequests(t).length, contexts(t).length], [0, 0, 0], "nothing called, asked or told");
+  });
+
+  S.scenario("H24b inline max 600 without display modes: the card still fits, with Show all alone", { sample: "big", width: 320, flags: caps({ max600: true }) }, function (t) {
+    t.check(bodyHeight(t) <= 600, "the page is no taller than the cap (" + bodyHeight(t) + ")");
+    t.equal(rowPorts(t), [9, 31], "the flagged ports");
+    t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 52 ports"], "the foot");
+    return Promise.resolve();
+  });
+
+  S.scenario("H24b a cap too low for five rows: the short list loses rows, never the last one", { sample: "core", width: 320, flags: modes(), context: { containerDimensions: { width: 320, maxHeight: 260 } } }, async function (t) {
+    var rows = rowPorts(t);
+    t.check(rows.length >= 1, "at least one row stays (" + rows.length + ")");
+    t.check(rows.length === 1 || bodyHeight(t) <= 260, "rows go until the card fits or one is left (" + rows.length + " rows, " + bodyHeight(t) + " px)");
+    t.check((bodyHeight(t) > 260) === (t.$(".cut") !== null), "the note shows exactly when the card still passes the cap");
+    t.check(t.button("Open full view") && t.$(".more"), "both actions stay");
+    t.host.contextChanged({ containerDimensions: { width: 320 } });
+    await t.until(function () { return rowPorts(t).length > rows.length || rowPorts(t).length === 5; }, "the rows to come back without the cap");
+    t.check(t.$(".panel") !== null && t.$(".cut") === null, "and the page's own pick with them");
+  });
+
+  S.scenario("H19 a superseded copy keeps working full screen: its Full screen is locked inline, and the host can still move it", { sample: "core", flags: modes() }, async function (t) {
+    var copy = await t.copy(later(t.sample.results.core));
+    await t.until(function () { return dimmed(t.doc()); }, "the older copy to dim", 1000);
+    var button = t.button("Full screen"), notice = t.$("#notice");
+    t.check(button && !button.disabled && locked(button) && button.getAttribute("aria-describedby") === notice.id, "Full screen stays focusable and explains its lock");
+    button.focus();
+    t.tap(button);
+    t.key(button);
+    await t.sleep(100);
+    t.equal([modeRequests(t).length, said(t)], [0, notice.textContent], "a locked control asks for nothing and reports no failure");
+    t.equal(copy.doc.querySelectorAll("button.full").length, 1, "the later copy has its own, live");
+    t.check(copy.doc.querySelector("button.full").getAttribute("aria-disabled") === null, "and it is not locked");
+    // The host moves the older copy itself.
+    t.settings.full = { width: 900, height: 420 };
+    t.host.display("fullscreen");
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the older copy, full screen");
+    t.check(beside(t) && fill(t) === "1" && bodyHeight(t) === 420, "laid out in two columns, filling the frame");
+    t.check(!notice.hidden && notice.getBoundingClientRect().top >= 0 && notice.getBoundingClientRect().bottom <= t.$("#app").getBoundingClientRect().top + 1, "the notice stays in sight above the screen");
+    t.check(dimmed(t.doc()) && locked(t.$("#refresh")) && locked(t.button("Ask Claude why")), "still superseded, its controls still locked");
+    t.check(t.doc().activeElement && t.$("#app").contains(t.doc().activeElement), "focus stays in the view");
+    t.host.display("inline");
+    await t.until(function () { return t.button("Full screen"); }, "the control again, inline");
+    t.check(locked(t.button("Full screen")) && t.button("Full screen").getAttribute("aria-describedby") === notice.id, "drawn locked");
+    t.equal(modeRequests(t).length, 0, "no request from the superseded copy");
+  });
+
+  S.scenario("H17 the keyboard's place survives the move to full screen and back: a port, and Ask Claude why", { sample: "core", flags: modes() }, async function (t) {
+    t.settings.full = { width: 900, height: 500 };
+    t.port(15).focus();
+    t.host.display("fullscreen");
+    await t.until(function () { return t.$(".columns"); }, "full screen");
+    t.check(t.doc().activeElement === t.port(15), "port 15 keeps the keyboard");
+    t.button("Ask Claude why").focus();
+    t.host.display("inline");
+    await t.until(function () { return !t.$(".columns"); }, "inline");
+    t.check(t.doc().activeElement === t.button("Ask Claude why"), "Ask Claude why keeps it");
+    t.equal([contexts(t).length, modeRequests(t).length], [0, 0], "nothing told or asked");
+  });
+
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
 
   S.real("real input: Tab away during Refresh keeps the new keyboard position", { sample: "core", flags: ALL, clock: 0.2 },
@@ -2585,6 +2988,31 @@
         t.check(/port 11 \("Old hub"; up\)\.$/.test(contexts(t)[0]), "port 11's context (" + contexts(t)[0] + ")");
       });
     });
+
+  /* Full screen from the user's own click and key: the bridge as served takes them, the request goes out while the
+     click is still being handled (a key press on a button arrives as its click), and the host grants it. */
+  function realFullScreen(t, what) {
+    t.settings.full = { width: 900, height: 500 };
+    var button = t.button("Full screen");
+    button.focus();
+    t.tap(button); // scripted first: the bridge as served refuses it
+    return t.sleep(300).then(function () {
+      t.equal(modeRequests(t).length, 0, "a scripted click asks for nothing");
+      t.check(t.doc().activeElement === button, "Full screen has focus");
+      var watch = probe(t);
+      t.prompt(what);
+      return t.until(function () { return display(t) === "fullscreen"; }, "the user's own input", 180000).then(function () {
+        watch.stop();
+        t.prompt(null);
+        t.equal(watch.modes(), [{ method: "ui/request-display-mode", during: "click", trusted: true }], "one request, posted while the user's click is handled");
+        t.check(beside(t) && fullButtons(t).length === 0 && fill(t) === "1", "two columns, filling the frame, without the control");
+      }, function (error) { watch.stop(); throw error; });
+    });
+  }
+  S.real("real input: a click on Full screen asks inside the click, and the view goes full screen", { sample: "core", flags: modes() },
+    "click \"Full screen\" in the frame", function (t) { return realFullScreen(t, "click the \"Full screen\" button in the frame"); });
+  S.real("real input: Enter on Full screen asks inside its click, and the view goes full screen", { sample: "core", flags: modes() },
+    "press Enter while Full screen has focus", function (t) { return realFullScreen(t, "press Enter (Full screen has focus)"); });
 
   /* --- the bridge's pure functions --------------------------------------------------------------------------------- */
 
@@ -2730,4 +3158,7 @@
   S.byHand("H7 the port 2 panel matches the spec's sketch", "needs eyes");
   S.byHand("H8 blocks wrap cleanly at 480 px", "needs eyes (the scripted check covers scroll width, that every port is drawn and that each one opens its panel)");
   S.byHand("H12 the skeleton looks like what replaces it, and pulses only without reduced motion", "needs eyes: tick 'send tool-input, hold the result', reload, then 'Send the result'");
+  S.byHand("H20 the full view looks right in both themes: two columns from 720 px, the details in sight while a long faceplate scrolls", "needs eyes: tick both display modes with the big sample, click Full screen, then narrow the window below 720 px");
+  S.byHand("H23 the side panel reads well", "needs eyes: tick both display modes and 'side panel', then click Full screen");
+  S.byHand("H24 Claude lists the view as an entry point and opens it full screen", "owner check A: needs Claude itself, on a plan and in an organisation that allow entry points");
 })(window.SelfTest);

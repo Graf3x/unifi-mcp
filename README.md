@@ -80,7 +80,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 - `device_diagnostics_faq` also carries an interactive view for hosts that render MCP Apps, such as Claude's apps:
   a tile per device, and for one device a switch faceplate with each port's link, errors and what is connected to it.
   Other hosts, Claude Code among them, get the same answer as text. The view makes no writes and loads nothing from
-  the network.
+  the network. Where the host offers it, the view also opens full screen, with a port's details beside the faceplate;
+  and Claude can open it from its Artifacts page, without a question first, where the owner's plan and organisation
+  allow entry points.
 - 4 guide tools: `getting_started`, `unifi_status`, `search_operations`, `describe_operation`.
 
 ## Safety
@@ -1253,7 +1255,10 @@ To exercise the device diagnostics view without a host, serve the repository roo
 until you tick it, as a strict host would, and answers `-32601` to what it does not offer. `?selftest=1` runs the scripted
 checks in both themes and prints a pass/fail table; keep its tab in the foreground, since one check waits out a real
 10 s lock. The page can also send a host's colours and a safe area, withdraw them, and load the view at 320 px as a
-host on a phone would, saying the user touches the screen.
+host on a phone would, saying the user touches the screen. It plays a host's display modes as well: full screen (as
+large as the window, or a 400 px side panel), a host that refuses the mode or never answers, a cap of 600 px on the
+inline height, and a view that starts full screen as an entry point does. `?selftest=1&input=real` adds the checks
+that need a real click or key press, from a person or a browser driver.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to
 `ghcr.io/<owner>/unifi-mcp` as the version, `<major>.<minor>` and `latest`. Bump `<Version>` in `src/UnifiMcp/UnifiMcp.csproj`

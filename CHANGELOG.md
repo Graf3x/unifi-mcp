@@ -9,6 +9,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 - When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
   device diagnostics view dims and stops refreshing and talking to Claude. Copies of different devices stay live.
+- The device diagnostics view opens full screen where the host offers it ("Full screen", or "Open full view" on a
+  short card), with a port's details beside the faceplate from 720 px of width. Under a host's cap on the inline
+  height the card opens short enough to fit: the flagged ports, or fewer tiles, with "Show all" to open the rest.
+- `device_diagnostics_faq` is a global entry point (`_meta["openai/ui"].entrypoints`), so Claude can open the view
+  with no arguments from outside a conversation, where the owner's plan and organisation allow entry points.
 
 ### Changed
 
