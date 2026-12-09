@@ -47,6 +47,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="downloadFile"> downloadFile</label>
   <label><input type="checkbox" id="inline"> display mode inline</label>
   <label><input type="checkbox" id="fullscreen"> display mode fullscreen</label>
+  <label><input type="checkbox" id="falsecaps"> malformed: serverTools, message.text and updateModelContext.text as false</label>
 </fieldset>
 <fieldset id="behaviour">
   <legend>The host behaves</legend>
@@ -60,7 +61,10 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="inputonly"> send tool-input, hold the result</label>
   <label><input type="checkbox" id="initrefuse"> refuse ui/initialize</label>
   <label><input type="checkbox" id="initnever"> never answer ui/initialize</label>
+  <label><input type="checkbox" id="inithold"> hold the ui/initialize answer</label>
+  <label><input type="checkbox" id="initbad"> answer ui/initialize with a non-object</label>
   <button id="reload" type="button">Reload the view</button>
+  <button id="init" type="button">Answer ui/initialize</button>
   <button id="result" type="button">Send the result</button>
   <button id="cancel" type="button">Cancel the call</button>
   <button id="teardown" type="button">Tear down</button>
@@ -82,8 +86,8 @@ window.ViewHost = (function () {
   /* What the host declares, as the SDK's types define it (McpUiHostCapabilities, and hostContext.availableDisplayModes),
      then how it behaves. It declares nothing by default (D10): a method whose capability is off gets -32601, so a view
      that forgets a gate shows here. */
-  var OFFERS = ["serverTools", "message", "messagenotext", "updateModelContext", "downloadFile", "inline", "fullscreen"];
-  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever"];
+  var OFFERS = ["serverTools", "message", "messagenotext", "updateModelContext", "downloadFile", "inline", "fullscreen", "falsecaps"];
+  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
   var FLAGS = OFFERS.concat(BEHAVIOUR);
   var DEFAULTS = {};
   FLAGS.forEach(function (k) { DEFAULTS[k] = false; });
@@ -126,7 +130,7 @@ window.ViewHost = (function () {
   function Host(frame, view, settings, onLine) {
     var set = window.SAMPLES[view];
     var log = [];
-    var holdNext = false, held = [], nextId = 1;
+    var holdNext = false, held = [], nextId = 1, heldInit = null;
     function line(direction, message) { log.push({ direction: direction, message: message }); if (onLine) onLine(direction, message); }
     function send(message) { line("out", message); frame.contentWindow.postMessage(message, "*"); }
     function answer(id, value) { send({ jsonrpc: "2.0", id: id, result: value }); }
@@ -144,6 +148,8 @@ window.ViewHost = (function () {
     }
     function capabilities(flags) {
       var c = {};
+      // Markers that are not objects: a view must read each as absent. The host serves none of them (-32601).
+      if (flags.falsecaps) { c.serverTools = false; c.message = { text: false }; c.updateModelContext = { text: false }; }
       if (flags.serverTools) c.serverTools = {};
       if (flags.message) c.message = { text: {} };
       else if (flags.messagenotext) c.message = {};
@@ -193,7 +199,12 @@ window.ViewHost = (function () {
       if (m.method === "ui/initialize") {
         if (flags.initnever) return; // the view's own timeout must end its wait
         if (flags.initrefuse) return refuse(m.id, -32000, "The host refused the view.");
-        answer(m.id, { protocolVersion: "2026-01-26", hostInfo: { name: s.hostName || HOST_NAME, version: "0" }, hostCapabilities: capabilities(flags), hostContext: context(s) });
+        if (flags.initbad) return answer(m.id, "ready");
+        var init = function () {
+          answer(m.id, { protocolVersion: "2026-01-26", hostInfo: { name: s.hostName || HOST_NAME, version: "0" }, hostCapabilities: capabilities(flags), hostContext: context(s) });
+        };
+        if (flags.inithold) heldInit = init; // answered by releaseInit()
+        else init();
       } else if (m.method === "ping") {
         answer(m.id, {});
       } else if (m.method === "tools/call" && flags.serverTools) {
@@ -233,6 +244,8 @@ window.ViewHost = (function () {
       holdNextAnswer: function () { holdNext = true; },
       held: function () { return held.length; },
       release: function () { var waiting = held; held = []; waiting.forEach(function (reply) { reply(); }); },
+      /* The held answer to ui/initialize (inithold); whether there was one. */
+      releaseInit: function () { var init = heldInit; heldInit = null; if (init) init(); return !!init; },
       dispose: function () { window.removeEventListener("message", listener); },
     };
   }
@@ -308,6 +321,7 @@ window.ViewHost = (function () {
   });
   document.getElementById("reload").addEventListener("click", load);
   document.getElementById("result").addEventListener("click", function () { host.sendResult(); });
+  document.getElementById("init").addEventListener("click", function () { host.releaseInit(); });
   document.getElementById("cancel").addEventListener("click", function () { host.cancel("The user stopped the call."); });
   document.getElementById("teardown").addEventListener("click", function () { host.request("ui/resource-teardown", {}); });
   document.getElementById("ping").addEventListener("click", function () { host.request("ping"); });

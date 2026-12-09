@@ -190,33 +190,43 @@ public class ViewTests
     public void The_view_drops_answers_to_calls_the_user_moved_on_from()
     {
         var html = ViewResources.Embedded(DevicePage);
-        Assert.Equal(2, Count(html, "if (token !== navigation) return;")); // the answer and the refusal
+        Assert.Equal(2, Count(html, "if (token !== navigation) return ")); // the answer and the refusal
         Assert.Contains("open(mac, button, ++navigation, true)", html); // a tile
         Assert.Contains("open(d.mac, null, navigation, false)", html);  // Refresh
         Assert.Equal(5, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result, cancel, teardown
         Assert.Contains("app.onCancelled(function (cancel) {\n    navigation++;", html.ReplaceLineEndings("\n"));
-        Assert.Contains("app.onTeardown(function () { navigation++; });", html);
+        Assert.Contains("app.onTeardown(function () {\n    navigation++;", html.ReplaceLineEndings("\n"));
     }
 
     // P3a's protocol hygiene, pinned as text in the bridge: the requests a host sends (ping, teardown, anything else is
-    // "Method not found"), cancel, the timeout table, the capability gates and their verified exceptions, and the
-    // gesture backstop for what reaches the model.
+    // "Method not found"; a malformed one "Invalid Request" or "Invalid params"), cancel, the timeout table, answers
+    // matched by exact id and checked for shape, the capability gates (a marker counts only as an object) and their
+    // verified exceptions, the message cap, and the gesture backstop for what reaches the model (the user's own press,
+    // key or click only). The self-test patches the backstop's exact text, so it is pinned whole.
     [Theory]
     [InlineData("\"ui/notifications/tool-cancelled\"")] [InlineData("-32601")] [InlineData("\"Method not found\"")]
-    [InlineData("\"ui/resource-teardown\"")] [InlineData("var TIMEOUTS = {")] [InlineData("present(c.serverTools)")]
-    [InlineData("present(c.updateModelContext) && present(c.updateModelContext.text)")] [InlineData("present(c.message) && present(c.message.text)")]
-    [InlineData("var COMPAT = {")] [InlineData("\"no-gesture\"")] [InlineData("if (code === -32601) off[waiting.method] = true;")]
-    [InlineData("window.addEventListener(\"pointerdown\", act, true);")] [InlineData("window.addEventListener(\"keydown\", act, true);")]
+    [InlineData("refuse(validId(message.id) ? message.id : null, -32600, \"Invalid Request\");")]
+    [InlineData("refuse(message.id, -32602, \"Invalid params\");")] [InlineData("refuse(id, -32603, \"Internal error\");")]
+    [InlineData("\"ui/resource-teardown\"")] [InlineData("var TIMEOUTS = {")] [InlineData("pending = new Map()")]
+    [InlineData("Number.isInteger(message.error.code) && typeof message.error.message === \"string\"")]
+    [InlineData("isObject(c.serverTools)")] [InlineData("isObject(c.updateModelContext) && isObject(c.updateModelContext.text)")]
+    [InlineData("isObject(c.message) && isObject(c.message.text)")]
+    [InlineData("var COMPAT = {")] [InlineData("\"no-gesture\"")] [InlineData("if (message.error.code === -32601) off[waiting.method] = true;")]
+    [InlineData("var MESSAGE_LIMIT = 8000;")]
+    [InlineData("var GESTURES = [\"pointerdown\", \"keydown\", \"click\"];")] [InlineData("function act(event) { if (event.isTrusted) acted = true; }")]
     [InlineData("\"ui/initialize\": 15000, \"tools/call\": 60000, \"ui/message\": 60000, \"ui/update-model-context\": 10000,")]
     [InlineData("\"ui/request-display-mode\": 10000, \"ui/download-file\": 600000,")]
     public void The_bridge_keeps_protocol_hygiene(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
 
     // Context reaches the model only from the user's own click: a tile or a candidate announces the device it opens,
-    // and a device the host delivered never announces, with ports or without.
+    // and a device the host delivered never announces, with ports or without. A device's MAC goes to the model only
+    // when it is one (D9), and nothing that needs it (opening, Refresh, the question) is drawn without one.
     [Theory]
     [InlineData("open(mac, button, ++navigation, true)")] [InlineData("if (announce) tellModel(device, null);")]
     [InlineData("select(chosen, announce);")] [InlineData("if (model) show(model, false);")]
+    [InlineData("(isMac(device.mac) ? \" (\" + device.mac + \")\" : \"\")")] [InlineData("var live = app.canCallTools() && isMac(mac);")]
+    [InlineData("if (!isMac(d.mac)) return bar;")] [InlineData("list(port.flags).length > 0 && isMac(device.mac)")]
     public void The_device_view_tells_the_model_only_what_the_user_opened(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(DevicePage));
 
@@ -233,7 +243,7 @@ public class ViewTests
 
     // D10: a host is let off a capability it did not declare only on recorded evidence. Each COMPAT entry,
     // "<hostInfo.name>|<method>": "<date>, <surface>", must match a row of the spec's "Host handshakes" table that names
-    // the entry; the table starts empty.
+    // the entry, gives that hostInfo.name, and says "yes" in the method's "worked" column; the table starts empty.
     [Fact]
     public void Every_compat_entry_names_its_host_handshake_record()
     {
@@ -249,14 +259,29 @@ public class ViewTests
         var start = spec.IndexOf("\n### Host handshakes", StringComparison.Ordinal);
         Assert.True(start >= 0, "the spec has no Host handshakes record");
         var end = spec.IndexOf("\n### ", start + 1, StringComparison.Ordinal);
-        var rows = spec[start..(end < 0 ? spec.Length : end)].Split('\n').Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\| \d{4}-")).ToList();
+        var lines = spec[start..(end < 0 ? spec.Length : end)].Split('\n');
+        var header = Cells(Assert.Single(lines, l => l.StartsWith("| Date |", StringComparison.Ordinal)));
+        var nameColumn = Array.IndexOf(header, "`hostInfo.name`");
+        Assert.True(nameColumn > 0, "the Host handshakes table has no hostInfo.name column");
+        var rows = lines.Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\| \d{4}-")).Select(Cells).ToList();
         foreach (System.Text.RegularExpressions.Match e in entries)
         {
-            var key = e.Groups["host"].Value + "|" + e.Groups["method"].Value;
-            Assert.True(rows.Any(r => r.StartsWith($"| {e.Groups["date"].Value} | {e.Groups["surface"].Value} |", StringComparison.Ordinal) && r.Contains($"`{key}`", StringComparison.Ordinal)),
-                $"COMPAT entry {key} has no Host handshakes row for {e.Groups["date"].Value}, {e.Groups["surface"].Value} that names it");
+            var host = e.Groups["host"].Value;
+            var method = e.Groups["method"].Value;
+            var key = host + "|" + method;
+            var worked = Array.IndexOf(header, $"`{method}` worked");
+            Assert.True(worked > 0, $"the Host handshakes table has no column for whether {method} worked");
+            Assert.True(rows.Any(r => r.Length == header.Length && r[0] == e.Groups["date"].Value && r[1] == e.Groups["surface"].Value
+                    && r[nameColumn].Trim('`') == host && r[worked].Equals("yes", StringComparison.OrdinalIgnoreCase) && r[^1].Contains($"`{key}`", StringComparison.Ordinal)),
+                $"COMPAT entry {key} has no Host handshakes row for {e.Groups["date"].Value}, {e.Groups["surface"].Value} with that hostInfo.name, " +
+                $"\"yes\" under \"{method} worked\", and the entry named");
         }
     }
+
+    // A Markdown table row's cells, trimmed, without the outer pipes. A pipe inside a cell is written "\|" (as the
+    // COMPAT entry's own pipe must be) and read back as "|".
+    private static string[] Cells(string row) =>
+        System.Text.RegularExpressions.Regex.Split(row.Trim()[1..^1], @"(?<!\\)\|").Select(c => c.Replace("\\|", "|").Trim()).ToArray();
 
     private static string RepoFile(params string[] parts)
     {

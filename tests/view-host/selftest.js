@@ -1,5 +1,5 @@
 /* The view-host's self-test (?selftest=1). Development only, never served. It loads the view's scenarios from
-   selftest/<view>.js, which register through window.SelfTest (scenario, byHand, table). It plays the host over
+   selftest/<view>.js, which register through window.SelfTest (scenario, real, byHand, table). It plays the host over
    postMessage for each scenario, in a fresh frame each time, and asserts on the messages both ways and on the frame's
    DOM; then it runs table cases on the bridge's pure functions (createApp.pure). Every scenario runs in both themes,
    unless ?theme= names one. A view with no scenarios fails. The frames are sandboxed "allow-scripts allow-same-origin"
@@ -13,8 +13,16 @@
    "from" found exactly once), for example to add a COMPAT entry or to take a page rule out and show what is left.
    ?only=<text> runs only the scenarios whose name contains it.
 
+   Scripted input: the bridge's gesture latch takes only the user's own input (isTrusted), and every event a script
+   makes is untrusted. So that a scenario can act as the user, the runner patches each frame's copy of the bridge to
+   take an event the self-test marked as well (MARKED below): t.tap, t.key and t.activate mark the events they
+   dispatch, and a bare click() is never marked. A scenario with { trusted: true } runs the bridge as served, where no
+   scripted event counts. Real-input scenarios (S.real) also run it as served: they run only with ?input=real, and each
+   waits for input from outside the page (a person, or a browser driver's click or key press, which are trusted),
+   saying what to do in #prompt and in window.SELFTEST.prompt. A normal run lists them as manual.
+
    Results: a table (scenario, theme, result, detail) and a summary line, also left in window.SELFTEST for a headless
-   runner ({ done, passed, failed, manual, rows }). */
+   runner ({ done, passed, failed, manual, rows, prompt }). */
 (function () {
   "use strict";
   var p = ViewHost.params(location.search);
@@ -22,14 +30,24 @@
   var view = p.view;
   var themes = p.theme ? [p.theme] : ["dark", "light"];
   var only = p.query.get("only");
+  var realInput = p.query.get("input") === "real";
   var section = document.getElementById("selftest");
   section.hidden = false;
 
-  var scenarios = [], manual = [], tables = [];
+  var scenarios = [], reals = [], manual = [], tables = [];
   window.SelfTest = {
-    /* A scripted check. options: { sample, width, flags, hostName, clock, patch, start }; start(t) says when the view is
-       ready for fn (by default: the host's result is drawn). fn(t) returns a promise and calls t.check / t.equal. */
+    /* A scripted check. options: { sample, width, flags, hostName, clock, patch, start, trusted }; start(t) says when the
+       view is ready for fn (by default: the host's result is drawn). fn(t) returns a promise and calls t.check /
+       t.equal. */
     scenario: function (name, options, fn) { if (!only || name.indexOf(only) >= 0) scenarios.push({ name: name, options: options, fn: fn }); },
+    /* A check driven by real input from outside the page (?input=real only): the bridge as served, and fn(t) calls
+       t.prompt(what to do) and waits for it. how says, for the manual list, what the driver does. */
+    real: function (name, options, how, fn) {
+      var o = {};
+      Object.keys(options).forEach(function (k) { o[k] = options[k]; });
+      o.trusted = true;
+      if (!only || name.indexOf(only) >= 0) reals.push({ name: name, options: o, fn: fn, how: how });
+    },
     /* A check that needs eyes: listed, never run. */
     byHand: function (name, why) { manual.push({ name: name, why: why }); },
     /* Table cases on one of createApp.pure's functions: rows of [arguments, expected]. */
@@ -38,11 +56,16 @@
 
   /* --- the run ----------------------------------------------------------------------------------------------------- */
 
-  var results = { done: false, passed: 0, failed: 0, manual: 0, rows: [] };
+  var results = { done: false, passed: 0, failed: 0, manual: 0, rows: [], prompt: null };
   window.SELFTEST = results;
   var summary = document.createElement("p");
   summary.id = "summary";
   summary.textContent = "Self-test running…";
+  var prompt = document.createElement("p");
+  prompt.id = "prompt";
+  prompt.setAttribute("role", "status");
+  prompt.hidden = true;
+  section.appendChild(prompt);
   var grid = document.createElement("table");
   var head = grid.createTHead().insertRow();
   ["Scenario", "Theme", "Result", "Detail"].forEach(function (h) { var th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
@@ -72,8 +95,12 @@
     if (typeof scale !== "number" || !(scale > 0)) throw new Error("A scenario's clock must be a positive number.");
     return "(function(s){var later=window.setTimeout;window.setTimeout=function(f,ms){return later.call(window,f,(ms||0)*s);};})(" + scale + ");";
   }
+  /* The gesture latch as served, and as the runner's frames have it (see the header). */
+  var TRUSTED_ONLY = "function act(event) { if (event.isTrusted) acted = true; }";
+  var MARKED = "function act(event) { if (event.isTrusted || event.selftestUser === true) acted = true; }";
   function instrument(html, options) {
-    (options.patch || []).forEach(function (pair) {
+    var patches = (options.trusted ? [] : [[TRUSTED_ONLY, MARKED]]).concat(options.patch || []);
+    patches.forEach(function (pair) {
       var found = html.split(pair[0]).length - 1;
       if (found !== 1) throw new Error("the patch's text occurs " + found + " times in the page: " + pair[0]);
       html = html.replace(pair[0], function () { return pair[1]; });
@@ -85,6 +112,7 @@
   }
 
   function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+  function marked(event) { event.selftestUser = true; return event; }
 
   function runScenario(s, theme, html) {
     var frame = document.createElement("iframe");
@@ -124,15 +152,28 @@
       },
       /* Whether the host has sent the call's result yet. */
       resultSent: function () { return host.log.some(function (e) { return e.direction === "out" && e.message.method === "ui/notifications/tool-result"; }); },
-      /* A user's press, then the click: the bridge's gesture latch sees only real input events (pointerdown, keydown),
-         and a bare click() is neither. key() does the same with a key. */
+      /* The user's press, then the click: the pointerdown is marked as the user's (the header), the click is a bare
+         click(). key() does the same with a key, and activate() is a click with no press or key before it, as an
+         assistive technology's default action fires: a marked mousedown, mouseup and click. Under { trusted: true }
+         none of them counts. */
       tap: function (node) {
-        node.dispatchEvent(new frame.contentWindow.PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+        node.dispatchEvent(marked(new frame.contentWindow.PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
         node.click();
       },
       key: function (node) {
-        node.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        node.dispatchEvent(marked(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
         node.click();
+      },
+      activate: function (node) {
+        ["mousedown", "mouseup", "click"].forEach(function (type) {
+          node.dispatchEvent(marked(new frame.contentWindow.MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })));
+        });
+      },
+      /* Real-input scenarios: what the driver is to do now (null when nothing). */
+      prompt: function (text) {
+        results.prompt = text;
+        prompt.textContent = text ? "Waiting for real input (" + s.name + ", " + theme + "): " + text : "";
+        prompt.hidden = !text;
       },
       /* The host's answer to the request with this id (a result or an error), or null while it has not sent one. */
       answerTo: function (id) {
@@ -189,6 +230,7 @@
         var errors = frame.contentWindow && frame.contentWindow.__selftestErrors;
         if (!Array.isArray(errors)) failures.push("the error recorder is missing from the frame");
         else errors.forEach(function (e) { failures.push("error in the view: " + e); });
+        t.prompt(null);
         host.dispose();
         report(s.name, theme, failures.length === 0 ? "pass" : "fail", failures.length === 0 ? "" : failures.join("; "));
       });
@@ -231,15 +273,25 @@
   function run() {
     return Promise.all([ViewHost.readPage(view), ViewHost.readBridge()]).then(function (parts) {
       var bridge = parts[1], html;
+      html = parts[0];
+      var chain = Promise.resolve();
+      if (realInput) { // only the real-input scenarios
+        if (reals.length === 0) return report("selftest/" + view + ".js registers real-input scenarios", "-", "fail", "none ran");
+        themes.forEach(function (theme) {
+          reals.forEach(function (s) { chain = chain.then(function () { return runScenario(s, theme, html); }); });
+        });
+        return chain;
+      }
       runSplice(bridge);
       runTables(bridge);
       if (scenarios.length === 0) return report("selftest/" + view + ".js registers scenarios", "-", "fail", "no scenario ran for this view");
-      html = parts[0];
-      var chain = Promise.resolve();
       themes.forEach(function (theme) {
         scenarios.forEach(function (s) { chain = chain.then(function () { return runScenario(s, theme, html); }); });
       });
-      return chain.then(function () { manual.forEach(function (m) { report(m.name, "both", "manual", m.why); }); });
+      return chain.then(function () {
+        manual.forEach(function (m) { report(m.name, "both", "manual", m.why); });
+        reals.forEach(function (s) { report(s.name, "both", "manual", "real input: run ?selftest=1&input=real and " + s.how); });
+      });
     }, function (error) {
       report("read the view and the bridge", "-", "fail", error.message + " Serve the repository root over HTTP (any static file server).");
     }).then(null, function (error) {
@@ -250,7 +302,8 @@
   function finish() {
     results.done = true;
     summary.textContent = "Self-test " + (results.failed === 0 ? "PASSED" : "FAILED") + ": " + results.passed + " passed, " +
-      results.failed + " failed, " + results.manual + " manual (" + view + ", " + themes.join(" and ") + (only ? ", only '" + only + "'" : "") + ").";
+      results.failed + " failed, " + results.manual + " manual (" + view + ", " + themes.join(" and ") + (only ? ", only '" + only + "'" : "") +
+      (realInput ? ", real input" : "") + ").";
     document.title = (results.failed === 0 ? "PASS " : "FAIL ") + results.passed + "/" + (results.passed + results.failed) + " view self-test";
   }
 

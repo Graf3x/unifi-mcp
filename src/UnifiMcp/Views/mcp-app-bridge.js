@@ -8,6 +8,9 @@ var TIMEOUTS = {
   "ui/request-display-mode": 10000, "ui/download-file": 600000,
 };
 
+/* The longest text a ui/message may carry (Protocol reference); a longer one is refused with code "too-long". */
+var MESSAGE_LIMIT = 8000;
+
 /* The hosts verified to serve a method without declaring its capability (D10), as "<hostInfo.name>|<method>": "<date>,
    <surface>" of the spec's "Host handshakes" row that shows it (ViewTests checks the row). Only these get "allowed until
    the first -32601"; every other host, one without hostInfo included, is held to what it declared. No row shows such a
@@ -17,44 +20,56 @@ var COMPAT = {
 
 function createApp(info) {
   "use strict";
-  var nextId = 1, pending = {}, context = null, lastHeight = -1;
+  var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
   var handlers = { result: [], input: [], context: [], cancelled: [], teardown: [], failed: [] };
-  /* "connecting", then "ready" or "failed". The initialize result is kept as the host gave it. */
+  /* "connecting", then "ready" or "failed"; "closed" once the host tore the view down. Before "ready" only the answer
+     to ui/initialize is taken; once "failed" or "closed", nothing more comes in or goes out. The initialize result is
+     kept as the host gave it. */
   var phase = "connecting", initialized = null;
   /* Methods the host answered -32601 ("Method not found"): off for the rest of the page's life, on any host. */
   var off = {};
-  /* The backstop for the user-action rule: nothing reaches the model before the user has pressed or typed. The rule
+  /* The backstop for the user-action rule: nothing reaches the model before the user has pressed, typed or clicked.
+     Only the user's own input counts (isTrusted), never an event a script made. A click counts on its own: an
+     assistive technology's default action or voice control may fire one with no press or key before it. The rule
      itself is the page's: it calls sendMessage and updateContext only from its own click and key handlers. */
   var acted = false;
+  var GESTURES = ["pointerdown", "keydown", "click"];
 
   function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
+  function isObject(value) { return value !== null && typeof value === "object" && !Array.isArray(value); }
+  /* An id the host may give a request: a string or an integer. */
+  function validId(id) { return typeof id === "string" || Number.isInteger(id); }
   function post(message) { window.parent.postMessage(message, "*"); }
   function notify(method, params) { post({ jsonrpc: "2.0", method: method, params: params }); }
+  function answer(id, result) { post({ jsonrpc: "2.0", id: id, result: result }); }
+  function refuse(id, code, message) { post({ jsonrpc: "2.0", id: id, error: { code: code, message: message } }); }
   function failure(code, message) { var error = new Error(message); error.code = code; return error; }
   function request(method, params) {
     return new Promise(function (resolve, reject) {
       var id = nextId++;
       var timer = has(TIMEOUTS, method) ? setTimeout(function () {
-        if (!has(pending, id)) return;
-        delete pending[id];
+        if (!pending.has(id)) return;
+        pending.delete(id);
         reject(failure("timeout", "The host did not answer " + method + " in time."));
       }, TIMEOUTS[method]) : null;
-      pending[id] = { method: method, resolve: resolve, reject: reject, timer: timer };
+      pending.set(id, { method: method, resolve: resolve, reject: reject, timer: timer });
       post({ jsonrpc: "2.0", id: id, method: method, params: params });
     });
   }
-  /* The host's answer to one of ours. A JSON-RPC error keeps its numeric code. */
+  /* The host's answer to one of ours, matched by its exact id (a Map: "1" is not 1). An answer is a result, or an error
+     with an integer code and a string message, never both; anything else is no answer and is dropped, and the
+     request's timeout still runs. A JSON-RPC error keeps its numeric code. */
   function settle(message) {
-    if (!has(pending, message.id)) return; // never asked, or already timed out
-    var waiting = pending[message.id];
-    delete pending[message.id];
+    var waiting = pending.get(message.id);
+    if (!waiting) return; // never asked, or already timed out
+    var hasResult = message.result !== undefined, hasError = message.error !== undefined;
+    if (hasResult === hasError) return;
+    if (hasError && !(isObject(message.error) && Number.isInteger(message.error.code) && typeof message.error.message === "string")) return;
+    pending.delete(message.id);
     clearTimeout(waiting.timer);
-    if (message.error) {
-      var code = typeof message.error.code === "number" ? message.error.code : "error";
-      if (code === -32601) off[waiting.method] = true;
-      waiting.reject(failure(code, typeof message.error.message === "string" ? message.error.message : "The host refused."));
-    }
-    else waiting.resolve(message.result);
+    if (hasResult) return waiting.resolve(message.result);
+    if (message.error.code === -32601) off[waiting.method] = true;
+    waiting.reject(failure(message.error.code, message.error.message));
   }
   function emit(kind, value) { handlers[kind].slice().forEach(function (fn) { fn(value); }); }
   function merge(over) {
@@ -72,44 +87,81 @@ function createApp(info) {
     notify("ui/notifications/size-changed", { height: height });
   }
 
-  /* A request from the host: ping, teardown (the page's handlers run in the order given, then the answer), and
-     "Method not found" for anything else. */
-  function hostRequest(message) {
-    if (message.method === "ping") return post({ jsonrpc: "2.0", id: message.id, result: {} });
-    if (message.method === "ui/resource-teardown") {
-      try { emit("teardown", {}); }
-      finally { post({ jsonrpc: "2.0", id: message.id, result: {} }); }
-      return;
-    }
-    post({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Method not found" } });
+  /* Teardown: the bridge closes first (nothing more in or out; no timer, observer or listener left), then every page
+     handler runs in order, each whether or not one before it threw. Only then the answer: {} when all of them
+     finished, else an internal error. */
+  function teardown(id) {
+    phase = "closed";
+    window.removeEventListener("message", receive);
+    GESTURES.forEach(function (type) { window.removeEventListener(type, act, true); });
+    if (observer) observer.disconnect();
+    pending.forEach(function (waiting) { clearTimeout(waiting.timer); });
+    pending.clear();
+    var failed = false;
+    handlers.teardown.slice().forEach(function (fn) { try { fn({}); } catch (e) { failed = true; } });
+    if (failed) refuse(id, -32603, "Internal error");
+    else answer(id, {});
   }
 
-  window.addEventListener("message", function (event) {
+  /* A request from the host: ping and teardown, with params absent or an object; "Method not found" for anything else. */
+  function hostRequest(message) {
+    if (message.method !== "ping" && message.method !== "ui/resource-teardown") return refuse(message.id, -32601, "Method not found");
+    if (message.params !== undefined && !isObject(message.params)) return refuse(message.id, -32602, "Invalid params");
+    if (message.method === "ping") return answer(message.id, {});
+    teardown(message.id);
+  }
+
+  /* A notification from the host. One whose params are not an object or do not fit is ignored, as is one the bridge does
+     not know. */
+  function hostNotification(message) {
+    if (message.params !== undefined && !isObject(message.params)) return;
+    var params = message.params || {};
+    if (message.method === "ui/notifications/tool-result") emit("result", params);
+    else if (message.method === "ui/notifications/tool-input") emit("input", isObject(params.arguments) ? params.arguments : {});
+    else if (message.method === "ui/notifications/tool-cancelled") {
+      if (params.reason !== undefined && typeof params.reason !== "string") return;
+      emit("cancelled", { reason: params.reason ? params.reason.slice(0, 200) : "" });
+    }
+    else if (message.method === "ui/notifications/host-context-changed") merge(params);
+  }
+
+  function receive(event) {
     if (event.source !== window.parent) return;
     var message = event.data;
-    if (!message || typeof message !== "object" || message.jsonrpc !== "2.0") return;
-    if (phase === "failed") return; // the page said it could not connect, and stays that way
-    if (typeof message.method !== "string") { if (message.id !== undefined) settle(message); return; }
-    if (message.id !== undefined && message.id !== null) return hostRequest(message);
-    var params = message.params && typeof message.params === "object" ? message.params : {};
-    if (message.method === "ui/notifications/tool-result") emit("result", params);
-    else if (message.method === "ui/notifications/tool-input") emit("input", (params.arguments && typeof params.arguments === "object") ? params.arguments : {});
-    else if (message.method === "ui/notifications/tool-cancelled") emit("cancelled", { reason: typeof params.reason === "string" ? params.reason.slice(0, 200) : "" });
-    else if (message.method === "ui/notifications/host-context-changed") merge(params);
-    // any other notification is ignored
-  });
+    if (!isObject(message) || message.jsonrpc !== "2.0") return;
+    if (phase === "connecting") {
+      // Before the handshake is done only its answer counts: no ping, no notification, no other answer.
+      if (!has(message, "method") && message.id === initializeId) settle(message);
+      return;
+    }
+    if (phase !== "ready") return; // failed: the page said it could not connect, and stays that way
+    if (!has(message, "method")) return settle(message);
+    // A method that is not a string, or an id that is neither a string nor an integer (null included), makes no
+    // request: "Invalid Request", and nothing else happens. A message with no id at all is a notification.
+    var hasId = has(message, "id");
+    if (typeof message.method !== "string" || (hasId && !validId(message.id))) {
+      if (hasId) refuse(validId(message.id) ? message.id : null, -32600, "Invalid Request");
+      return;
+    }
+    if (hasId) hostRequest(message);
+    else hostNotification(message);
+  }
+  window.addEventListener("message", receive);
 
-  function act() { acted = true; }
-  window.addEventListener("pointerdown", act, true);
-  window.addEventListener("keydown", act, true);
+  function act(event) { if (event.isTrusted) acted = true; }
+  GESTURES.forEach(function (type) { window.addEventListener(type, act, true); });
 
-  /* A refused or unanswered handshake fails the page: it says so (onFailed) and sends nothing more. */
+  /* A refused, unanswered or malformed handshake fails the page: it says so (onFailed) and sends nothing more. */
+  var initializeId = nextId;
   var ready = request("ui/initialize", { protocolVersion: "2026-01-26", appInfo: info, appCapabilities: {} }).then(function (result) {
-    initialized = result && typeof result === "object" ? result : {};
+    if (!isObject(result)) throw failure("invalid", "The host's answer to ui/initialize is not an object.");
+    return result;
+  }).then(function (result) {
+    initialized = result;
     phase = "ready";
     notify("ui/notifications/initialized");
-    merge(initialized.hostContext);
-    if (window.ResizeObserver) new ResizeObserver(reportSize).observe(document.body);
+    merge(isObject(initialized.hostContext) ? initialized.hostContext : null);
+    if (window.ResizeObserver) { observer = new ResizeObserver(reportSize); observer.observe(document.body); }
     reportSize();
     return initialized;
   }, function (error) {
@@ -119,24 +171,24 @@ function createApp(info) {
   });
   ready.catch(function () {});
 
-  /* What the host declared at the handshake ([T] McpUiHostCapabilities), method by method. */
+  /* What the host declared at the handshake ([T] McpUiHostCapabilities), method by method. Each marker is an object
+     ({} at least); false, true, null or anything else is read as absent. */
   function capabilities() {
     var c = initialized && initialized.hostCapabilities;
-    return c && typeof c === "object" ? c : {};
+    return isObject(c) ? c : {};
   }
-  function present(value) { return value !== undefined && value !== null; }
   function declared(method) {
     var c = capabilities();
-    if (method === "tools/call") return present(c.serverTools);
-    if (method === "ui/message") return present(c.message) && present(c.message.text);
-    if (method === "ui/update-model-context") return present(c.updateModelContext) && present(c.updateModelContext.text);
+    if (method === "tools/call") return isObject(c.serverTools);
+    if (method === "ui/message") return isObject(c.message) && isObject(c.message.text);
+    if (method === "ui/update-model-context") return isObject(c.updateModelContext) && isObject(c.updateModelContext.text);
     return false;
   }
   function allowed(method) {
     if (phase !== "ready" || off[method]) return false;
     if (declared(method)) return true;
     var host = initialized.hostInfo;
-    return !!host && typeof host.name === "string" && has(COMPAT, host.name + "|" + method);
+    return isObject(host) && typeof host.name === "string" && has(COMPAT, host.name + "|" + method);
   }
   /* Why a host-bound request may not go, or null when it may. */
   function refusal(method, toModel) {
@@ -165,7 +217,8 @@ function createApp(info) {
       return refused ? Promise.reject(refused) : request("tools/call", { name: name, arguments: args });
     },
     sendMessage: function (text) {
-      var refused = refusal("ui/message", true);
+      var refused = refusal("ui/message", true) ||
+        (String(text).length > MESSAGE_LIMIT ? failure("too-long", "A message may carry at most " + MESSAGE_LIMIT + " characters.") : null);
       return refused ? Promise.reject(refused) : request("ui/message", { role: "user", content: [{ type: "text", text: text }] });
     },
     /* Best effort: never rejects. Resolves { sent: true } once the host took it, else { sent: false, code }. */

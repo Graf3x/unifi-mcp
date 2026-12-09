@@ -287,7 +287,7 @@ no timer.
 | 2026-12-08 | `ui/message` | `content` shown as one block object | `content: ContentBlock[]`; result `{isError?}` | Keep a list of blocks: hosts built on the SDK validate against [T]. Keep treating `isError` as a refusal. Unchanged from today. |
 | 2026-12-08 | `ui/download-file` | Absent: no method and no `downloadFile` capability | `McpUiDownloadFileRequest` (`contents: (EmbeddedResource \| ResourceLink)[]`) → `{isError?}`; `hostCapabilities.downloadFile` | [R] does not have it, so it is [T]/[D] only, as the plan's Source column says. P6c gates on `hostCapabilities.downloadFile` and keeps the copy fallback. |
 | 2026-12-08 | `ui/notifications/tool-cancelled` | `{reason: string}` | `{reason?: string}` | Treat `reason` as optional (P3a); show it only when it is a string. |
-| 2026-12-08 | `ui/resource-teardown` | `params: {reason: string}` | `params: {}` | Accept either; the reason is not needed and not shown (P3a). Answer `{}`. |
+| 2026-12-08 | `ui/resource-teardown` | `params: {reason: string}` | `params: {}` | Accept either; the reason is not needed and not shown (P3a). Answer `{}`, or `-32603` "Internal error" when a teardown handler threw (P3a review). |
 | 2026-12-08 | `ping` | Listed under lifecycle, no shape | Not in the UI types (it is MCP base `ping`) | Answer `{}`, as MCP base does (P3a). |
 | 2026-12-08 | anything else → `-32601` | Not stated | Not stated | The code is JSON-RPC 2.0's "Method not found"; neither [R] nor [T] defines another. Keep (P3a). |
 | 2026-12-08 | `ui/request-display-mode` gate | View MUST check `HostContext.availableDisplayModes` before requesting; modes include `pip` | Same; `availableDisplayModes` on both `HostContext` and `McpUiAppCapabilities` | The plan's gate "`availableDisplayModes` has it" means the host's `hostContext.availableDisplayModes`; the view declares its own in `appCapabilities` (P4). We never request `pip`. |
@@ -311,12 +311,14 @@ and [T]: `ui/initialize` (`protocolVersion`, `appInfo`, `appCapabilities`), `ui/
 ### Host handshakes (S0, owner check A)
 
 *What each host reports at `ui/initialize`: `hostInfo.name` and version, the keys of `hostCapabilities` (with the
-modality keys under `message` and `updateModelContext`), and whether drill-in (`tools/call`) and "Ask Claude"
-(`ui/message`) worked. Keys only, never values a user typed. D10's `COMPAT` table may hold an entry only when a row here
-shows that host serving a method it did not declare. Record S0 before P3a merges.*
+modality keys under `message` and `updateModelContext`), and whether drill-in (`tools/call`), "Ask Claude"
+(`ui/message`) and context (`ui/update-model-context`) worked. Keys only, never values a user typed. D10's `COMPAT` table
+may hold an entry only when a row here shows that host serving a method it did not declare: the row names the entry and
+gives that host's `hostInfo.name`, and its "worked" column for the method says `yes` (`ViewTests` checks all three).
+Write the entry's own pipe as `\|`, for example `` `claude-web\|tools/call` ``. Record S0 before P3a merges.*
 
-| Date | Host and surface | `hostInfo.name` | Capability keys | `tools/call` worked | `ui/message` worked | `COMPAT` entry |
-|---|---|---|---|---|---|---|
+| Date | Host and surface | `hostInfo.name` | Capability keys | `tools/call` worked | `ui/message` worked | `ui/update-model-context` worked | `COMPAT` entry |
+|---|---|---|---|---|---|---|---|
 
 ### Spike outcomes (P7a)
 
