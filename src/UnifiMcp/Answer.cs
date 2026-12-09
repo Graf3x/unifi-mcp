@@ -7,6 +7,9 @@ using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp;
 
+/// <summary>A view and, when it holds only part of a list, the explanation for the text reader.</summary>
+internal sealed record ViewPayload(object Model, string? Narrowing = null, ViewCaps? UsedCaps = null);
+
 /// <summary>
 /// The answer of a composite tool: markdown written in steps. A step that fails is reported in the answer and the rest
 /// still run; a failure outside a step (not configured, an unknown site, a read the tool cannot do without) ends the
@@ -24,7 +27,7 @@ internal sealed class Answer
 
     public const int ResultBudget = 120_000; // characters of the SDK-serialized result
     public const int ViewLimit = 80 * 1024; // UTF-8 bytes for the view alone
-    public const int ViewFloor = 8_000; // room reserved before sizing any view
+    public const int ViewFloor = 8_000; // includes 1,000 for serialization overhead; the combined wire check charges it exactly
 
     private readonly StringBuilder _text = new();
 
@@ -44,7 +47,7 @@ internal sealed class Answer
     public static Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<string, object>? onFatal = null) =>
         RunAsync(body, view: null, onFatal);
 
-    public static async Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<ViewCaps, object?>? view, Func<string, object>? onFatal = null)
+    public static async Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<ViewCaps, ViewPayload?>? view, Func<string, object>? onFatal = null)
     {
         var answer = new Answer();
         var budget = UpstreamBudget.Open();
@@ -63,59 +66,53 @@ internal sealed class Answer
 
         var bodyText = answer.ToString();
         var notes = budget.Notes;
-        var textOnly = TextResult(bodyText, fatal, notes, out var textSize);
+        var textOnly = TextResult(bodyText, fatal, notes);
         var caps = new ViewCaps();
-        var model = view is null ? answer.View : view(caps);
-        if (model is null) return textOnly;
+        var payload = view is null ? (answer.View is { } fixedModel ? new ViewPayload(fixedModel) : null) : view(caps);
+        if (payload is null) return textOnly;
 
-        string? shrinkNote = null;
-        while (model is not null)
+        byte[]? previous = null;
+        while (payload is not null)
         {
-            if (Fit(model, shrinkNote) is { } result) return result;
-            var next = caps.Halved();
+            var json = SerializeView(payload.Model);
+            if (previous is not null && json.AsSpan().SequenceEqual(previous)) break;
+            if (Fit(json, payload.Narrowing) is { } result) return result;
+            // Halve the rows actually present. A sparse list may already be below half the starting cap.
+            var next = (payload.UsedCaps ?? caps).Halved();
             if (view is null || caps == next) break;
+            previous = json;
             caps = next;
-            shrinkNote = "The view was shortened to fit. Ask about one device, client or network to see more.";
-            model = view(caps);
+            payload = view(caps);
         }
 
         const string why = "The view's data was too large to send. Ask about one device, client or network to see it.";
-        budget.Note(why);
-        return onFatal?.Invoke(why) is { } small && Fit(small, why) is { } fallback
-            ? fallback : TextResult(bodyText, fatal, notes.Prepend(why), out _);
+        return onFatal?.Invoke(why) is { } small && Fit(SerializeView(small), why) is { } fallback
+            ? fallback : TextResult(bodyText, fatal, notes, why);
 
-        CallToolResult? Fit(object candidate, string? reason)
+        CallToolResult? Fit(byte[] json, string? reason)
         {
-            var json = JsonSerializer.SerializeToUtf8Bytes(candidate, candidate.GetType(), ViewJson);
             if (json.Length > ViewLimit) return null;
-
-            var node = JsonNode.Parse(json);
-            if (node is JsonObject obj && obj["note"] is JsonValue note && note.TryGetValue<string>(out var narrowing))
-                reason = narrowing;
-            var size = textSize;
-            var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes.Prepend(reason), out size);
-            if (json.Length > ResultBudget - size - 1_000) return null;
-
+            var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes, reason);
             var result = new CallToolResult
             {
-                IsError = fatal, Content = text.Content, Meta = new JsonObject { [ViewResources.ViewMetaKey] = node },
+                IsError = fatal, Content = text.Content, Meta = new JsonObject { [ViewResources.ViewMetaKey] = JsonNode.Parse(json) },
             };
-            if (WireLength(result) > ResultBudget) return null;
-            if (reason is not null) budget.Note(reason);
-            return result;
+            return WireLength(result) <= ResultBudget ? result : null;
         }
     }
 
-    private static CallToolResult TextResult(string body, bool fatal, IEnumerable<string> notes, out int size)
+    private static byte[] SerializeView(object model) => JsonSerializer.SerializeToUtf8Bytes(model, model.GetType(), ViewJson);
+
+    private static CallToolResult TextResult(string body, bool fatal, IEnumerable<string> notes, string? viewReason = null)
     {
         var reasons = string.Join(" ", notes);
-        var text = reasons.Length == 0 ? body : $"**Partial answer:** {reasons}\n\n{body}";
+        var text = viewReason is null ? body : $"{viewReason}\n\n{body}";
+        if (reasons.Length > 0) text = $"**Partial answer:** {reasons}\n\n{text}";
         var limit = ToolText.Limit;
         while (true)
         {
             var result = new CallToolResult { IsError = fatal, Content = [new TextContentBlock { Text = ToolText.Cap(text, limit) }] };
-            size = WireLength(result);
-            if (size <= ResultBudget - ViewFloor) return result;
+            if (WireLength(result) <= ResultBudget - ViewFloor) return result;
             limit = Math.Min(limit, text.Length) / 2;
         }
     }

@@ -321,8 +321,12 @@ function createApp(info, options) {
     restyle();
     applyInsets(context.safeAreaInsets);
     applyTouch(context.deviceCapabilities);
+    var previousMode = root.dataset.display;
     applyDisplay();
+    var moved = previousMode && previousMode !== root.dataset.display;
+    if (moved) lastHeight = -1;
     emit("context", context);
+    if (moved) reportSize(); // even a round trip within one ResizeObserver frame needs the inline height again
   }
   /* Height only. The page fills whatever width it is given, and a host applies a width it is told: one measured
      while a scrollbar is showing would narrow the frame a little more each time the page grows. The height is the

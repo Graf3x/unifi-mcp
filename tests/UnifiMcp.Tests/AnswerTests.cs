@@ -23,8 +23,8 @@ public class AnswerTests
         var result = await Answer.RunAsync(_ => Task.CompletedTask, view: caps =>
         {
             capsTried.Add(caps.DeviceTiles);
-            return new { view = "devices", rows = Enumerable.Repeat(new string('d', 2048), caps.DeviceTiles),
-                total = 400, note = $"Showing {caps.DeviceTiles} of 400; ask about one device." };
+            return new ViewPayload(new { view = "devices", rows = Enumerable.Repeat(new string('d', 2048), caps.DeviceTiles),
+                total = 400, note = $"Showing {caps.DeviceTiles} of 400; ask about one device." }, "The view holds fewer rows. Ask about one device.");
         }, onFatal: why => new SampleView("message", Message: why));
 
         Assert.Equal([150, 75, 37], capsTried);
@@ -44,15 +44,15 @@ public class AnswerTests
         var r = await Answer.RunAsync(_ => Task.CompletedTask, view: caps =>
         {
             capsTried.Add(caps.DeviceTiles);
-            return new SampleView("devices", Detail: new string('x', 100_000));
+            return new ViewPayload(new SampleView("devices", Detail: new string('x', 100_000)));
         }, onFatal: why => new SampleView("message", Message: why));
-        Assert.Equal(10, capsTried.Last());
+        Assert.Equal([150, 75], capsTried); // the rebuilt payload is identical
         Assert.Equal("message", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
         Assert.InRange(WireLength(r), 1, 120_000);
     }
 
     [Theory]
-    [InlineData(78_000, true)]
+    [InlineData(79_500, true)]
     [InlineData(80_000, false)]
     public async Task The_budget_counts_the_text(int viewSize, bool fits)
     {
@@ -64,6 +64,24 @@ public class AnswerTests
         }, onFatal: why => new SampleView("message", Message: why));
         Assert.Equal(fits ? "devices" : "message", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
         Assert.InRange(WireLength(r), 1, 120_000);
+    }
+
+    [Fact]
+    public async Task View_notes_are_display_copy_and_the_wire_budget_counts_escaped_text()
+    {
+        async Task<CallToolResult> Build(int specials) => await Answer.RunAsync(a =>
+        {
+            a.Write(new string('<', specials) + new string('x', 40_000 - specials));
+            a.View = new { view = "device", detail = new string('x', 70_000), note = "Display only" };
+            return Task.CompletedTask;
+        }, onFatal: why => new SampleView("message", Message: why));
+
+        var fits = await Build(0);
+        Assert.DoesNotContain("Display only", Text(fits));
+        var escaped = await Build(3_000);
+        Assert.Equal("message", (string?)escaped.Meta![ViewResources.ViewMetaKey]!["view"]);
+        Assert.DoesNotContain("Partial answer", Text(escaped));
+        Assert.InRange(WireLength(escaped), 1, Answer.ResultBudget);
     }
 
     [Fact]

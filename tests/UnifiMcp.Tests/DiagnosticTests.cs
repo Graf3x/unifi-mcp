@@ -612,9 +612,26 @@ public class DiagnosticTests
             Assert.All(rows.EnumerateArray(), row => Assert.EndsWith("…", Assert.IsType<string>(row.GetProperty("name").GetString())));
             Assert.Equal(64, rows[0].GetProperty("name").GetString()!.Length);
             var note = v.GetProperty("note").GetString();
-            Assert.Contains($"Showing {rows.GetArrayLength()} of 400", note);
-            Assert.Contains(note!, ((TextContentBlock)r.Content[0]).Text);
+            Assert.Contains($"This view has {rows.GetArrayLength()} of", note);
+            var text = ((TextContentBlock)r.Content[0]).Text;
+            Assert.Contains($"view has {rows.GetArrayLength()} of", text);
+            Assert.DoesNotContain("Partial answer", text);
+            Assert.Contains("Switch 000 " + new string('<', 64), text);
         }
+    }
+
+    [Fact]
+    public async Task A_list_smaller_than_the_starting_cap_can_still_shrink_to_fit()
+    {
+        await using var h = await StartAsync();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(Enumerable.Range(0, 60).Select(i => JsonSerializer.Serialize(new
+        {
+            name = $"Switch {i}", model = new string('x', 1800), state = 1,
+        })).ToArray()));
+        var view = await ViewAsync(h);
+        Assert.Equal("devices", view.GetProperty("view").GetString());
+        Assert.Equal(60, view.GetProperty("total").GetInt32());
+        Assert.InRange(view.GetProperty("devices").GetArrayLength(), 10, 59);
     }
 
     [Theory]
@@ -630,6 +647,7 @@ public class DiagnosticTests
         if (port != null) args["port"] = port;
         var query = (await ViewAsync(h, args)).GetProperty("query");
         args["siteId"] = Harness.SiteId;
+        if (device is null) args.Remove("port");
         Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(args), query));
     }
 
@@ -648,12 +666,74 @@ public class DiagnosticTests
     [Theory]
     [InlineData("core", "Port 97 is not on Core Switch.")]
     [InlineData(null, "ignored")]
+    [InlineData("toaster", "Port 97 was ignored")]
+    [InlineData("AP", "Port 97 will open")]
     public async Task Device_diagnostics_explains_an_unavailable_port(string? device, string explanation)
     {
         await using var h = await StartAsync();
         var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = device, ["port"] = 97 });
         Assert.False(ViewOf(r).TryGetProperty("port", out _));
         Assert.Contains(explanation, ((TextContentBlock)r.Content[0]).Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData(2.5)]
+    [InlineData(1e12)]
+    public async Task Invalid_port_arguments_explain_the_expected_integer(object port)
+    {
+        await using var h = await StartAsync();
+        var (text, error) = await h.CallAsync("device_diagnostics_faq", new() { ["device"] = "core", ["port"] = port });
+        Assert.True(error);
+        Assert.Contains("port must be a whole number", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("device")]
+    [InlineData("siteId")]
+    public async Task An_oversized_argument_returns_a_small_message_before_any_reads(string key)
+    {
+        await using var h = await StartAsync();
+        var before = h.Unifi.Requests.Count;
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { [key] = new string('界', 20_000) });
+        Assert.True(r.IsError);
+        var view = ViewOf(r);
+        Assert.Equal("message", view.GetProperty("view").GetString());
+        Assert.Contains(key, view.GetProperty("message").GetString());
+        Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ViewFloor);
+        Assert.Equal(before, h.Unifi.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_dense_switch_keeps_every_port_and_shortens_only_the_view_copy()
+    {
+        await using var h = await StartAsync();
+        var name = new string('界', 64) + "尾";
+        const string mac = "aa:00:00:00:00:03";
+        var ports = Enumerable.Range(1, 48).Select(i => new { port_idx = i, up = true, full_duplex = true, name = i == 1 ? "Port 1" : name });
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(JsonSerializer.Serialize(new { name, mac, state = 1, port_table = ports })));
+        var clients = Enumerable.Range(0, 240).Select(i => JsonSerializer.Serialize(new
+        {
+            name = name + i, mac = $"cc:00:00:00:00:{i:x2}", is_wired = true, sw_mac = mac, sw_port = 1 + i / 5,
+        })).ToArray();
+        h.Unifi.Route("GET", $"{Classic}/stat/sta", Ok(clients));
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = mac, ["port"] = 1 });
+        var v = ViewOf(r);
+        Assert.Equal("device", v.GetProperty("view").GetString());
+        var rows = v.GetProperty("device").GetProperty("ports");
+        Assert.Equal(48, rows.GetArrayLength());
+        Assert.All(rows.EnumerateArray(), p =>
+        {
+            Assert.Equal(5, p.GetProperty("connectedCount").GetInt32());
+            Assert.InRange(p.GetProperty("connected").GetArrayLength(), 1, 2);
+        });
+        var text = ((TextContentBlock)r.Content[0]).Text;
+        Assert.Contains("## " + name, text);
+        Assert.Contains("| 2 | " + name + " |", text);
+        Assert.Contains(name + "4", text);
+        Assert.DoesNotContain("Port 1 · Port 1", text);
+        Assert.Equal(64, rows[1].GetProperty("name").GetString()!.Length);
+        Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
     }
 
     [Theory]
@@ -695,7 +775,7 @@ public class DiagnosticTests
         await using var h = await StartAsync();
         var none = await ViewAsync(h, new() { ["device"] = "toaster" });
         Assert.Equal("message", none.GetProperty("view").GetString());
-        Assert.Contains("No device matches 'toaster'", none.GetProperty("message").GetString());
+        Assert.Equal("No device matches 'toaster'.", none.GetProperty("message").GetString());
         Assert.False(none.TryGetProperty("candidates", out _));
         var two = await ViewAsync(h, new() { ["device"] = "AP" });
         Assert.Equal("message", two.GetProperty("view").GetString());
@@ -729,7 +809,7 @@ public class DiagnosticTests
 
         var unresolved = await ViewAsync(h, new() { ["siteId"] = "Missing office", ["port"] = 3 }, isError: true);
         Assert.Equal("Missing office", unresolved.GetProperty("siteId").GetString());
-        Assert.Equal(3, unresolved.GetProperty("query").GetProperty("port").GetInt32());
+        Assert.False(unresolved.GetProperty("query").TryGetProperty("port", out _));
         Assert.Equal("Missing office", unresolved.GetProperty("query").GetProperty("siteId").GetString());
     }
 

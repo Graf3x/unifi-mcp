@@ -236,7 +236,6 @@ window.ViewHost = (function () {
         box = inlineBox(s);
       }
       shown = mode;
-      frame.scrolling = mode === "inline" ? "no" : "auto";
       send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { displayMode: mode, containerDimensions: box } });
     }
     /* The context the handshake carries. settings().context, when a scenario gives one, goes over the rest. */
@@ -258,9 +257,6 @@ window.ViewHost = (function () {
       }
       Object.keys(s.context || {}).forEach(function (k) { c[k] = s.context[k]; });
       shown = c.displayMode === "fullscreen" ? "fullscreen" : "inline";
-      // Inline the host takes the reported height, or clips at its cap. A native scrollbar would also change
-      // the card's width during that resize and invalidate the height it just reported.
-      frame.scrolling = shown === "inline" ? "no" : "auto";
       return c;
     }
     function capabilities(flags) {
@@ -363,7 +359,10 @@ window.ViewHost = (function () {
       display: display,
       themeChanged: function (theme) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: theme } }); },
       /* host-context-changed with these fields only, as a host sends it: the fields that changed. */
-      contextChanged: function (changed) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: changed }); },
+      contextChanged: function (changed) {
+        if (changed.displayMode) shown = changed.displayMode;
+        send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: changed });
+      },
       /* The held result (inputonly), or another one: the sample named, else the current. */
       sendResult: sendResult,
       /* tool-cancelled, with the reason when one is given. */

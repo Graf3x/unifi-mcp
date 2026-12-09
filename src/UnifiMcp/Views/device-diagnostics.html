@@ -115,7 +115,7 @@
   .facts dt { color: var(--muted); }
   .facts dd { margin: 0; overflow-wrap: anywhere; }
   .small { margin-top: 6px; color: var(--muted); font-size: 12.5px; }
-  .note { margin-top: 6px; overflow-wrap: anywhere; }
+  .note { margin-bottom: 10px; margin-top: 6px; overflow-wrap: anywhere; }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   /* The one live region. It is always in the page, empty when there is nothing to say, so a change to it is read out. */
   #status { margin-top: 10px; color: var(--orange); overflow-wrap: anywhere; }
@@ -133,6 +133,7 @@
      inside #app, with the notice above it and the status line below it staying in sight. With neither, and always in
      the conversation, none of this applies: the page is as tall as its content, and the host is told that height.
      #app's padding keeps a focus ring at its edge from being cut off by the scrolling box. */
+  html:not([data-fill]) { overflow: hidden; }
   html[data-fill="1"], html[data-fill="1"] body { height: 100%; }
   html[data-fill="most"] body { max-height: var(--most-height); }
   html[data-fill] body { display: flex; flex-direction: column; overflow: hidden; }
@@ -514,6 +515,7 @@
     var model = state.model;
     var args = Object.assign({}, model.query, { device: mac });
     if (Number.isInteger(port)) args.port = port;
+    else delete args.port;
     if (button) button.disabled = true;
     setStatus("");
     return app.callTool(TOOL, args).then(function (result) {
@@ -545,7 +547,7 @@
 
   /* A tile opens its device when the host serves tool calls and the device has a valid MAC (D9: an action whose target
      cannot be identified is not drawn); otherwise it is only a card. The screen says why when the host is the reason. */
-  function tile(name, lines, chips, mac) {
+  function tile(name, lines, chips, mac, port) {
     var live = app.canCallTools() && isMac(mac);
     var button = el(live ? "button" : "div", "tile");
     if (live) button.type = "button";
@@ -557,7 +559,7 @@
       button.appendChild(row);
     }
     if (live) {
-      button.addEventListener("click", function () { open(mac, button, ++navigation, true); });
+      button.addEventListener("click", function () { open(mac, button, ++navigation, true, port); });
       madeTiles.push({ mac: mac, button: button });
     }
     return button;
@@ -590,7 +592,7 @@
      dozen looks whatever the length, and the ones left out are still the first of spare, in the order shown. (Tiles
      of unequal height in several columns can let a smaller count fit as well; the count found always fits, and one
      tile fewer left out does not.) */
-  function tilesFoot(grid, spare) {
+  function tilesFoot(grid, spare, available) {
     var foot = el("div", "foot"), total = grid.childNodes.length;
     if (canFull()) {
       lowFull = { foot: foot, button: fullButton(OPEN_FULL) };
@@ -598,7 +600,7 @@
       root.appendChild(foot);
     }
     if (!state.allDevices && total > 1 && tooTall()) {
-      var more = el("button", "action more", "Show all " + total + " devices");
+      var more = el("button", "action more", "Show all " + total + (Number.isInteger(available) && available > total ? " (of " + available + ")" : " devices"));
       more.type = "button";
       more.addEventListener("click", function () {
         state.allDevices = true;
@@ -639,7 +641,7 @@
     // Under a cap the devices with nothing to report go first, from the end; then the others, from the end.
     function calm(d) { return d.online && !d.updateTo && list(d.issues).length === 0; }
     var order = tiles.filter(function (t, i) { return calm(devices[i]); }).reverse().concat(tiles.filter(function (t, i) { return !calm(devices[i]); }).reverse());
-    tilesFoot(grid, order);
+    tilesFoot(grid, order, model.total);
   }
 
   function renderMessage(model) {
@@ -650,11 +652,11 @@
     var candidates = list(model.candidates);
     if (candidates.length > 0) {
       var grid = el("div", "tiles");
-      var tiles = candidates.map(function (c) { return grid.appendChild(tile(c.name, [el("span", "line", c.ip || ""), el("span", "line", c.mac || "")], [], c.mac)); });
+      var tiles = candidates.map(function (c) { return grid.appendChild(tile(c.name, [el("span", "line", c.ip || ""), el("span", "line", c.mac || "")], [], c.mac, model.query && model.query.port)); });
       if (!app.canCallTools()) nodes.push(el("p", "cant", CANT_FETCH));
       nodes.push(grid);
       replace(nodes);
-      return tilesFoot(grid, tiles.reverse());
+      return tilesFoot(grid, tiles.reverse(), model.total);
     }
     replace(nodes);
   }
@@ -754,7 +756,7 @@
       ? "It is linked at " + (known(port.speedMbps) ? port.speedMbps : "?") + " Mb " + (port.duplex || "?") + " duplex" +
         (known(port.maxSpeedMbps) ? ", port maximum " + port.maxSpeedMbps + " Mb" : "")
       : "It has no link at the moment";
-    return "Why is port " + port.index + " (\"" + oneLine(port.name) + "\") on " + oneLine(device.name) + " (" + device.mac + ") on site " + state.model.siteId + " flagged " +
+    return "Why is port " + port.index + " (\"" + oneLine(port.name) + "\") on " + oneLine(device.name) + " (" + device.mac + (state.model.siteId ? ", site " + state.model.siteId : "") + ") flagged " +
       list(port.flags).join(", ") + "? " + link + ", with " + (port.rxErrors || 0) + " receive errors, " + (port.txErrors || 0) + " send errors, " +
       (port.drops || 0) + " drops and " + (port.linkDowns || 0) + " link downs since the device restarted. What is the likely cause?";
   }
@@ -783,10 +785,10 @@
     facts.appendChild(el("dd", "", value));
   }
 
-  function renderPanel(panel, device, port) {
+  function renderPanel(panel, device, port, missing) {
     panel.textContent = "";
     if (!port) {
-      panel.appendChild(el("p", "muted", "Pick a port to see its details."));
+      panel.appendChild(el("p", "muted", (missing ? "Port " + state.model.query.port + " is not on this device. " : "") + "Pick a port to see its details."));
       return;
     }
     var named = port.name && port.name !== "Port " + port.index; // the console's default name says nothing new
@@ -807,7 +809,7 @@
     if (port.note) panel.appendChild(el("p", "note", port.note));
 
     var buttons = el("div", "buttons");
-    var canAsk = app.canMessage() && isSite(state.model.siteId);
+    var canAsk = app.canMessage() && (state.model.siteId == null || isSite(state.model.siteId));
     if (canAsk && list(port.flags).length > 0 && isMac(device.mac)) { // the question names the device by its MAC
       var why = el("button", "action", "Ask Claude why");
       why.type = "button";
@@ -822,7 +824,7 @@
       trace.type = "button";
       updateAction(trace);
       trace.addEventListener("click", function () {
-        if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + " on site " + state.model.siteId + ".");
+        if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + (state.model.siteId ? " on site " + state.model.siteId : "") + ".");
       });
       buttons.appendChild(trace);
     }
@@ -842,10 +844,12 @@
   function renderDevice(model, announce, fit) {
     var device = model.device, ports = list(device.ports);
     var bar = deviceHeader(model), nodes = [bar];
+    var missing = model.query && Number.isInteger(model.query.port) && !Number.isInteger(model.port);
     fit = fit || 0;
     if (ports.length === 0) {
       state.selectedPort = null;
       if (canFull()) bar.appendChild(fullButton(FULL));
+      if (missing) nodes.push(el("p", "panel", "Port " + model.query.port + " is not on this device."));
       replace(nodes);
       cutNote();
       if (announce) tellModel(device, null);
@@ -869,9 +873,10 @@
         // In the list the details open under the row they belong to, however long the list is.
         if (rows && entry.port === port) rows.insertBefore(panel, entry.button.nextSibling);
       });
-      if (rows && !port && panel.parentNode) panel.parentNode.removeChild(panel); // nothing picked: the rows speak for themselves
-      redrawPanel = function () { renderPanel(panel, device, port); };
-      renderPanel(panel, device, port);
+      if (rows && !port && missing) rows.prepend(panel);
+      else if (rows && !port && panel.parentNode) panel.parentNode.removeChild(panel); // nothing picked: the rows speak for themselves
+      redrawPanel = function () { renderPanel(panel, device, port, missing); };
+      renderPanel(panel, device, port, missing);
       if (announce) tellModel(device, port);
     }
     /* A port's button: its shape on the faceplate, or its row in the list, where the number carries the look, the PoE
@@ -986,7 +991,6 @@
     /* Keep the port that was selected; else the first fault; else the first slow port; else none. Under a cap that the
        screen passes, the page's own pick is the first thing to go. */
     function first(kind) { return ports.filter(function (p) { return p.look === kind; })[0]; }
-    var missing = model.query && Number.isInteger(model.query.port) && !Number.isInteger(model.port);
     var chosen = ports.filter(function (p) { return p.index === kept; })[0] || (fit > 0 || missing ? null : first("fault") || first("slow") || null);
     if (cap() !== null && fit < (compact ? 6 : collapsed ? 5 : 1)) {
       select(chosen, false); // drawn to be measured: nothing is told yet
@@ -1025,6 +1029,10 @@
     electing = false;
     if (superseded) updateNotice(); // the subject or device name may change while the copy still yields
     draw(model, announce);
+    if (Number.isInteger(model.port) && document.documentElement.hasAttribute("data-fill")) {
+      var requested = root.querySelector('button.port[aria-pressed="true"]');
+      if (requested) requested.scrollIntoView({ block: "nearest" });
+    }
   }
 
   function showText(text) {

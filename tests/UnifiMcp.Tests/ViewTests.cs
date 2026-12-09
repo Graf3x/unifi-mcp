@@ -363,7 +363,7 @@ public class ViewTests
     {
         var html = ViewResources.Embedded(DevicePage);
         Assert.Equal(2, Count(html, "if (token !== navigation) return ")); // the answer and the refusal
-        Assert.Contains("open(mac, button, ++navigation, true)", html); // a tile
+        Assert.Contains("open(mac, button, ++navigation, true, port)", html); // a tile
         Assert.Contains("open(d.mac, null, navigation, false, state.picked ? state.selectedPort : null)", html); // Refresh
         Assert.Equal(5, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result, cancel, teardown
         Assert.Contains("app.onCancelled(function (cancel) {\n    navigation++;", html.ReplaceLineEndings("\n"));
@@ -466,7 +466,7 @@ public class ViewTests
     // and a device the host delivered never announces, with ports or without. A device's MAC goes to the model only
     // when it is one (D9), and nothing that needs it (opening, Refresh, the question) is drawn without one.
     [Theory]
-    [InlineData("open(mac, button, ++navigation, true)")] [InlineData("if (announce) tellModel(device, null);")]
+    [InlineData("open(mac, button, ++navigation, true, port)")] [InlineData("if (announce) tellModel(device, null);")]
     [InlineData("select(chosen, announce);")] [InlineData("if (model) show(model, false);")]
     [InlineData("(isMac(device.mac) ? \" (\" + device.mac + \")\" : \"\")")] [InlineData("var live = app.canCallTools() && isMac(mac);")]
     [InlineData("if (!isMac(d.mac)) return bar;")] [InlineData("list(port.flags).length > 0 && isMac(device.mac)")]

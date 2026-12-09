@@ -369,6 +369,7 @@ written agreement, quoted here with its date.*
 | Item | Outcome | Date |
 |---|---|---|
 | Each new view in light and dark, inline and full screen | | |
+| A capped inline card on Windows desktop fits without a scrollbar | | |
 | A large view still hydrates (budget D5) | | |
 | CSV export, and the copy fallback where downloads are missing | | |
 | Log paging across more than 10 s keeps one window | | |

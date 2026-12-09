@@ -12,10 +12,21 @@ namespace UnifiMcp;
 // them, so the two never disagree.
 public sealed partial class DiagnosticTools
 {
+    // The SDK binds int? before entering the tool and hides conversion errors behind a generic invocation error.
+    internal static McpRequestHandler<CallToolRequestParams, CallToolResult> ValidatePort(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
+        (request, ct) =>
+        {
+            if (request.Params is { Name: "device_diagnostics_faq", Arguments: { } args } && args.TryGetValue("port", out var value)
+                && value.ValueKind != JsonValueKind.Null && !(value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
+                && !(value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
+                return ValueTask.FromResult(ToolText.Error("Port must be a whole number from the device's Ports table, for example 5."));
+            return next(request, ct);
+        };
+
     [McpServerTool(Name = "device_diagnostics_faq", Title = "Device diagnostics", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] Hardware health of UniFi devices. Without a device: every gateway, switch and AP with state, uptime, CPU, memory, temperature, firmware updates and flagged ports. "
                  + "With a device (name, IP or MAC): its CPU, memory, temperatures, fan, PoE budget, uplink and storage, plus every active port with what is connected to it, speed, duplex, PoE draw, "
-                 + "errors, drops, link-down count and STP state, with bad ports flagged. Use for 'is this switch dropping packets' or 'which port is flapping'.")]
+                 + "errors, drops, link-down count and STP state, with bad ports flagged. Use for 'is this switch dropping packets', 'which port is flapping' or 'what is on port 5 of the core switch'.")]
     [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.DeviceDiagnosticsUri + "\"}")]
     // An entry point: Claude can open the view from Claude's Artifacts page, in a new conversation, with no arguments.
     // Every input is optional.
@@ -23,15 +34,21 @@ public sealed partial class DiagnosticTools
     public Task<CallToolResult> DeviceDiagnostics(
         [Description("Device name (partial match), IP address or MAC address; when no name matches, a model or type such as 'udm' or 'USW'. Omit for a summary of every device.")] string? device = null,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        [Description("Port number to open the device's details on. Needs device.")] int? port = null,
+        [Description("Whole port number from the device's Ports table. Adds that port's details to the answer and opens the view on it. Ignored without a device.")] int? port = null,
         CancellationToken ct = default)
     {
         var stamp = ViewResources.Stamp(time);
-        var query = new DiagnosticsQuery(siteId, device, port);
+        var query = new DiagnosticsQuery(siteId, device, string.IsNullOrWhiteSpace(device) ? null : port);
         DiagnosticsView Screen(string kind) => new(kind, query.SiteId, stamp.BuiltAt, stamp.Seq, query);
-        Func<ViewCaps, DiagnosticsView>? build = null;
+        Func<ViewCaps, ViewPayload>? build = null;
         return Answer.RunAsync(async a =>
         {
+            const int maxArgument = 200;
+            if (device?.Length > maxArgument || siteId?.Length > maxArgument)
+            {
+                query = new DiagnosticsQuery(null, null, null);
+                throw new UnifiError($"The {(device?.Length > maxArgument ? "device" : "siteId")} argument must be at most {maxArgument} characters.");
+            }
             var site = await reads.SiteAsync(siteId, ct);
             query = query with { SiteId = site.Id };
             var devices = await site.DevicesAsync(ct);
@@ -48,10 +65,14 @@ public sealed partial class DiagnosticTools
                         string.Join(", ", t.Issues),
                     })));
                 a.Line("Call again with device set to one name for its ports, PoE and uplink.");
-                build = caps => Screen("devices") with
+                build = caps =>
                 {
-                    Devices = tiles.Take(caps.DeviceTiles).ToArray(), Total = tiles.Count,
-                    Note = Narrow(caps.DeviceTiles, tiles.Count),
+                    var visible = tiles.Take(caps.DeviceTiles).Select(t => t with
+                    {
+                        Name = ViewText.Clip(t.Name, ViewText.Name), Issues = t.Issues.Select(issue => ViewText.Clip(issue, ViewText.Note)).ToArray(),
+                    }).ToArray();
+                    var note = visible.Length < tiles.Count ? $"This view has {visible.Length} of the site's {tiles.Count} devices, those not online first. Ask about one device for details." : null;
+                    return new ViewPayload(Screen("devices") with { Devices = visible, Total = tiles.Count, Note = note }, note, caps with { DeviceTiles = visible.Length });
                 };
                 return;
             }
@@ -59,20 +80,24 @@ public sealed partial class DiagnosticTools
             var found = DeviceReading.Find(devices, device);
             if (found.Count == 0)
             {
-                var none = $"No device matches '{device}'. Devices: {string.Join(", ", devices.Select(d => Text(d, "name")))}.";
+                var none = $"No device matches '{device}'.";
                 a.Line(none);
-                build = _ => Screen("message") with { Message = ViewText.Clip(none, ViewText.Note) };
+                if (port.HasValue) a.Line($"Port {port} was ignored because no device matched.");
+                a.Line($"Devices: {string.Join(", ", devices.Select(d => Text(d, "name")))}.");
+                build = _ => new ViewPayload(Screen("message") with { Message = none });
                 return;
             }
             if (found.Count > 1)
             {
                 var several = $"'{device}' matches {found.Count} devices; use the IP or MAC";
-                a.Line($"{several}:\n" + Answer.Table(["Name", "IP", "MAC"], found.Select(d => new[] { Text(d, "name"), Text(d, "ip"), Text(d, "mac") })));
-                build = caps => Screen("message") with
+                a.Line(several + ".");
+                if (port.HasValue) a.Line($"Port {port} will open if the device you choose has it.");
+                a.Line(Answer.Table(["Name", "IP", "MAC"], found.Select(d => new[] { Text(d, "name"), Text(d, "ip"), Text(d, "mac") })));
+                build = caps =>
                 {
-                    Message = ViewText.Clip(several + ".", ViewText.Note),
-                    Candidates = found.Take(caps.Candidates).Select(d => new Candidate(ViewText.Clip(Text(d, "name"), ViewText.Name), Text(d, "ip"), Text(d, "mac"))).ToArray(),
-                    Total = found.Count, Note = Narrow(caps.Candidates, found.Count),
+                    var candidates = found.Take(caps.Candidates).Select(d => new Candidate(ViewText.Clip(Text(d, "name"), ViewText.Name), Text(d, "ip"), Text(d, "mac"))).ToArray();
+                    var note = candidates.Length < found.Count ? $"This view has {candidates.Length} of {found.Count} matching devices." : null;
+                    return new ViewPayload(Screen("message") with { Message = several + ".", Candidates = candidates, Total = found.Count, Note = note }, note, caps with { Candidates = candidates.Length });
                 };
                 return;
             }
@@ -90,7 +115,10 @@ public sealed partial class DiagnosticTools
             var selected = d.Ports.FirstOrDefault(p => p.Index == port);
             if (port.HasValue && selected is null) a.Line($"Port {port} is not on {d.Name}.");
             DetailText(a, d, selected);
-            build = _ => Screen("device") with { Device = d, Port = selected?.Index };
+            var mostConnected = d.Ports.Select(p => p.Connected.Count).DefaultIfEmpty().Max();
+            build = caps => new ViewPayload(Screen("device") with { Device = ForView(d, caps), Port = selected?.Index },
+                mostConnected > caps.ConnectedPerPort ? $"The view lists up to {caps.ConnectedPerPort} connected names per port." : null,
+                caps with { ConnectedPerPort = Math.Min(mostConnected, caps.ConnectedPerPort) });
         }, view: caps => build?.Invoke(caps), onFatal: message => Screen("message") with { Message = ViewText.Clip(message, ViewText.Note) });
     }
 
@@ -119,7 +147,8 @@ public sealed partial class DiagnosticTools
 
         if (selected is { } p)
         {
-            a.Line($"## Port {p.Index} · {p.Name}");
+            var title = $"Port {p.Index}";
+            a.Line($"## {title}" + (p.Name.Length > 0 && p.Name != title ? $" · {p.Name}" : ""));
             a.Line($"- Link: {p.State}" + (p.SpeedMbps is { } speed ? $", {DeviceReading.SpeedLabel(speed)}, {p.Duplex} duplex" : "")
                 + (p.MaxSpeedMbps is { } max ? $" (port can do {DeviceReading.SpeedLabel(max)})." : "."));
             a.Line($"- Connected: {(p.ConnectedCount == 0 ? "nothing seen" : ConnectedCell(p))}.");
@@ -158,6 +187,16 @@ public sealed partial class DiagnosticTools
     private static string ConnectedCell(PortView port) =>
         string.Join(", ", port.Connected.Select(c => c.Name)) + (port.ConnectedCount > port.Connected.Count ? $" +{port.ConnectedCount - port.Connected.Count} more" : "");
 
-    private static string? Narrow(int cap, int total) =>
-        cap < total ? $"Showing {cap} of {total}; ask about one device by IP or MAC to see its details." : null;
+    private static DeviceDetail ForView(DeviceDetail d, ViewCaps caps) => d with
+    {
+        Name = ViewText.Clip(d.Name, ViewText.Name),
+        Uplink = d.Uplink is { } u ? u with { DeviceName = ViewText.Clip(u.DeviceName, ViewText.Name), Interface = ViewText.Clip(u.Interface, ViewText.Name) } : null,
+        Sensors = d.Sensors.Select(s => s with { Name = ViewText.Clip(s.Name, ViewText.Name) }).ToArray(),
+        Storage = d.Storage.Select(s => s with { Name = ViewText.Clip(s.Name, ViewText.Name) }).ToArray(),
+        Ports = d.Ports.Select(p => p with
+        {
+            Name = ViewText.Clip(p.Name, ViewText.Name), Note = ViewText.Clip(p.Note, ViewText.Note),
+            Connected = p.Connected.Take(caps.ConnectedPerPort).Select(c => c with { Name = ViewText.Clip(c.Name, ViewText.Name) }).ToArray(),
+        }).ToArray(),
+    };
 }

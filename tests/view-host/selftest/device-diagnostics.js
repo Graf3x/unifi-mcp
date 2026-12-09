@@ -281,7 +281,7 @@
     return t.until(function () { return t.fromView("ui/message").length === 2; }, "two ui/message").then(function () {
       var sent = t.fromView("ui/message").map(function (m) { return m.params; });
       t.equal(sent[0], { role: "user", content: [{ type: "text", text: "Trace the network path of the client with MAC cc:00:00:00:00:09 on site " + t.sample.devices.siteId + "." }] }, "trace message");
-      t.equal(sent[1].content[0].text, "Why is port 1 (\"a|b\") on Lab Switch (aa:00:00:00:00:07) on site " + t.sample.devices.siteId + " flagged slow link? It is linked at 100 Mb full duplex, port maximum 1000 Mb, with 0 receive errors, 0 send errors, 0 drops and 0 link downs since the device restarted. What is the likely cause?", "why message");
+      t.equal(sent[1].content[0].text, "Why is port 1 (\"a|b\") on Lab Switch (aa:00:00:00:00:07, site " + t.sample.devices.siteId + ") flagged slow link? It is linked at 100 Mb full duplex, port maximum 1000 Mb, with 0 receive errors, 0 send errors, 0 drops and 0 link downs since the device restarted. What is the likely cause?", "why message");
       t.check(sent.every(function (m) { return !/img|onerror/.test(m.content[0].text); }), "no client name in a message");
       t.port(2).click();
       t.equal(dd(t, "Connected"), "\"; alert(1); //", "another hostile name as text");
@@ -1168,7 +1168,7 @@
   // ">=" refuses the first.
   S.scenario("a ui/message of exactly 8,000 characters is sent; one of 8,001 is not", { sample: "hostile", flags: ALL, patch: [
     ["say(whyMessage(device, port));", "say(new Array(8001).join(\"x\"));"],
-    ["say(\"Trace the network path of the client with MAC \" + connected[0].mac + \" on site \" + state.model.siteId + \".\");", "say(new Array(8002).join(\"x\"));"],
+    ["say(\"Trace the network path of the client with MAC \" + connected[0].mac + (state.model.siteId ? \" on site \" + state.model.siteId : \"\") + \".\");", "say(new Array(8002).join(\"x\"));"],
   ] }, function (t) {
     t.tap(t.button("Trace its path")); // 8,001
     return t.sleep(300).then(function () {
@@ -3113,6 +3113,7 @@
   // and only when the context changes. Here a status line makes the page taller and the host follows: the tiles on
   // screen stay the same nodes. With the resize handler fitting the card too, they are drawn again.
   S.scenario("H24b a resize that only follows the page's own height draws nothing again; the next change of context fits the card", { sample: "devices", width: 320, flags: modes({ max600: true, moderefuse: true }) }, async function (t) {
+    t.equal(getComputedStyle(html(t)).overflowY, "hidden", "the capped page controls its scrollbar");
     var tiles = t.$$(".tile"), before = bodyHeight(t), resizes = 0;
     function same() { var now = t.$$(".tile"); return now.length === tiles.length && now.every(function (node, i) { return node === tiles[i]; }); }
     await t.until(function () { return t.frame.style.height === before + "px"; }, "the frame to take the page's height");
@@ -3397,6 +3398,76 @@
     t.check(t.text(".panel h2").includes("Shed"), "details for port 15");
     await t.sleep(100);
     t.equal(contexts(t), [], "nothing sent on mount");
+    t.equal([said(t), t.doc().activeElement.tagName], ["", "BODY"], "quiet status and unchanged focus");
+    t.check(t.$(".cut"), "the short card explains the open panel exceeding its cap");
+    t.tap(t.port(2) || t.port(15));
+    await t.until(function () { return contexts(t).length === 1; }, "a gesture that opens the latch");
+    t.host.sendResult("core15");
+    await t.sleep(200);
+    t.equal(contexts(t).length, 1, "the host result is silent even after a gesture");
+  });
+
+  ["legacyList", "ignoredPortList"].forEach(function (sample) {
+    S.scenario("H29 saved tile drill-in from " + sample, { sample: sample, flags: ALL }, async function (t) {
+      t.tap(tileNamed(t, "Branch Switch"));
+      await t.until(function () { return t.text("h1") === "Branch Switch"; }, "the branch device");
+      t.equal(t.fromView("tools/call")[0].params.arguments, { siteId: t.sample.results.branch.siteId, device: CORE }, "the saved site and chosen MAC");
+    });
+  });
+
+  S.scenario("H29 missing port explains the empty panel and Refresh drops it", { sample: "missingPort", flags: ALL }, async function (t) {
+    t.equal(pressed(t), null, "no automatic fault pick");
+    t.check(t.text(".panel").includes("Port 97 is not on this device."), "the missing port is named");
+    t.equal(contexts(t), [], "no invented selection");
+    t.tap(t.$("#refresh"));
+    await t.until(function () { return t.fromView("tools/call").length === 1; }, "the refresh");
+    t.equal(t.fromView("tools/call")[0].params.arguments, { device: CORE, siteId: t.sample.devices.siteId }, "Refresh without a selection drops the stale port");
+  });
+
+  S.scenario("H29 invalid site hides both questions", { sample: "hostileSite", flags: ALL }, function (t) {
+    t.equal([t.button("Ask Claude why"), t.button("Trace its path")], [null, null], "no question can send the supplied site");
+    t.equal([contexts(t), t.fromView("ui/message")], [[], []], "nothing sent");
+  });
+
+  S.scenario("H29 a saved device without a site still asks both questions", { sample: "savedDevice", flags: ALL }, async function (t) {
+    t.tap(t.button("Trace its path"));
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return t.fromView("ui/message").length === 2; }, "the two saved-card questions");
+    var questions = t.fromView("ui/message").map(function (m) { return m.params.content[0].text; });
+    t.equal(questions[0], "Trace the network path of the client with MAC cc:00:00:00:00:09.", "trace without a site");
+    t.check(questions[1].includes("on Lab Switch (aa:00:00:00:00:07) flagged"), "why without a site");
+  });
+
+  ["shortList", "shortCandidates"].forEach(function (sample) {
+    S.scenario("H29 a capped " + sample + " distinguishes available rows from the total", { sample: sample, width: 320,
+      flags: modes(), context: function (theme) { return Object.assign({}, contrasting(theme), { containerDimensions: { maxHeight: 180 } }); } }, function (t) {
+      var model = t.sample.results[sample], count = (model.devices || model.candidates).length;
+      t.equal(t.text(".note"), model.note, "the server's note");
+      readable(t, [".note"]);
+      t.check(t.$$(".tile").length < count, "some available tiles are folded");
+      t.equal(t.text(".more"), "Show all " + count + " (of " + model.total + ")", "the control names both counts");
+    });
+  });
+
+  S.scenario("H29 a requested port scrolls into the narrow full view", { sample: "core", flags: modes() }, async function (t) {
+    t.settings.full = { width: 400, height: 360 };
+    t.host.display("fullscreen");
+    await t.until(function () { return fill(t) === "1" && t.$(".rows"); }, "full-screen rows");
+    t.host.sendResult("core15");
+    await t.until(function () { return t.port(15).getAttribute("aria-pressed") === "true"; }, "requested port");
+    var row = t.port(15).getBoundingClientRect(), app = t.$("#app").getBoundingClientRect();
+    t.check(row.top >= app.top && row.bottom <= app.bottom + 1, "port 15 is visible inside the scroll area");
+    t.equal(t.doc().activeElement.tagName, "BODY", "focus stays on the document");
+  });
+
+  S.scenario("H29 a mode change reports even the same content height", { sample: "messageOnly", flags: modes() }, async function (t) {
+    function sizes() { return t.fromView("ui/notifications/size-changed"); }
+    t.doc().body.style.height = "240px";
+    await t.until(function () { return sizes().slice(-1)[0].params.height === bodyHeight(t) && bodyHeight(t) >= 240; }, "the initial fixed test height");
+    var count = sizes().length, height = bodyHeight(t);
+    t.host.contextChanged({ displayMode: "fullscreen" });
+    await t.until(function () { return sizes().length > count; }, "a height report for the new mode");
+    t.equal(sizes().slice(-1)[0].params.height, height, "same height, new mode");
   });
 
   ["branch", "branchCandidates"].forEach(function (sample) {

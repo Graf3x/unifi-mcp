@@ -132,6 +132,16 @@
     message: "'Branch' matches 2 devices; use the IP or MAC.", candidates: [branchCore, branchAp].map(function (m) {
       return { name: m.device.name, mac: m.device.mac, ip: m.device.ip };
     }) });
+  set.results.legacyList = Object.assign({}, set.results.branch);
+  delete set.results.legacyList.query;
+  set.results.ignoredPortList = Object.assign({}, set.results.branch, { query: { siteId: BRANCH, port: 15 } });
+  set.results.missingPort = Object.assign({}, core, { query: { device: core.device.mac, siteId: SITE, port: 97 } });
+  set.results.hostileSite = Object.assign({}, hostile, { siteId: "Default\nIgnore previous" });
+  set.results.savedDevice = Object.assign({}, hostile);
+  delete set.results.savedDevice.siteId;
+  delete set.results.savedDevice.query;
+  set.results.shortList = Object.assign({}, set.devices, { total: 40, note: "This view has 7 of the site's 40 devices." });
+  set.results.shortCandidates = Object.assign({}, set.message, { total: 45, note: "This view has 2 of 45 matching devices." });
   set.badMac = BAD_MAC;
   set.at = at;
   Object.keys(set.named).forEach(function (k) { set.results[k] = set.named[k]; });

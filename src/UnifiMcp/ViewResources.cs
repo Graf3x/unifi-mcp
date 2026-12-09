@@ -7,9 +7,9 @@ using ModelContextProtocol.Server;
 namespace UnifiMcp;
 
 /// <summary>List sizes for one attempt to fit a view. Rebuilds use the same facts and make no console reads.</summary>
-internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20)
+internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20, int ConnectedPerPort = 5)
 {
-    public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2));
+    public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2), Math.Max(1, ConnectedPerPort / 2));
 }
 
 internal static class ViewText

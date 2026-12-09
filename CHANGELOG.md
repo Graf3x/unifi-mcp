@@ -23,8 +23,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Device diagnostics keeps text and view data within one 120,000-character result budget. Large lists show a total
-  and how to narrow the request. Drill-ins, refreshes and questions keep the resolved site UUID.
+- Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
+  devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
+  retaining every port and its connection count. The view clips names to 64 characters and notes to 300.
+- Opening or refreshing a device keeps its site. Questions sent to Claude include the resolved site UUID.
+  Questions from older saved cards without a site keep their original wording.
 - Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an
   interactive view.
 - The views' host bridge is one shared file, spliced into each view when it is served.
