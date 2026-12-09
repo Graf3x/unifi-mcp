@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Client network path</title>
+<style>
+  :root { --ground:#0f1318; --surface:#1c232a; --ink:#f2f5f7; --muted:#aeb9c2; --line:#4a5661; --slow:#ffc77a; --fault:#ff9ca8; color-scheme:light dark; }
+  :root[data-theme="light"] { --ground:#f6f8fa; --surface:#fff; --ink:#182028; --muted:#45525e; --line:#afbac4; --slow:#844600; --fault:#a62b42; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--color-text-primary,var(--ink)); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  h1,h2,h3,p,ol { margin:0; }
+  h1 { font-size:1.2rem; } h2,h3 { font-size:1rem; }
+  header,.actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+  header { justify-content:space-between; }
+  .stamp,.connector,.subtle { color:var(--color-text-secondary,var(--muted)); }
+  #app,.stack,#chain,ol { display:grid; gap:8px; min-width:0; }
+  #notice:not(:empty),#status:not(:empty) { padding:.5rem 0; }
+  .card,#detail,.skeleton { padding:.75rem; border:1px solid var(--color-border-primary,var(--line)); border-radius:8px; background:var(--color-background-secondary,var(--surface)); min-width:0; }
+  .skeleton { min-height:38px; }
+  .connector { margin-left:1rem; border-left:2px solid currentColor; padding-left:.65rem; }
+  .look-slow { color:var(--slow); } .look-fault { color:var(--fault); }
+  .summary,.reason { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+  .actions { gap:6px; }
+  button { font:inherit; color:inherit; background:var(--color-background-secondary,var(--surface)); border:1px solid var(--color-border-primary,var(--line));
+    padding:.4em .7em; border-radius:6px; cursor:pointer; max-width:100%; overflow-wrap:anywhere; }
+  button:disabled { cursor:default; opacity:.65; }
+  button:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+  .candidate { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
+  .candidate small { display:block; overflow:hidden; text-overflow:ellipsis; }
+  .older .card,.older .candidate { border-style:dashed; }
+  .card .actions { margin-top:.35rem; }
+  @media (max-width:479px), (any-pointer:coarse) { button { min-width:44px; min-height:44px; } }
+  :root[data-touch="1"] button { min-width:44px; min-height:44px; }
+  @media (min-width:720px) { :root[data-display="fullscreen"] .layout.wide { display:grid; grid-template-columns:minmax(0, 3fr) minmax(0, 2fr); align-items:start; gap:1rem; } }
+  #detail { margin-top:.5rem; }
+  @media (min-width:720px) { #detail { margin-top:0; } }
+</style>
+</head>
+<body>
+<div id="notice" role="status"></div>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META_KEY = "unifi-network/view", CHANNEL = "unifi-network/views/v1";
+  var app = createApp({ name: "unifi-client-path", version: "1" }, { metaKey: META_KEY, channel: CHANNEL, displayModes: ["inline", "fullscreen"] });
+  var root = document.getElementById("app"), notice = document.getElementById("notice"), status = document.getElementById("status");
+  var model = null, context = {}, older = false, expanded = false, selected = -1, detail = "", detailAt = null;
+  var navigation = 0, waiting = null, sending = false;
+
+  function element(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function action(label, click, cls, local) {
+    var b = element("button", label, cls);
+    b.type = "button";
+    if (older && !local) {
+      b.setAttribute("aria-disabled", "true");
+      b.setAttribute("aria-describedby", "notice");
+    }
+    b.addEventListener("click", function (e) { if ((local || !older) && !b.disabled && app.isUserEvent(e)) click(e, b); });
+    return b;
+  }
+  function mac(s) { return typeof s === "string" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }
+  function sameMac(a, b) { return mac(a) && mac(b) && a.toLowerCase().replace(/-/g, ":") === b.toLowerCase().replace(/-/g, ":"); }
+  function identifier(c) { return c && (mac(c.mac) ? c.mac : uuid(c.id) ? c.id : null); }
+  function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id : null; }
+  function subject() {
+    var id = identifier(model && model.client);
+    if (!id || !site()) return null;
+    return "path:" + site().toLowerCase() + "|" + (mac(id) ? id.replace(/-/g, ":") : id).toLowerCase();
+  }
+  function clientWords() {
+    return mac(model.client.mac) ? "the client with MAC " + model.client.mac : "client id " + model.client.id;
+  }
+  function number(n) { return Number.isFinite(n) ? n : "unknown"; }
+  function full() { return context.displayMode === "fullscreen"; }
+  function stamp(iso) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
+    function local(date, fields) {
+      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
+    }
+    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
+      options.month = "short"; options.day = "numeric"; options.year = "numeric";
+    }
+    return "As of " + local(d, options) + (now - d > 600000 ? " (older than 10 minutes)" : "");
+  }
+  function invalidate() { navigation++; sending = false; clearTimeout(waiting); status.textContent = ""; }
+  function show(m) {
+    invalidate();
+    model = m; expanded = false; selected = -1; detail = ""; detailAt = null;
+    root.removeAttribute("aria-busy");
+    app.elect(subject());
+    draw();
+  }
+  function blank(words) {
+    invalidate(); model = null; app.elect(null); root.removeAttribute("aria-busy"); root.textContent = words;
+  }
+  function data(result) { return result && result._meta && result._meta[META_KEY]; }
+  function answerText(result) {
+    var text = result && Array.isArray(result.content) && result.content.find(function (b) { return b.type === "text"; });
+    return text ? text.text : "The answer is in the text of this reply.";
+  }
+  function failure(e) { return e.code === "timeout" ? "No answer in 60 seconds. Try again." : "This host couldn’t fetch the answer. Try again."; }
+  function ask(actions) {
+    var weak = model.weakest, c = model.client;
+    if (!app.canMessage() || !weak || !identifier(c) || !site() || !Number.isSafeInteger(weak.link) || weak.link < 0) return;
+    var h = (model.hops || [])[weak.link - 1], link = weak.link === 0 ? c.link : h && h.uplink;
+    if (!link || !Array.isArray(link.flags)) return;
+    var b = action("Ask Claude why", function () {
+      if (sending) return;
+      var from = navigation;
+      var flags = link.flags.map(function (f) { return token(f, model.tokens && model.tokens.flag); });
+      var duplex = token(link.duplex, model.tokens && model.tokens.duplex);
+      var message = "Why is link " + weak.link + " on the path of " + clientWords() + " on site " + site() + " flagged " + flags.join(", ") + "? " +
+        (link.wireless ? "Its signal is " + number(link.signalDbm) + " dBm." : "Its speed is " + number(link.speedMbps) + " Mb " + duplex +
+          " duplex with " + number(link.rxErrors) + " receive errors and " + number(link.txErrors) + " send errors.");
+      sending = true; b.disabled = true;
+      app.sendMessage(message).then(function () {
+        if (from === navigation) status.textContent = "Sent to Claude.";
+      }, function (e) {
+        if (from === navigation) status.textContent = e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.";
+      }).finally(function () { if (from === navigation) { sending = false; draw(); } });
+    });
+    b.disabled = sending;
+    actions.append(b);
+  }
+  function displayAction(actions) {
+    if (full()) return;
+    if (app.canDisplay("fullscreen")) {
+      actions.append(action("Open full view", function (event, b) {
+        var from = navigation;
+        b.disabled = true;
+        app.requestDisplayMode("fullscreen", event).then(function (r) {
+          if (from === navigation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";
+        }, function () { if (from === navigation) status.textContent = "The host did not open the full view."; })
+          .finally(function () { if (from === navigation) { b.disabled = older; if (!app.canDisplay("fullscreen")) draw(); } });
+      }));
+    } else if ((model.hops || []).length || (model.candidates || []).length > 5) {
+      actions.append(action(expanded ? "Show less" : "Show all", function () { expanded = !expanded; draw(); }));
+    }
+  }
+  function candidates() {
+    root.append(element("p", model.message, "summary"));
+    var rows = model.candidates || [], visible = full() || expanded ? rows : rows.slice(0, 5);
+    visible.forEach(function (c) {
+      var id = identifier(c), name = c.name || c.ip || id || "Unknown client";
+      if (!id || !site() || !app.canCallTools()) { root.append(element("p", name, "candidate")); return; }
+      var button = action(name, function (event, b) {
+        invalidate();
+        var from = navigation, targetSite = site();
+        b.disabled = true;
+        app.callTool("client_path_faq", Object.assign({}, model.query, { client: id })).then(function (r) {
+          if (from !== navigation) return;
+          var m = data(r);
+          if (m && m.siteId === targetSite && m.query && m.query.siteId === targetSite &&
+              (m.view === "message" || (m.view === "path" && m.client && (sameMac(id, m.client.mac) || (uuid(id) && id.toLowerCase() === String(m.client.id).toLowerCase()))))) show(m);
+          else status.textContent = (m && m.message) || "The answer did not identify the selected client.";
+        }, function (e) { if (from === navigation) status.textContent = failure(e); })
+          .finally(function () { if (from === navigation) { b.disabled = older; if (!app.canCallTools()) draw(); } });
+      }, "candidate", true);
+      button.append(element("small", [c.ip, id].filter(Boolean).join(" · "), "subtle"));
+      root.append(button);
+    });
+    var more = (model.total || rows.length) - visible.length;
+    if (more > 0) root.append(element("p", "+" + more + " more", "subtle"));
+  }
+  function describeHop(h) {
+    return [h.model, h.unknown ? "State unknown" : h.online ? "Online" : "Offline", h.inPort ? "port " + h.inPort : null,
+      h.joined ? null : "Link evidence unavailable"].filter(Boolean).join(" · ");
+  }
+  function choose(h, i) {
+    invalidate(); selected = i; detailAt = null; detail = describeHop(h);
+    if (!older && site() && identifier(model.client) && mac(h.mac)) app.updateContext("The user is looking at the path of " + clientWords() +
+      " on site " + site() + " in the client path view, hop " + (i + 1) + " (" + h.mac + ").");
+  }
+  function portFacts(p) {
+    return "Port " + p.index + " · " + p.state + " · " + number(p.speedMbps) + " Mbps " + (p.duplex || "?") + " duplex · " +
+      number(p.rxErrors) + " receive errors · " + number(p.txErrors) + " send errors · " + number(p.drops) + " drops · " +
+      number(p.linkDowns) + " link downs · PoE " + (p.poeW == null ? "off" : number(p.poeW) + " W") + " · " +
+      number(p.connectedCount) + " connected · " + ((p.flags || []).join(", ") || "No flags");
+  }
+  function openPort(h, i) {
+    choose(h, i);
+    var from = navigation, n = h.inPort, targetSite = site();
+    detail = "Reading port " + n + "…"; draw();
+    app.callTool("device_diagnostics_faq", { siteId: targetSite, device: h.mac, port: n }).then(function (r) {
+      if (from !== navigation || !full()) return;
+      var m = data(r);
+      var p = m && m.view === "device" && m.siteId === targetSite && m.port === n && m.device && sameMac(h.mac, m.device.mac) &&
+        Array.isArray(m.device.ports) && m.device.ports.find(function (p) { return p.index === n; });
+      detail = p ? portFacts(p) : (m && m.message) || answerText(r);
+      detailAt = p ? m.builtAt : null;
+      draw();
+    }, function (e) { if (from === navigation) { detail = failure(e); draw(); } });
+  }
+  function chain(c, hops) {
+    var width = context.containerDimensions && context.containerDimensions.width;
+    var layout = element("div", null, Number.isFinite(width) && width > 0 && width < 720 ? "layout" : "layout wide");
+    var list = element("div", null, "stack");
+    list.id = "chain";
+    function card(name, words) {
+      var row = element("section", null, "card");
+      row.append(element("h3", name), element("p", words, "subtle")); list.append(row); return row;
+    }
+    function connector(link, index) {
+      var weak = model.weakest, flagged = weak && weak.link === index, label = link ? link.label : "?";
+      list.append(element("p", flagged ? (weak.look === "slow" ? "~ " : "! ") + label + " · " + weak.reason : label,
+        "connector" + (flagged ? (weak.look === "slow" ? " look-slow" : " look-fault") : "")));
+    }
+    card(c.name, clientLine(c));
+    hops.forEach(function (h, i) {
+      connector(i === 0 ? c.link : hops[i - 1].uplink, i);
+      var row = card(h.name, describeHop(h)), actions = element("div", null, "actions");
+      if (full()) {
+        actions.append(action("Hop " + (i + 1) + " details", function () { choose(h, i); draw(); }, null, true));
+        if (site() && h.joined && mac(h.mac) && Number.isSafeInteger(h.inPort) && h.inPort > 0 && app.canCallTools())
+          actions.append(action("Show port " + h.inPort, function () { openPort(h, i); }));
+        row.append(actions);
+      }
+    });
+    layout.append(list);
+    if (full() && hops.length) {
+      var pane = element("section", null, "card"); pane.id = "detail";
+      pane.append(element("h2", selected < 0 ? "Hop details" : hops[selected].name), element("p", detail || "Choose a hop to see its details."));
+      if (detailAt) pane.append(element("p", stamp(detailAt), "stamp"));
+      layout.append(pane);
+    }
+    root.append(layout);
+  }
+  function clientLine(c) {
+    return [c.connection, c.band, Number.isFinite(c.channel) ? "channel " + c.channel : null, c.link && c.link.label].filter(Boolean).join(" · ");
+  }
+  function draw() {
+    if (!model) return;
+    var focused = root.contains(document.activeElement) && document.activeElement.tagName === "BUTTON" ? document.activeElement.textContent : null;
+    root.replaceChildren();
+    var head = element("header");
+    head.append(element("h1", "Client network path"), element("span", stamp(model.builtAt), "stamp"));
+    root.append(head);
+    var actions = element("div", null, "actions");
+    if (model.view === "message") candidates();
+    else {
+      var c = model.client, hops = model.hops || [];
+      if (full() || expanded) chain(c, hops);
+      else {
+        root.append(element("strong", c.name + " · " + clientLine(c), "summary"));
+        if (hops.length) root.append(element("p", ["Client"].concat(hops.map(function (h) { return h.name; })).join(" → ") + " · " + hops.length + " hops", "summary"));
+      }
+      if (!full() || !model.weakest) root.append(element("p", model.weakest ? model.weakest.reason : "No weak link found", "reason"));
+      ask(actions);
+    }
+    if (model.note) root.append(element("p", model.note, full() ? "subtle" : "summary subtle"));
+    displayAction(actions);
+    if (actions.childNodes.length) root.append(actions);
+    var cap = context.containerDimensions && context.containerDimensions.maxHeight;
+    if (expanded && !full() && Number.isFinite(cap) && cap > 0 && document.body.offsetHeight > cap) {
+      head.after(element("p", "The host may cut this card off below. Ask Claude about one hop to see its details.", "cut subtle"), actions);
+    }
+    if (focused) {
+      var buttons = Array.from(root.querySelectorAll("button"));
+      var next = buttons.find(function (b) { return b.textContent === focused; }) || buttons[0];
+      if (next) next.focus({ preventScroll:true });
+    }
+  }
+  app.onSuperseded(function (value) {
+    older = value;
+    if (value) invalidate();
+    root.classList.toggle("older", value);
+    notice.textContent = value ? "A newer copy of the path for " + model.client.name + " is further down the conversation. This one no longer refreshes or asks Claude." : "";
+    draw();
+  });
+  app.onContext(function (next) {
+    var changedMode = context.displayMode !== next.displayMode;
+    context = next;
+    if (changedMode) { invalidate(); selected = -1; detail = ""; detailAt = null; expanded = false; }
+    draw();
+  });
+  app.onInput(function () {
+    blank(""); root.setAttribute("aria-busy", "true");
+    for (var i = 0; i < 4; i++) root.append(element("div", null, "skeleton"));
+    waiting = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    var m = data(r);
+    if (m && (m.view === "message" || (m.view === "path" && m.client))) show(m);
+    else blank(answerText(r));
+  });
+  app.onCancelled(function (c) { blank("The call was cancelled." + (c.reason ? " " + c.reason : "")); });
+  app.onFailed(function () { blank("This view couldn't connect to Claude. The answer is in the text of this reply."); });
+  app.onTeardown(function () { blank(""); });
+})();
+</script>
+</body>
+</html>

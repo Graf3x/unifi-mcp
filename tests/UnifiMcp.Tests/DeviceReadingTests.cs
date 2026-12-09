@@ -12,6 +12,16 @@ public class DeviceReadingTests
 
     private static List<JsonElement> Js(params string[] json) => json.Select(J).ToList();
 
+    [Theory]
+    [InlineData("", null)] [InlineData(",\"full_duplex\":false", "half")] [InlineData(",\"full_duplex\":true", "full")]
+    public void Up_port_duplex_distinguishes_missing_from_explicit_false(string field, string? duplex)
+    {
+        var d = J("{\"port_table\":[{\"up\":true,\"port_idx\":1" + field + "}]}");
+        var port = Assert.Single(DeviceReading.Detail(d, [], [], new Dictionary<string, PortCapability>()).Ports);
+        Assert.Equal(duplex, port.Duplex);
+        Assert.Equal(duplex == "half", port.Flags.Contains("half duplex"));
+    }
+
     private const string SwitchJson = """
         {"mac":"aa:00:00:00:00:03","type":"usw","model":"US24","name":"Core Switch","state":1,"ip":"192.168.1.2","version":"7.4.1",
          "uptime":172800,"system-stats":{"cpu":"3.0","mem":"55.0"},"general_temperature":61,"has_fan":true,"fan_level":0,

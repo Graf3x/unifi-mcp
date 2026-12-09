@@ -7,6 +7,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `client_path_faq` shows the hops to the gateway, flags the weakest measured link, and opens a switch port’s diagnostics in fullscreen.
+
 - `device_diagnostics_faq` accepts an optional `port` with `device` to open that port and include its details in the text.
 - When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
   device diagnostics view shows a notice and stops refreshing and talking to Claude. Copies of different devices stay

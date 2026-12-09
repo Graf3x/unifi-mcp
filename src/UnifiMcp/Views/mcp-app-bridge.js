@@ -59,6 +59,10 @@ function younger(a, b) {
   return a.tie !== undefined && b.tie !== undefined && a.tie > b.tie;
 }
 
+function token(value, known) {
+  return typeof value === "string" && Array.isArray(known) && known.indexOf(value) >= 0 ? value : "(other)";
+}
+
 function createApp(info, options) {
   "use strict";
   var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
@@ -477,6 +481,7 @@ function createApp(info, options) {
 
   return {
     ready: ready,
+    isUserEvent: own,
     elect: elect,
     onSuperseded: function (fn) { handlers.superseded.push(fn); fn(superseded); },
     onResult: function (fn) { handlers.result.push(fn); },
@@ -529,4 +534,4 @@ function createApp(info, options) {
   };
 }
 /* DOM-free helpers, open to the development host's table cases; later phases add to it. */
-createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger };
+createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token };

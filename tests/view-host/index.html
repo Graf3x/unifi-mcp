@@ -37,7 +37,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label>Theme <select id="theme"><option>dark</option><option>light</option></select></label>
   <label>Width <select id="width"><option>760</option><option>600</option><option>480</option><option>320</option></select></label>
   <label>hostInfo.name <input id="hostName" size="14"></label>
-  <label><input type="checkbox" id="twoCopies"> Two copies (same origin, later copy on Core Switch)</label>
+  <label><input type="checkbox" id="twoCopies"> Two copies (same origin, later copy on <span id="copySubject">Core Switch</span>)</label>
 </fieldset>
 <fieldset id="offers">
   <legend>The host declares (none by default)</legend>
@@ -429,6 +429,7 @@ window.ViewHost = (function () {
   }
   var host = ViewHost.Host(frame, view, settings, line);
   var twoCopies = document.getElementById("twoCopies"), second = null, secondHost = null;
+  document.getElementById("copySubject").textContent = view === "device-diagnostics" ? "Core Switch" : "the selected path";
 
   function load() {
     if (second) { secondHost.dispose(); second.remove(); second = null; secondHost = null; }
@@ -445,7 +446,7 @@ window.ViewHost = (function () {
     ViewHost.readPage(view).then(function (html) {
       host.load(html);
       if (!twoCopies.checked) return;
-      var model = window.SAMPLES[view].at(samples.core, 0);
+      var model = window.SAMPLES[view].at(samples.core || samples[picks.sample.value], 0);
       second = document.createElement("iframe");
       second.title = "Later copy";
       second.setAttribute("sandbox", "allow-scripts allow-same-origin");

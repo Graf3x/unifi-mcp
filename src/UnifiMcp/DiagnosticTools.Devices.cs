@@ -148,7 +148,7 @@ public sealed partial class DiagnosticTools
         {
             var title = $"Port {p.Index}";
             a.Line($"## {title}" + (p.Name.Length > 0 && p.Name != title ? $" · {p.Name}" : ""));
-            a.Line($"- Link: {p.State}" + (p.SpeedMbps is { } speed ? $", {DeviceReading.SpeedLabel(speed)}, {p.Duplex} duplex" : "")
+            a.Line($"- Link: {p.State}" + (p.SpeedMbps is { } speed ? $", {DeviceReading.SpeedLabel(speed)}, {p.Duplex ?? "?"} duplex" : "")
                 + (p.MaxSpeedMbps is { } max ? $" (port can do {DeviceReading.SpeedLabel(max)})." : "."));
             a.Line($"- Connected: {(p.ConnectedCount == 0 ? "nothing seen" : ConnectedCell(p))}.");
             a.Line($"- PoE: {(p.PoeW.HasValue ? Num(p.PoeW) + " W" : "off")}.");

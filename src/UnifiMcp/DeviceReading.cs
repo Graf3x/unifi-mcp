@@ -15,7 +15,11 @@ internal sealed record PortCapability(long? MaxSpeedMbps, string Connector);
 /// </summary>
 internal static class DeviceReading
 {
-    private const string SlowLink = "slow link";
+    internal const string SlowLink = "slow link", Errors = "errors", Flapping = "flapping", HalfDuplex = "half duplex", WeakSignal = "weak signal";
+    internal const int WeakSignalDbm = -75;
+
+    internal static bool? FullDuplex(JsonElement p) => Bool(p, "up")
+        ? Text(p, "full_duplex") switch { "true" => true, "false" => false, _ => null } : null;
 
     private static readonly HashSet<string> Connectors = new(StringComparer.Ordinal) { "RJ45", "SFP", "SFPPLUS", "SFP28", "QSFP28" };
 
@@ -152,7 +156,7 @@ internal static class DeviceReading
         long rx = Long(p, "rx_errors") ?? 0, tx = Long(p, "tx_errors") ?? 0, downs = Long(p, "link_down_count") ?? 0;
         var state = up ? "up" : Bool(p, "enable") ? "down" : "disabled";
         return new((int)(Long(p, "port_idx") ?? 0), Text(p, "name"), state, Look(state, flags), speed, cap.MaxSpeedMbps, cap.Connector,
-            up ? (Bool(p, "full_duplex") ? "full" : "half") : null, Bool(p, "poe_enable") ? Dbl(p, "poe_power") : null, rx, tx,
+            FullDuplex(p) switch { true => "full", false => "half", null => null }, Bool(p, "poe_enable") ? Dbl(p, "poe_power") : null, rx, tx,
             (long)((Dbl(p, "rx_dropped") ?? 0) + (Dbl(p, "tx_dropped") ?? 0)), downs, NullIfEmpty(Text(p, "stp_state")), flags,
             PortNote(flags, speed, cap.MaxSpeedMbps, rx, tx, downs), connected.Take(5).ToList(), connected.Count);
     }
@@ -171,12 +175,12 @@ internal static class DeviceReading
     /// The one place a port's flags are decided. A port at 100 Mb or less is a slow link unless that is all the port can
     /// do (<paramref name="maxSpeedMbps"/>, null when unknown).
     /// </summary>
-    private static List<string> PortFlags(JsonElement p, long? maxSpeedMbps)
+    internal static List<string> PortFlags(JsonElement p, long? maxSpeedMbps)
     {
         var flags = new List<string>();
-        if ((Dbl(p, "rx_errors") ?? 0) + (Dbl(p, "tx_errors") ?? 0) > 0) flags.Add("errors");
-        if ((Dbl(p, "link_down_count") ?? 0) >= 5) flags.Add("flapping");
-        if (Bool(p, "up") && !Bool(p, "full_duplex")) flags.Add("half duplex");
+        if ((Dbl(p, "rx_errors") ?? 0) + (Dbl(p, "tx_errors") ?? 0) > 0) flags.Add(Errors);
+        if ((Dbl(p, "link_down_count") ?? 0) >= 5) flags.Add(Flapping);
+        if (FullDuplex(p) == false) flags.Add(HalfDuplex);
         if (Bool(p, "up") && Dbl(p, "speed") is > 0 and <= 100 && maxSpeedMbps is not <= 100) flags.Add(SlowLink);
         return flags;
     }

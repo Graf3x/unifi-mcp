@@ -13,7 +13,7 @@ namespace UnifiMcp;
 /// protected so one failure is reported and the rest still run. They state plainly what this API version cannot show.
 /// </summary>
 [McpServerToolType]
-public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVersion consoleVersion)
+public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVersion consoleVersion, TimeProvider time)
 {
     /// <summary>
     /// A network from the list; <see cref="Details"/> is null when its details could not be read, so its subnet is unknown.
@@ -112,49 +112,125 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
 
     [McpServerTool(Name = "client_path_faq", Title = "Client network path", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] What path a client takes: finds the client by name, IP or MAC and walks its uplinks device by device to the gateway, then names the switch and port it is plugged into (or its AP, on Wi-Fi).")]
+    [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.ClientPathUri + "\"}")]
     public Task<CallToolResult> ClientPath(
-        [Description("Client name (partial match), IP address or MAC address.")] string client,
+        [Description("Client name (partial match), IP address, MAC address or client UUID.")] string client,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        CancellationToken ct = default) => Answer.RunAsync(async a =>
+        CancellationToken ct = default)
     {
-        var id = (await console.FindSiteAsync(siteId, ct)).Id;
-        var matches = await FindClientsAsync(id, client, ct, a);
-        if (matches.Count != 1) return;
-        var c = matches[0];
-        a.Line($"## Client\n{TextOrNull(c, "name")} ({TextOrNull(c, "type")}), IP {Ip(c) ?? "?"}, MAC {TextOrNull(c, "macAddress") ?? "?"}").Line();
-        if (TextOrNull(c, "uplinkDeviceId") is not { } device)
+        var stamp = ViewResources.Stamp(time);
+        var query = new PathQuery(client, siteId);
+        PathView Screen(string kind) => new(kind, query.SiteId, stamp.BuiltAt, stamp.Seq, query);
+        Func<ViewCaps, ViewPayload>? build = null;
+        return Answer.RunAsync(async a =>
         {
-            a.Line("This client has no uplink device (VPN or Teleport connection).");
-            return;
-        }
+            var resolved = await console.FindSiteAsync(siteId, ct);
+            var id = resolved.Id;
+            query = query with { SiteId = id };
+            var matches = await FindClientsAsync(id, client, ct, a);
+            if (matches.Count != 1)
+            {
+                var message = ClientMatchMessage(client, matches.Count);
+                build = caps =>
+                {
+                    var candidates = matches.Take(caps.Candidates).Select(c => new PathCandidate(ViewText.Clip(Text(c, "name"), ViewText.Name),
+                        ViewText.Clip(Ip(c), ViewText.Name), PathReading.Mac(c, "macAddress"), PathReading.Id(c))).ToList();
+                    var note = candidates.Count < matches.Count ? $"Showing {candidates.Count} of {matches.Count} clients. Ask about one IP or MAC." : null;
+                    return new(Screen("message") with { Message = ViewText.Clip(message, ViewText.Note), Candidates = candidates, Total = matches.Count, Note = note }, note,
+                        caps with { Candidates = candidates.Count });
+                };
+                return;
+            }
 
-        a.Line("## Path to the gateway");
-        var hops = new List<JsonElement>();
-        var seen = new HashSet<string>();
-        for (var next = device; next is not null && seen.Add(next) && hops.Count < 10;)
-        {
-            var hop = await a.Step($"Device {next}", () => console.GetJsonAsync($"/v1/sites/{id}/devices/{next}", ct));
-            if (hop is not { } d) break;
-            hops.Add(d);
-            next = d.TryGetProperty("uplink", out var u) ? TextOrNull(u, "deviceId") : null;
-        }
-        a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP"],
-            hops.Select((d, i) => new[] { (i + 1).ToString(), TextOrNull(d, "name") ?? "?", TextOrNull(d, "model") ?? "?", TextOrNull(d, "state") ?? "?", TextOrNull(d, "ipAddress") ?? "" })));
-        if (await StationAsync(a, siteId, TextOrNull(c, "macAddress"), ct) is { } sta)
-        {
-            a.Line(Text(sta, "is_wired") == "true"
-                ? $"**Which port:** plugged into {Text(sta, "last_uplink_name")} port {Text(sta, "sw_port")} at {Text(sta, "wired_rate_mbps")} Mbps."
-                : $"**Which port:** none, it is on Wi-Fi '{Text(sta, "essid")}' via {Text(sta, "last_uplink_name")} (client_diagnostics_faq shows its signal).");
-            return;
-        }
-        a.Line("**Which port:** the console did not report the switch port for this client, only the device it uplinks through.");
-        if (hops.Count > 0 && hops[0].TryGetProperty("interfaces", out var ifs) && ifs.TryGetProperty("ports", out var ports))
-        {
-            a.Line().Line($"Ports that are up on {TextOrNull(hops[0], "name")}:");
-            a.Line(Answer.Table(["Port", "State", "Speed (Mbps)"], ports.EnumerateArray().Where(p => TextOrNull(p, "state") == "UP")
-                .Select(p => new[] { NumberText(p, "idx"), "UP", NumberText(p, "speedMbps") })));
-        }
-    });
+            var c = matches[0];
+            a.Line($"## Client\n{TextOrNull(c, "name")} ({TextOrNull(c, "type")}), IP {Ip(c) ?? "?"}, MAC {TextOrNull(c, "macAddress") ?? "?"}").Line();
+            var next = TextOrNull(c, "uplinkDeviceId");
+            var vpn = Text(c, "type") == "VPN";
+            var path = new List<PathDevice>();
+            string? stopped = null;
+            var station = default(JsonElement);
+            if (vpn || string.IsNullOrWhiteSpace(next))
+            {
+                var note = vpn ? "VPN or Teleport connection: no path through your devices." : "The console reports no uplink device for this client.";
+                a.Line(vpn ? "This client has no uplink device (VPN or Teleport connection)." : note);
+                var endpoint = PathReading.Client(c, station, null);
+                build = _ => new(Screen("path") with { Client = ForPathView(endpoint), Hops = [], Note = note });
+                return;
+            }
+
+            a.Line("## Path to the gateway");
+            List<JsonElement> listed = [], records = [];
+            if (PathReading.Mac(c, "macAddress") is { } mac)
+            {
+                ConsoleSite? site = null;
+                var stations = await a.Step("Console client record", async () =>
+                {
+                    site = reads.ForSite(resolved);
+                    return await site.StationsAsync(ct);
+                });
+                if (stations is not null)
+                {
+                    station = stations.FirstOrDefault(s => PathReading.Mac(s, "mac") is { } local && DeviceReading.SameMac(local, mac));
+                    await a.Step("Link speeds", async () =>
+                    {
+                        listed = await console.GetAllAsync($"/v1/sites/{id}/devices", ct);
+                        records = await site!.DevicesAsync(ct);
+                        return records;
+                    });
+                }
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (next is not null)
+            {
+                if (!seen.Add(next)) { stopped = "The console reports a cycle in the path."; break; }
+                if (path.Count == 10) { stopped = "Showing the first 10 hops. Ask about the last device to trace farther."; break; }
+                var detail = await a.Step($"Device {next}", () => console.GetJsonAsync($"/v1/sites/{id}/devices/{Uri.EscapeDataString(next)}", ct));
+                if (detail is { } reply && (reply.ValueKind != JsonValueKind.Object || TextOrNull(reply, "id") is { } returned &&
+                    !string.Equals(returned, next, StringComparison.OrdinalIgnoreCase))) detail = null;
+                var device = PathReading.Join(next, detail ?? default, listed, records);
+                path.Add(device);
+                if (detail is null) { stopped = "The console did not report the next device's details."; break; }
+                next = !device.Gateway && Obj(detail, "uplink") is { } uplink ? TextOrNull(uplink, "deviceId") : null;
+            }
+
+            var endpointInfo = PathReading.Client(c, station, path.FirstOrDefault());
+            var hops = PathReading.Hops(path, endpointInfo.SwitchPort);
+            var weakest = PathReading.Weakest(hops.Select(h => (h.Name, h.Uplink)).Prepend((endpointInfo.Name, endpointInfo.Link)).ToList());
+            a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP", "In port", "Link to next"],
+                hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
+                    Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? "?", h.Uplink?.Label ?? "?" })));
+            if (weakest is not null) a.Line($"**Weakest link:** {weakest.Reason}");
+            const string noStation = "The console did not report the switch port for this client, only the device it uplinks through.";
+            if (station.ValueKind == JsonValueKind.Object)
+                a.Line(endpointInfo.Connection == "wired"
+                    ? $"**Which port:** plugged into {Text(station, "last_uplink_name")} port {endpointInfo.SwitchPort?.ToString() ?? "?"} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
+                    : $"**Which port:** none, it is on Wi-Fi '{Text(station, "essid")}' via {Text(station, "last_uplink_name")} (client_diagnostics_faq shows its signal).");
+            else
+            {
+                a.Line("**Which port:** the console did not report the switch port for this client, only the device it uplinks through.");
+                var first = path.FirstOrDefault()?.Detail;
+                if (Obj(first, "interfaces") is { } interfaces && interfaces.TryGetProperty("ports", out var ports) && ports.ValueKind == JsonValueKind.Array)
+                {
+                    a.Line().Line($"Ports that are up on {hops[0].Name}:");
+                    a.Line(Answer.Table(["Port", "State", "Speed (Mbps)"], ports.EnumerateArray().Where(p => TextOrNull(p, "state") == "UP")
+                        .Select(p => new[] { NumberText(p, "idx"), "UP", NumberText(p, "speedMbps") })));
+                }
+            }
+            build = _ => new(Screen("path") with
+            {
+                Client = ForPathView(endpointInfo), Hops = hops.Select(h => h with { Name = ViewText.Clip(h.Name, ViewText.Name),
+                    Model = ViewText.Clip(h.Model, ViewText.Name), Type = ViewText.Clip(h.Type, ViewText.Name) }).ToList(),
+                Weakest = weakest is null ? null : weakest with { Reason = ViewText.Clip(weakest.Reason, ViewText.Note) },
+                Complete = stopped is null, Note = stopped ?? (station.ValueKind != JsonValueKind.Object ? noStation : null),
+            }, stopped);
+        }, view: caps => build?.Invoke(caps), onFatal: msg => Screen("message") with { Message = ViewText.Clip(msg, ViewText.Note) });
+    }
+
+    private static PathClient ForPathView(PathClient c) => c with
+    {
+        Name = ViewText.Clip(c.Name, ViewText.Name), Ip = ViewText.Clip(c.Ip, ViewText.Name), Band = ViewText.Clip(c.Band, ViewText.Name),
+    };
 
     [McpServerTool(Name = "dhcp_reservation_faq", Title = "Is a DHCP reservation honoured", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] Is a DHCP reservation honoured: compares a client's current IP with the address you expected and shows whether it sits inside the network's DHCP pool, and reads the client's fixed-IP reservation from the console. Without expected_ip it checks the address against the reservation.")]
@@ -223,17 +299,22 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             a.Line($"## Clients: {clients.Count}").Line(string.Join(", ", clients.GroupBy(c => TextOrNull(c, "type") ?? "?").OrderBy(g => g.Key).Select(g => $"{g.Key}: {g.Count()}")));
     });
 
+    private static string ClientMatchMessage(string query, int count) => count == 0
+        ? $"No connected client matches '{query}'. The API lists connected clients only."
+        : $"'{query}' matches {count} clients; use the IP or MAC:";
+
     private async Task<List<JsonElement>> FindClientsAsync(string site, string query, CancellationToken ct, Answer a)
     {
         var q = query.Trim();
-        var matches = (await console.GetAllAsync($"/v1/sites/{site}/clients", ct)).Where(c =>
+        var clients = await console.GetAllAsync($"/v1/sites/{site}/clients", ct);
+        var matches = clients.Where(c =>
             string.Equals(TextOrNull(c, "id"), q, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(TextOrNull(c, "macAddress"), q, StringComparison.OrdinalIgnoreCase)
-            || Ip(c) == q
-            || (TextOrNull(c, "name") ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (matches.Count == 0) a.Line($"No connected client matches '{query}'. The API lists connected clients only.");
+            || string.Equals(TextOrNull(c, "macAddress"), q, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            matches = clients.Where(c => Ip(c) == q || Text(c, "name").Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0) a.Line(ClientMatchMessage(query, 0));
         else if (matches.Count > 1)
-            a.Line($"'{query}' matches {matches.Count} clients; use the IP or MAC:").Line(Answer.Table(["Name", "IP", "MAC"], matches.Select(c => new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "" })));
+            a.Line(ClientMatchMessage(query, matches.Count)).Line(Answer.Table(["Name", "IP", "MAC"], matches.Select(c => new[] { TextOrNull(c, "name") ?? "?", Ip(c) ?? "", TextOrNull(c, "macAddress") ?? "" })));
         return matches;
     }
 

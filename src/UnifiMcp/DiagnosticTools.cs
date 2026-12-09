@@ -254,7 +254,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
                 var retries = Dbl(c, "wifi_tx_retries_percentage");
                 a.Line($"Wi-Fi '{Text(c, "essid")}' on {Text(c, "last_uplink_name")}: {Band(Text(c, "radio"))}, channel {Text(c, "channel")}, {First(Text(c, "channel_width"), "?")} MHz.");
                 a.Line($"Signal {Text(c, "signal")} dBm, noise {Text(c, "noise")} dBm; rates {Rate(c, "tx_rate")} tx / {Rate(c, "rx_rate")} rx Mbps; retries {First(Text(c, "wifi_tx_retries_percentage"), "?")} %.");
-                if (signal < -75) a.Line("**Weak signal:** below -75 dBm. Move the client or AP closer, or check what is between them.");
+                if (signal < DeviceReading.WeakSignalDbm) a.Line($"**Weak signal:** below {DeviceReading.WeakSignalDbm} dBm. Move the client or AP closer, or check what is between them.");
                 if (retries >= 15) a.Line("**High retries:** 15 % or more of transmissions are repeated, which usually means interference or a weak link.");
             }
             a.Line();
@@ -332,7 +332,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
 
     private static string First(params string?[] values) => values.FirstOrDefault(v => !string.IsNullOrEmpty(v)) ?? "";
 
-    private static string Band(string radio) => radio switch { "ng" => "2.4 GHz", "na" => "5 GHz", "6e" => "6 GHz", _ => radio };
+    internal static string Band(string radio) => radio switch { "ng" => "2.4 GHz", "na" => "5 GHz", "6e" => "6 GHz", _ => radio };
 
     private static string Kbps(JsonElement e, string name) => Dbl(e, name) is { } k ? Math.Round(k / 1000).ToString(CultureInfo.InvariantCulture) : "?";
 

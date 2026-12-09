@@ -73,6 +73,7 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   lists them), which keeps the tool list short: Claude picks tools less well past 30 to 50. The writes are a
   destructive tool each, listed only when writes are on. `search_operations` finds an operation and
   `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 47 on 11.0.97.
+- `client_path_faq` carries a client path view with link speeds, the weakest link and port details in fullscreen.
 - 4 task-oriented composites: `who_is_on_network_faq`, `client_path_faq`, `dhcp_reservation_faq`, `network_health_faq`.
 - 6 read-only diagnostics the official API does not cover, from the console's internal API (the one its own UI uses):
   `system_log`, `internet_health_faq`, `wifi_health_faq`, `client_diagnostics_faq`, `device_diagnostics_faq`,

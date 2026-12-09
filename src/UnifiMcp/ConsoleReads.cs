@@ -61,9 +61,10 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TimeZoneInfo Zone, string Name)> _zones = new(StringComparer.Ordinal);
 
     /// <summary>A site by its id, name or internal name; omitted means the configured site.</summary>
-    public async Task<ConsoleSite> SiteAsync(string? hint, CancellationToken ct)
+    public async Task<ConsoleSite> SiteAsync(string? hint, CancellationToken ct) => ForSite(await client.FindSiteAsync(hint, ct));
+
+    internal ConsoleSite ForSite(Site site)
     {
-        var site = await client.FindSiteAsync(hint, ct);
         if (site.Reference is { } reference && SafeReference().IsMatch(reference)) return new ConsoleSite(this, reference, site.Name, site.Id);
         throw new UnifiError($"The console has no internal name for site '{site.Name}' that this server can use.");
     }

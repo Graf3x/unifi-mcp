@@ -5,8 +5,7 @@ using ModelContextProtocol.Server;
 namespace UnifiMcp.Tests;
 
 /// <summary>
-/// The interactive view (MCP Apps, extension io.modelcontextprotocol/ui) that device_diagnostics_faq carries: one tool
-/// declares it, one static resource serves it, and the page itself loads nothing and writes no markup.
+/// The tools that declare MCP Apps, their static resources and the shared bridge spliced into each page.
 /// </summary>
 public class ViewTests
 {
@@ -15,16 +14,19 @@ public class ViewTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Only_device_diagnostics_declares_a_view(bool writes)
+    public async Task Views_are_declared_by_exactly_these_tools(bool writes)
     {
         await using var h = await Harness.StartAsync(writes: writes);
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         Assert.Equal(writes ? 47 : 15, tools.Count);
         var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
-        Assert.Equal("device_diagnostics_faq", Assert.Single(withView).Name);
-        Assert.Equal(Uri, withView[0].Meta!["ui"]!["resourceUri"]!.GetValue<string>());
-        Assert.Null(withView[0].Meta!["ui/resourceUri"]);
-        Assert.Null(withView[0].OutputSchema);
+        Assert.Equal(["client_path_faq", "device_diagnostics_faq"], withView.Select(t => t.Name).Order());
+        foreach (var t in withView)
+        {
+            Assert.Equal(t.Name == "client_path_faq" ? "ui://unifi-network/client-path.html" : Uri, t.Meta!["ui"]!["resourceUri"]!.GetValue<string>());
+            Assert.Null(t.Meta["ui/resourceUri"]);
+            Assert.Null(t.OutputSchema);
+        }
     }
 
     // P4: device_diagnostics_faq also opens from Claude's Artifacts page (a global entry point, under the key Claude reads
@@ -182,7 +184,7 @@ public class ViewTests
     [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
     [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
     [InlineData("Math.min(100, Math.max(0, insets[side]))")]
-    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger };")]
+    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token };")]
     public void The_bridge_filters_what_a_host_may_style(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
 
@@ -331,9 +333,12 @@ public class ViewTests
         Assert.Contains("new BroadcastChannel(options.channel)", bridge);
         Assert.Contains("\"superseded\"", bridge);
         Assert.Contains("\"bye\"", bridge);
-        var page = ViewResources.Embedded(DevicePage);
-        Assert.Contains("\"unifi-network/views/v1\"", page);
-        Assert.Contains("{ metaKey: META_KEY, channel: CHANNEL, displayModes: [\"inline\", \"fullscreen\"] }", page);
+        foreach (var name in new[] { DevicePage, "views/client-path.html" })
+        {
+            var page = ViewResources.Embedded(name);
+            Assert.Contains("\"unifi-network/views/v1\"", page);
+            Assert.Contains("{ metaKey: META_KEY, channel: CHANNEL, displayModes: [\"inline\", \"fullscreen\"] }", page);
+        }
     }
 
     // The bridge is spliced inside a script element, where "</script" would end it early.
@@ -352,8 +357,15 @@ public class ViewTests
     // that would have to agree with C# by spelling.
     [Theory]
     [InlineData("FAULTS")] [InlineData("\"slow link\"")] [InlineData("\"half duplex\"")] [InlineData("=== \"online\"")] [InlineData("function look(")]
-    public void The_view_holds_no_device_rules(string rule) =>
-        Assert.DoesNotContain(rule, ViewResources.Page(DevicePage));
+    public void The_view_holds_no_device_rules(string rule)
+    {
+        foreach (var view in ViewResources.Views) Assert.DoesNotContain(rule, ViewResources.Page(view.LogicalName));
+    }
+
+    [Theory]
+    [InlineData("-75")] [InlineData("1000")] [InlineData("\"half\"")] [InlineData("\"slow link\"")] [InlineData("\"half duplex\"")]
+    public void The_path_page_holds_no_link_rules(string rule) =>
+        Assert.DoesNotContain(rule, ViewResources.Embedded("views/client-path.html"));
 
     // An answer that arrives after the user moved on (another tile, Back, a new result from the host) must not replace
     // the screen, nor one that arrives after the host cancelled the call or tore the view down. Each of those starts a
@@ -542,7 +554,8 @@ public class ViewTests
         await using var h = await Harness.StartAsync();
         var d = (await h.Client.ListToolsAsync()).Single(t => t.Name == "device_diagnostics_faq").Description;
         Assert.Contains("what is connected", d);
-        foreach (var word in new[] { "view", "interactive", "widget", "faceplate", "UI" }) Assert.DoesNotContain(word, d);
+        foreach (var t in (await h.Client.ListToolsAsync()).Where(t => t.ProtocolTool.Meta?["ui"]?["resourceUri"] is not null))
+            foreach (var word in new[] { "view", "interactive", "widget", "faceplate", "UI" }) Assert.DoesNotContain(word, t.Description);
     }
 
     [Fact]

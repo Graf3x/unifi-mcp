@@ -1,6 +1,6 @@
 namespace UnifiMcp.Tests;
 
-public class FaqTests
+public partial class FaqTests
 {
     private const string Gateway = "aaaaaaaa-0000-0000-0000-000000000001";
     private const string Switch = "aaaaaaaa-0000-0000-0000-000000000002";

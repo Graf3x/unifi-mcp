@@ -13,6 +13,15 @@ internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20, int 
     public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2), Math.Max(1, ConnectedPerPort / 2), Math.Max(16, PortNames / 2));
 }
 
+internal sealed record PathTokens(IReadOnlyList<string> Flag, IReadOnlyList<string> Duplex);
+
+internal static class ViewTokens
+{
+    internal static readonly PathTokens Path = new(
+        [DeviceReading.Errors, DeviceReading.Flapping, DeviceReading.HalfDuplex, DeviceReading.SlowLink, DeviceReading.WeakSignal],
+        ["full", "half", "unknown"]);
+}
+
 internal static class ViewText
 {
     public const int Name = 64;
@@ -37,6 +46,7 @@ internal static class ViewText
 public static class ViewResources
 {
     public const string DeviceDiagnosticsUri = "ui://unifi-network/device-diagnostics.html";
+    public const string ClientPathUri = "ui://unifi-network/client-path.html";
     public const string MimeType = "text/html;profile=mcp-app";
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
     public const string ViewMetaKey = "unifi-network/view";
@@ -64,7 +74,8 @@ public static class ViewResources
 
     /// <summary>One row per view: its URI, resource name and title, and the logical name of its embedded page.</summary>
     internal static IReadOnlyList<(string Uri, string Name, string Title, string LogicalName)> Views { get; } =
-        [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html")];
+        [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html"),
+         (ClientPathUri, "client-path", "Client path view", "views/client-path.html")];
 
     /// <summary>A view's page as a host receives it: one document, the shared bridge spliced in where its marker was.</summary>
     internal static string Page(string logicalName) => Splice(Embedded(logicalName), Embedded(BridgeName));
