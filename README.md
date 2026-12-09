@@ -1247,8 +1247,10 @@ After a release that changes either script, install it again (step 3's first two
 
 `dotnet test unifi-mcp.slnx`. Tests run against a fake UniFi handler; nothing here talks to a real console.
 For a local run: `MCP_LISTEN=http://127.0.0.1:5199 MCP_ALLOW_LOOPBACK_TCP=true MCP_ALLOWED_LOGINS=you@example.com dotnet run --project src/UnifiMcp`.
-To exercise the device diagnostics view without a host, open `tests/view-host/index.html` (served by any static file
-server from the repository root): it plays the host's side with sample answers.
+To exercise the device diagnostics view without a host, serve the repository root with any static file server and open
+`tests/view-host/index.html`: it plays the host's side with sample answers, and splices the shared bridge
+(`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. `?selftest=1` runs the scripted
+checks in both themes and prints a pass/fail table.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to
 `ghcr.io/<owner>/unifi-mcp` as the version, `<major>.<minor>` and `latest`. Bump `<Version>` in `src/UnifiMcp/UnifiMcp.csproj`

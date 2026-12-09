@@ -57,38 +57,112 @@ public class ViewTests
         Assert.Empty(h.Unifi.Requests); // serving the view makes no console call
     }
 
-    [Theory]
-    [InlineData("http://")] [InlineData("https://")] [InlineData("<link")] [InlineData("src=")] [InlineData("url(")]
-    [InlineData("@import")] [InlineData("innerHTML")] [InlineData("outerHTML")] [InlineData("insertAdjacentHTML")]
-    [InlineData("document.write")] [InlineData("setInterval")] [InlineData("fetch(")] [InlineData("XMLHttpRequest")]
-    public void The_view_loads_nothing_and_writes_no_markup(string banned) =>
-        Assert.DoesNotContain(banned, ViewResources.Html("views/device-diagnostics.html"), StringComparison.OrdinalIgnoreCase);
+    private const string DevicePage = "views/device-diagnostics.html";
 
-    // The view has no script test runner, so the two protocol shapes a host checks are pinned here as text.
+    public static TheoryData<string> Views() => new(ViewResources.Views.Select(v => v.LogicalName));
+
+    // What a view must never hold: anything that loads from the network, and any way to write markup. The pages are
+    // checked as served, with the bridge spliced in, and the bridge is checked on its own as well.
+    private static readonly string[] Banned =
+    [
+        "http://", "https://", "<link", "src=", "url(", "@import", "href", "xlink", "<image", "<use", "foreignObject",
+        "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "setInterval", "fetch(", "XMLHttpRequest",
+    ];
+
+    public static TheoryData<string, string> ServedTextAndBanned()
+    {
+        var data = new TheoryData<string, string>();
+        foreach (var source in ViewResources.Views.Select(v => v.LogicalName).Append(ViewResources.BridgeName))
+            foreach (var banned in Banned) data.Add(source, banned);
+        return data;
+    }
+
+    private static string Served(string source) =>
+        source == ViewResources.BridgeName ? ViewResources.Html(source) : ViewResources.Page(source);
+
+    [Theory]
+    [MemberData(nameof(ServedTextAndBanned))]
+    public void The_view_loads_nothing_and_writes_no_markup(string source, string banned) =>
+        Assert.DoesNotContain(banned, Served(source), StringComparison.OrdinalIgnoreCase);
+
+    // One bridge, spliced in once at serve time (ViewResources.Page): the source page holds the marker, the served page
+    // holds the bridge in its place.
+    [Theory]
+    [MemberData(nameof(Views))]
+    public void Every_view_is_served_with_the_bridge_once(string logicalName)
+    {
+        var source = ViewResources.Html(logicalName);
+        var served = ViewResources.Page(logicalName);
+        Assert.Equal(1, Count(source, ViewResources.BridgeMarker));
+        Assert.Equal(0, Count(source, "function createApp("));
+        Assert.Equal(1, Count(served, "function createApp("));
+        Assert.Equal(0, Count(served, ViewResources.BridgeMarker));
+    }
+
+    [Fact]
+    public async Task The_served_view_is_the_spliced_page()
+    {
+        await using var h = await Harness.StartAsync();
+        var r = await h.Client.ReadResourceAsync(Uri);
+        var html = Assert.IsType<TextResourceContents>(Assert.Single(r.Contents));
+        Assert.Equal(ViewResources.Page(DevicePage), html.Text);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void Splice_refuses_a_page_without_exactly_one_marker(int markers)
+    {
+        var page = "<script>\n" + string.Concat(Enumerable.Repeat(ViewResources.BridgeMarker + "\n", markers)) + "</script>";
+        var e = Assert.Throws<InvalidOperationException>(() => ViewResources.Splice(page, "function createApp(info) {}"));
+        Assert.Contains($"{markers} bridge markers", e.Message);
+    }
+
+    [Fact]
+    public void Splice_replaces_the_marker_with_the_bridge()
+    {
+        var page = "<script>\n" + ViewResources.BridgeMarker + "\nrest();\n</script>";
+        Assert.Equal("<script>\nBRIDGE\nrest();\n</script>", ViewResources.Splice(page, "BRIDGE"));
+    }
+
+    // The bridge is shared by every view, so it holds nothing about any one of them.
+    [Theory]
+    [InlineData("unifi-network/view")] [InlineData("device_diagnostics_faq")] [InlineData("faceplate")]
+    public void The_bridge_knows_nothing_of_unifi(string word) =>
+        Assert.DoesNotContain(word, ViewResources.Html(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
+
+    // The bridge is spliced inside a script element, where "</script" would end it early.
+    [Fact]
+    public void The_bridge_never_closes_its_script() =>
+        Assert.DoesNotContain("</script", ViewResources.Html(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
+
+    // The view has no script test runner here, so the two protocol shapes a host checks are pinned as text.
     [Theory]
     [InlineData("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: text }] })")] // a list of blocks, as the SDK's types say
     [InlineData("notify(\"ui/notifications/size-changed\", { height: height })")] // height only: a host applies a width it is given
     public void The_view_speaks_the_protocol_the_way_hosts_check_it(string expected) =>
-        Assert.Contains(expected, ViewResources.Html("views/device-diagnostics.html"));
+        Assert.Contains(expected, ViewResources.Html(ViewResources.BridgeName));
 
     // The server decides what a device and a port look like (DeviceReading); the view draws its words, and holds no rule
     // that would have to agree with C# by spelling.
     [Theory]
     [InlineData("FAULTS")] [InlineData("\"slow link\"")] [InlineData("\"half duplex\"")] [InlineData("=== \"online\"")] [InlineData("function look(")]
     public void The_view_holds_no_device_rules(string rule) =>
-        Assert.DoesNotContain(rule, ViewResources.Html("views/device-diagnostics.html"));
+        Assert.DoesNotContain(rule, ViewResources.Page(DevicePage));
 
     // An answer that arrives after the user moved on (another tile, Back, a new result from the host) must not replace
     // the screen. Each of those starts a new navigation; Refresh keeps the current one.
     [Fact]
     public void The_view_drops_answers_to_calls_the_user_moved_on_from()
     {
-        var html = ViewResources.Html("views/device-diagnostics.html");
-        Assert.Equal(2, html.Split("if (token !== navigation) return;").Length - 1); // the answer and the refusal
+        var html = ViewResources.Html(DevicePage);
+        Assert.Equal(2, Count(html, "if (token !== navigation) return;")); // the answer and the refusal
         Assert.Contains("open(mac, button, ++navigation)", html); // a tile
         Assert.Contains("open(d.mac, null, navigation)", html);   // Refresh
-        Assert.Equal(3, html.Split("navigation++").Length - 1 + html.Split("++navigation").Length - 1); // tile, Back, host result
+        Assert.Equal(3, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result
     }
+
+    private static int Count(string text, string part) => text.Split(part).Length - 1;
 
     [Fact]
     public async Task The_tool_description_does_not_mention_the_view()

@@ -9,6 +9,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an
   interactive view.
+- The views' host bridge is one shared file, spliced into each view when it is served.
 
 ## 0.14.0
 

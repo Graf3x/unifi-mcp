@@ -257,6 +257,22 @@ no timer.
 
 | Date | Row | [R] | [T] | Decision |
 |---|---|---|---|---|
+| 2026-12-08 | `ui/notifications/size-changed` | `{width, height}`, both shown | `{width?, height?}`, both optional | Keep `{height}` only ([T] allows it; a host applies a width it is given). Unchanged from today. |
+| 2026-12-08 | `ui/message` | `content` shown as one block object | `content: ContentBlock[]`; result `{isError?}` | Keep a list of blocks: hosts built on the SDK validate against [T]. Keep treating `isError` as a refusal. Unchanged from today. |
+| 2026-12-08 | `ui/download-file` | Absent: no method and no `downloadFile` capability | `McpUiDownloadFileRequest` (`contents: (EmbeddedResource \| ResourceLink)[]`) → `{isError?}`; `hostCapabilities.downloadFile` | [R] does not have it, so it is [T]/[D] only, as the plan's Source column says. P6c gates on `hostCapabilities.downloadFile` and keeps the copy fallback. |
+| 2026-12-08 | `ui/notifications/tool-cancelled` | `{reason: string}` | `{reason?: string}` | Treat `reason` as optional (P3a); show it only when it is a string. |
+| 2026-12-08 | `ui/resource-teardown` | `params: {reason: string}` | `params: {}` | Accept either; the reason is not needed and not shown (P3a). Answer `{}`. |
+| 2026-12-08 | `ping` | Listed under lifecycle, no shape | Not in the UI types (it is MCP base `ping`) | Answer `{}`, as MCP base does (P3a). |
+| 2026-12-08 | anything else → `-32601` | Not stated | Not stated | The code is JSON-RPC 2.0's "Method not found"; neither [R] nor [T] defines another. Keep (P3a). |
+| 2026-12-08 | `ui/request-display-mode` gate | View MUST check `HostContext.availableDisplayModes` before requesting; modes include `pip` | Same; `availableDisplayModes` on both `HostContext` and `McpUiAppCapabilities` | The plan's gate "`availableDisplayModes` has it" means the host's `hostContext.availableDisplayModes`; the view declares its own in `appCapabilities` (P4). We never request `pip`. |
+| 2026-12-08 | (not in the plan) `ui/notifications/request-teardown` | Absent | View → host, asks the host to tear the view down | Not used; no view asks to be closed. |
+
+Checked against `specification/2026-01-26/apps.mdx` ([R]), `specification/draft/apps.mdx` ([D]) and `src/spec.types.ts`
+([T], `LATEST_PROTOCOL_VERSION = "2026-01-26"`) at ext-apps `main` `87bcdc8` (2026-11-25). Every other row matches in [R]
+and [T]: `ui/initialize` (`protocolVersion`, `appInfo`, `appCapabilities`), `ui/notifications/initialized`, `tools/call`
+(and the host MUST reject an app's call to a tool without `"app"` in its visibility), `ui/update-model-context`
+(`content?`, `structuredContent?`), `tool-input`, `tool-input-partial`, `tool-result`, `host-context-changed`, and
+`hostCapabilities.serverTools`.
 
 ### Spike outcomes (P7a)
 

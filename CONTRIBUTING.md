@@ -34,7 +34,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
 | `src/UnifiMcp/Answer.cs`, `ConsoleJson.cs` | A composite tool's answer (steps, failure lines, tables, the cap, the view) and reading the console's JSON by field name |
-| `src/UnifiMcp/ViewResources.cs`, `Views/`, `DeviceViewModel.cs` | Interactive views (MCP Apps): one embedded HTML file per view, and the data a tool hands it in `_meta` |
+| `src/UnifiMcp/ViewResources.cs`, `Views/`, `DeviceViewModel.cs` | Interactive views (MCP Apps): one embedded HTML file per view, the shared bridge (`Views/mcp-app-bridge.js`) spliced into each when it is served, and the data a tool hands it in `_meta` |
 | `src/UnifiMcp/Redaction.cs` | The credentials redacted from every console answer and error before it reaches the client |
 | `src/UnifiMcp/ConsoleTransport.cs` | The only code that talks to the console: the key, certificate trust (pin or CA), scrubbing, and each request's turn, deadline and byte limit |
 | `src/UnifiMcp/UpstreamBudget.cs` | What one composite answer may ask of the console in all, and why it stopped early |
@@ -45,7 +45,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/Connector/` | The connector Claude and Codex sign in to: OAuth, sign-in pages, token issuing |
 | `src/UnifiMcp/Setup/` | The setup page: its checks, its markup (with a Connect Claude and a Connect Codex panel), script and styles, and the README guide it renders |
 | `tests/UnifiMcp.Tests/` | xUnit tests; `ToolContractTests` checks every tool against Claude's tool rules and our own 64-character limit on Codex's names |
-| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
+| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers; `?selftest=1` runs its scripted checks |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
 | `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |

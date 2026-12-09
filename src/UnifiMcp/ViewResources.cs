@@ -6,8 +6,10 @@ namespace UnifiMcp;
 
 /// <summary>
 /// Interactive views (MCP Apps, extension io.modelcontextprotocol/ui). A view is one HTML file embedded in the assembly
-/// and served as a static resource; the tool that owns it names the URI in its <c>_meta.ui.resourceUri</c>. Serving a
-/// view makes no console call, and a view declares no CSP domain and no permission: it loads nothing from the network.
+/// and served as a static resource, with the shared bridge (<see cref="BridgeName"/>) spliced in once at startup so the
+/// host still receives one self-contained document; the tool that owns it names the URI in its
+/// <c>_meta.ui.resourceUri</c>. Serving a view makes no console call, and a view declares no CSP domain and no
+/// permission: it loads nothing from the network.
 /// </summary>
 public static class ViewResources
 {
@@ -16,7 +18,7 @@ public static class ViewResources
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
     public const string ViewMetaKey = "unifi-network/view";
 
-    /// <summary>An embedded view's HTML, by the logical name given in the project file.</summary>
+    /// <summary>An embedded file's text as it is, by the logical name given in the project file.</summary>
     internal static string Html(string logicalName)
     {
         using var stream = typeof(ViewResources).Assembly.GetManifestResourceStream(logicalName)
@@ -25,14 +27,38 @@ public static class ViewResources
         return reader.ReadToEnd();
     }
 
-    /// <summary>A static resource at <paramref name="uri"/> that answers with the embedded file, read once.</summary>
+    /// <summary>The one line in a view's source that the shared bridge replaces: the first statement of its only script.</summary>
+    internal const string BridgeMarker = "/* mcp-app bridge: spliced in at serve time (ViewResources) */";
+    /// <summary>The bridge every view shares: its side of MCP Apps (JSON-RPC over postMessage), knowing nothing of UniFi.</summary>
+    internal const string BridgeName = "views/mcp-app-bridge.js";
+
+    /// <summary>One row per view: its URI, resource name and title, and the logical name of its embedded page.</summary>
+    internal static IReadOnlyList<(string Uri, string Name, string Title, string LogicalName)> Views { get; } =
+        [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html")];
+
+    /// <summary>A view's page as a host receives it: one document, the shared bridge spliced in where its marker was.</summary>
+    internal static string Page(string logicalName) => Splice(Html(logicalName), Html(BridgeName));
+
+    /// <summary>
+    /// The page with its one marker replaced by the bridge, a plain single replace (the development host does the same).
+    /// A page with no marker or with more than one is refused, which fails startup rather than serving a page without a
+    /// bridge or with two.
+    /// </summary>
+    internal static string Splice(string page, string bridge)
+    {
+        var markers = page.Split(BridgeMarker).Length - 1;
+        if (markers != 1)
+            throw new InvalidOperationException($"A view must hold exactly one bridge marker; this one holds {markers} bridge markers.");
+        return page.Replace(BridgeMarker, bridge, StringComparison.Ordinal);
+    }
+
+    /// <summary>A static resource at <paramref name="uri"/> that answers with the served page, spliced once.</summary>
     internal static McpServerResource Create(string uri, string name, string title, string logicalName)
     {
-        var html = Html(logicalName);
+        var html = Page(logicalName);
         return McpServerResource.Create(() => new TextResourceContents { Uri = uri, MimeType = MimeType, Text = html },
             new McpServerResourceCreateOptions { UriTemplate = uri, Name = name, Title = title, MimeType = MimeType });
     }
 
-    internal static IEnumerable<McpServerResource> All() =>
-        [Create(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html")];
+    internal static IEnumerable<McpServerResource> All() => Views.Select(v => Create(v.Uri, v.Name, v.Title, v.LogicalName));
 }

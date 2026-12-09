@@ -1,4 +1,7 @@
-/* Sample answers for the development host page. Made-up names and addresses; field names follow DeviceViewModel.cs, and the server's decisions (online, each port's look) are written out as it makes them. */
+/* Sample answers for the development host page, one set per view (the page's ?view=). Made-up names and addresses; for
+   device-diagnostics, field names follow DeviceViewModel.cs, and the server's decisions (online, each port's look) are
+   written out as it makes them. Each set names its results (the sample picker), the arguments the host's tool-input
+   carries for one, and how the host answers the view's own tools/call. */
 (function () {
   "use strict";
   var BUILT = "2026-11-21T12:00:00Z";
@@ -73,7 +76,7 @@
              memoryPct: d.memoryPct, temperatureC: d.temperatureC, firmware: d.firmware, updateTo: d.updateTo, issues: issues || [] };
   }
 
-  window.SAMPLES = {
+  var set = {
     devices: { view: "devices", builtAt: BUILT, devices: [
       { name: "Garage AP", mac: "aa:00:00:00:00:02", model: "U6M", type: "uap", state: "offline", online: false, firmware: "8.8.14", issues: [] },
       tile(core, ["port(s) 2, 15 flagged"]), tile(flex), tile(gateway), tile(hallAp), tile(hostile), tile(big, ["overheating", "port(s) 31 flagged", "uplink errors"]),
@@ -86,5 +89,14 @@
     named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile },
     byMac: {},
   };
-  [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { window.SAMPLES.byMac[m.device.mac] = m; });
+  [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { set.byMac[m.device.mac] = m; });
+  set.results = { devices: set.devices, message: set.message, messageOnly: set.messageOnly };
+  Object.keys(set.named).forEach(function (k) { set.results[k] = set.named[k]; });
+  set.input = function (model) { return model.view === "device" ? { device: model.device.mac } : {}; };
+  set.answer = function (args, flags) {
+    return flags.down ? set.down : set.byMac[args.device] ||
+      { view: "message", builtAt: set.down.builtAt, message: "No device matches '" + args.device + "'." };
+  };
+
+  window.SAMPLES = { "device-diagnostics": set };
 })();
