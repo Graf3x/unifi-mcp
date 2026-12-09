@@ -33,8 +33,9 @@
   body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
     color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
   /* In the conversation the host sizes the frame to the page, so nothing may scroll there. Full screen the page scrolls:
-     the document itself when the host states no height, the body under a stated cap, and under a stated height the
-     table in its own box, below controls that stay in sight. Nothing is ever hidden full screen. */
+     the document itself when the host states no height, and under a stated cap too (the body is capped, and the browser
+     gives its overflow to the viewport), and under a stated height the table in its own box, below controls that stay
+     in sight. Nothing is ever hidden full screen. */
   html:not([data-fill]):not([data-display="fullscreen"]) { overflow:hidden; }
   html[data-fill="1"], html[data-fill="1"] body { height:100%; }
   html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
@@ -434,13 +435,20 @@
     add(box);
   }
   /* Brings the open row, actions and all, into sight in whatever scrolls the table, below the header that stays over
-     it; only as far as needed, and never its top under the header. Done here, not by scrollIntoView, which would
-     scroll the host's page around the frame too. */
+     it; only as far as needed, and never its top under the header. A row taller than the space under the header gives
+     way to its actions: they are brought into sight, even if the row's top then goes under the header. Done here, not
+     by scrollIntoView, which would scroll the host's page around the frame too. */
   function revealOpen() {
     var open = body && body.querySelector('button.pick[aria-expanded="true"]');
     if (!open) return;
-    var row = open.closest("tr"), r = row.getBoundingClientRect(), head = box.querySelector("thead").getBoundingClientRect().height;
-    function scrolls(n) { return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto"; }
+    var row = open.closest("tr"), head = box.querySelector("thead").getBoundingClientRect().height;
+    /* The body scrolls in its own box only when the root does not let it: while html's overflow is visible the browser
+       gives the body's overflow to the viewport (CSS Overflow 3, propagation), so the document is what scrolls, even
+       though the body's computed overflow says auto (full screen under a stated cap). */
+    function scrolls(n) {
+      if (n === document.body && getComputedStyle(document.documentElement).overflowY === "visible") return false;
+      return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto";
+    }
     var scroller = scrolls(box) ? box : scrolls(document.body) ? document.body : document.scrollingElement || document.documentElement;
     var top = 0, bottom = document.documentElement.clientHeight;
     if (scroller === box || scroller === document.body) {
@@ -448,6 +456,8 @@
       top = s.top + scroller.clientTop; bottom = top + scroller.clientHeight;
     }
     top += head;
+    var r = row.getBoundingClientRect(), actions = row.querySelector(".actions");
+    if (actions && r.height > bottom - top) r = actions.getBoundingClientRect();
     var by = r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : r.top < top ? r.top - top : 0;
     if (by) scroller.scrollTop += by;
   }

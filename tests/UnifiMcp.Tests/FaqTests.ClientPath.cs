@@ -15,11 +15,10 @@ public partial class FaqTests
 
     private static async Task<(JsonNode View, string Text)> PathResult(Harness h, string client, string? site = null)
     {
-        var result = await h.CallRawAsync("client_path_faq", new() { ["client"] = client, ["siteId"] = site });
-        var wire = JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
-        Assert.InRange(wire.Length, 1, Answer.ResultBudget);
+        var (_, wire) = await h.CallOnWireAsync("client_path_faq", new() { ["client"] = client, ["siteId"] = site });
+        Assert.InRange(wire.Length, 1, Answer.ResultBudget); // the whole JSON-RPC response, as the client receives it
         Assert.DoesNotContain("secret-marker", wire);
-        var answer = JsonNode.Parse(wire)!;
+        var answer = JsonNode.Parse(wire)!["result"]!;
         Assert.Null(answer["structuredContent"]);
         var view = Assert.IsType<JsonObject>(answer["_meta"]?[ViewResources.ViewMetaKey]);
         Assert.NotNull(view["builtAt"]);

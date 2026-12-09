@@ -787,6 +787,63 @@
     });
   });
 
+  /* Where the sticky header ends: the cells stay at the top at full width, and the whole head under 560 px. */
+  function headBottom(t) {
+    return Math.max.apply(null, [t.$("thead")].concat(t.$$("th")).map(function (n) { return n.getBoundingClientRect().bottom; }));
+  }
+  function between(t, node, bottom) {
+    var b = node.getBoundingClientRect();
+    return b.top >= headBottom(t) - 1 && b.bottom <= bottom + 1;
+  }
+  /* Under a stated cap the document scrolls, as the browser gives the body's overflow to the viewport: a row opened at
+     the bottom of the frame moves the document, not the body, to bring its actions above the frame's bottom. */
+  [["a tap", "tap"], ["Enter", "key"]].forEach(function (how) {
+    S.scenario("A late row opened by " + how[0] + " under a stated cap scrolls the document to its actions", wide("all"), async function (t) {
+      t.frame.style.height = "400px";
+      t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 900, maxHeight: 400 } });
+      await t.until(function () { return t.$("table") && t.doc().documentElement.dataset.fill === "most"; }, "the table under a cap");
+      await t.sleep(60);
+      var win = t.frame.contentWindow, row = pick(t, "Phone 8");
+      win.scrollTo(0, win.scrollY + row.closest("tr").getBoundingClientRect().bottom - 398); // the row just in sight at the bottom
+      await t.sleep(60);
+      var before = win.scrollY;
+      t.check(before > 400 && between(t, row.closest("tr"), 400), "scrolled down to it: " + before);
+      row.focus({ preventScroll: true });
+      t[how[1]](row);
+      await t.sleep(60);
+      t.check(pick(t, "Phone 8").getAttribute("aria-expanded") === "true", "the row is open");
+      t.check(win.scrollY > before, "the document moves down to the row: " + before + " to " + win.scrollY);
+      t.check(between(t, t.button("Trace path"), 400) && between(t, t.button("Diagnose"), 400),
+        "the row's actions are above the frame's bottom: " + t.button("Diagnose").getBoundingClientRect().bottom);
+      t.check(t.doc().activeElement === pick(t, "Phone 8"), "the row keeps focus");
+      t.equal(sent(t).length, 0, "opening a row sends nothing");
+    });
+  });
+  /* In a short frame with a stated height the table scrolls in its own box, under a header that takes much of it; at
+     320 px a row, a block of labelled lines, is taller than what is left. Its actions come first: they are brought
+     into sight, even when the top of the row then goes under the header. */
+  [["a tap", "tap"], ["Enter", "key"]].forEach(function (how) {
+    S.scenario("A row taller than the box under its header, opened by " + how[0] + ", keeps its actions in sight", { sample: "all", width: 320, flags: Object.assign({ phone: true }, offers) }, async function (t) {
+      await open(t, 320, 260);
+      var table = t.$(".tablebox"), row = pick(t, "Phone 8"), bottom = function () { return table.getBoundingClientRect().bottom; };
+      table.scrollTop += row.getBoundingClientRect().bottom - bottom() + 2; // the row's name just in sight at the bottom
+      await t.sleep(60);
+      var before = table.scrollTop;
+      t.check(between(t, row, bottom()), "its name is in sight: " + before);
+      row.focus({ preventScroll: true });
+      t[how[1]](row);
+      await t.sleep(60);
+      t.check(pick(t, "Phone 8").getAttribute("aria-expanded") === "true", "the row is open");
+      var space = bottom() - headBottom(t), tall = pick(t, "Phone 8").closest("tr").getBoundingClientRect().height;
+      t.check(tall > space, "the row is taller than the box under the header: " + tall + " in " + space);
+      t.check(table.scrollTop > before, "the table moves down to the row: " + before + " to " + table.scrollTop);
+      t.check(between(t, t.button("Trace path"), bottom()) && between(t, t.button("Diagnose"), bottom()),
+        "the row's actions are in sight: " + t.button("Diagnose").getBoundingClientRect().bottom + " in " + bottom());
+      t.check(t.doc().activeElement === pick(t, "Phone 8"), "the row keeps focus");
+      t.equal(sent(t).length, 0, "opening a row sends nothing");
+    });
+  });
+
   S.scenario("A cut client list: every count is a lower bound, and the context says so", inline("partial"), async function (t) {
     t.equal(t.text(".summary"), "At least 5000 clients · No matching network: at least 4 · Subnet unknown: 1 network · 44 in this view", "the counts, inline");
     t.equal(t.$$("li.chip").map(text)[0], "Main · VLAN 1 · at least 4974", "a network's count too");
@@ -933,5 +990,26 @@
       await t.sleep(60);
       t.check(table.scrollTop >= before - 1 && inSight(t, t.button("Trace path")), "a key: the actions are in sight: " + before + " to " + table.scrollTop);
       t.equal(sent(t).length, 0, "opening rows sends nothing");
+    });
+  S.real("H33 under a stated cap a real click on the last row in sight scrolls the document to its actions", wide("all", { startfull: true }),
+    "click Phone 8", async function (t) {
+      await t.until(function () { return t.$("table"); }, "the table");
+      t.frame.style.height = "400px";
+      t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 900, maxHeight: 400 } });
+      await t.until(function () { return t.doc().documentElement.dataset.fill === "most"; }, "the cap");
+      await t.sleep(100);
+      var win = t.frame.contentWindow, row = pick(t, "Phone 8");
+      win.scrollTo(0, win.scrollY + row.closest("tr").getBoundingClientRect().bottom - 398);
+      await t.sleep(100);
+      var before = win.scrollY;
+      t.check(before > 400 && between(t, row, 400), "scrolled down to it: " + before);
+      t.prompt("click Phone 8");
+      await t.until(function () { return t.button("Trace path"); }, "the row's actions", 60000);
+      t.prompt(null);
+      await t.sleep(60);
+      t.check(win.scrollY > before, "the document moves down to the row: " + before + " to " + win.scrollY);
+      t.check(between(t, t.button("Trace path"), 400) && between(t, t.button("Diagnose"), 400),
+        "the actions are above the frame's bottom: " + t.button("Diagnose").getBoundingClientRect().bottom);
+      t.equal(sent(t).length, 0, "opening a row sends nothing");
     });
 })(window.SelfTest);

@@ -477,7 +477,8 @@ public class DiagnosticTests
 
     private static async Task<JsonElement> ViewAsync(Harness h, Dictionary<string, object?>? args = null, bool isError = false)
     {
-        var r = await h.CallRawAsync("device_diagnostics_faq", args);
+        var (r, wire) = await h.CallOnWireAsync("device_diagnostics_faq", args);
+        Assert.InRange(wire.Length, 1, Answer.ResultBudget); // the whole JSON-RPC response, as the client receives it
         Assert.Equal(isError, r.IsError == true);
         Assert.Null(r.StructuredContent);
         var raw = r.Meta!["unifi-network/view"]!.ToJsonString();
@@ -737,6 +738,48 @@ public class DiagnosticTests
         Assert.Contains("this text has them in full", text);
         Assert.InRange(rows[1].GetProperty("name").GetString()!.Length, 16, 64);
         Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
+    }
+
+    // The SDK sends more than the tool's result: a JSON-RPC response with the request's id around it and, on the
+    // 2026-07-28 revision, the result's resultType and the server's identity in its _meta, about 280 characters here.
+    // Switches with a couple of hundred ports named in 26 to 33 CJK characters land the device view within that much of
+    // the budget: when only the result was measured, 224 ports at 32 characters made a 120,113-character response, and
+    // 232 at 29 one of 120,185. Then 240 at 26, with the first port's name a few characters longer at a time, moves the
+    // response a few characters at a time across the last 60 under the budget, so even the JSON-RPC envelope or the
+    // resultType alone, left out of the measure, would put one over. The whole response must stay under the budget,
+    // with every port or with the fallback.
+    [Fact]
+    public async Task Device_view_response_stays_under_the_budget_on_the_wire()
+    {
+        const string mac = "aa:00:00:00:00:03";
+        var (h, time) = await StartWithClockAsync();
+        await using var _ = h;
+        var longest = 0;
+        var cases = new[] { (220, 33, 0), (224, 32, 0), (228, 30, 0), (232, 29, 0), (236, 27, 0) }.Concat(Enumerable.Range(0, 45).Select(k => (240, 26, k)));
+        foreach (var (count, length, longer) in cases)
+        {
+            time.Advance(ConsoleReads.CacheFor + TimeSpan.FromSeconds(1)); // read the switch again
+            var ports = Enumerable.Range(1, count).Select(i => new
+            {
+                port_idx = i, up = true, enable = true, speed = 1000, full_duplex = true, rx_errors = 0, tx_errors = 0,
+                name = new string('界', length - 3) + $"{i:D3}" + (i == 1 ? new string('x', longer) : ""),
+            });
+            h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(JsonSerializer.Serialize(new { name = "Big Switch", mac, type = "usw", state = 1, port_table = ports })));
+            var (r, wire) = await h.CallOnWireAsync("device_diagnostics_faq", new() { ["device"] = mac });
+            Assert.InRange(wire.Length, 1, Answer.ResultBudget);
+            var v = ViewOf(r);
+            if (v.GetProperty("view").GetString() == "device")
+            {
+                Assert.Equal(count, v.GetProperty("device").GetProperty("ports").GetArrayLength());
+                longest = Math.Max(longest, wire.Length);
+            }
+            else
+            {
+                Assert.Equal("message", v.GetProperty("view").GetString());
+                Assert.StartsWith("The view's data was too large to send.", ((TextContentBlock)r.Content[0]).Text);
+            }
+        }
+        Assert.InRange(longest, Answer.ResultBudget - 20, Answer.ResultBudget); // the fixtures still reach the boundary
     }
 
     [Theory]

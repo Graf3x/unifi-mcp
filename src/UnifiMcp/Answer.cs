@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace UnifiMcp;
 
@@ -25,9 +26,18 @@ internal sealed class Answer
 {
     private static readonly JsonSerializerOptions ViewJson = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    public const int ResultBudget = 120_000; // characters of the SDK-serialized result
+    public const int ResultBudget = 120_000; // characters of the JSON-RPC response that carries the result, as sent
     public const int ViewLimit = 80 * 1024; // UTF-8 bytes for the view alone
     public const int ViewFloor = 8_000; // includes 1,000 for serialization overhead; the combined wire check charges it exactly
+
+    /// <summary>
+    /// What is sent around the result of the tool call this code runs in, set by <see cref="Measured"/>: the JSON-RPC
+    /// response with the request's id, and the server's identity, which the SDK adds to the result's <c>_meta</c> with
+    /// a <c>resultType</c> after the tool returns.
+    /// </summary>
+    private sealed record Envelope(RequestId Id, JsonNode ServerInfo);
+
+    private static readonly AsyncLocal<Envelope?> Call = new();
 
     private readonly StringBuilder _text = new();
 
@@ -122,7 +132,41 @@ internal sealed class Answer
         }
     }
 
-    private static int WireLength(CallToolResult result) => JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions).Length;
+    /// <summary>
+    /// The call-tool filter that tells <see cref="RunAsync"/> what is sent around its result, so the budget is charged
+    /// for the response as the client receives it.
+    /// </summary>
+    public static McpRequestHandler<CallToolRequestParams, CallToolResult> Measured(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
+        async (request, ct) =>
+        {
+            // The SDK's own fallback identity when none is configured; this host always configures one.
+            var identity = request.Server.ServerOptions.ServerInfo ?? new Implementation
+            {
+                Name = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name ?? "McpServer",
+                Version = System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString() ?? "1.0.0",
+            };
+            Call.Value = new Envelope(request.JsonRpcRequest.Id, JsonSerializer.SerializeToNode(identity, McpJsonUtilities.DefaultOptions)!);
+            return await next(request, ct);
+        };
+
+    /// <summary>
+    /// Characters of the response that carries <paramref name="result"/>, serialized the way the SDK sends it: on the
+    /// 2026-07-28 revision it adds <c>resultType</c> and the server's identity to the result once the tool has returned
+    /// (McpServerImpl's result-type wrapper and its serverInfo message filter), then wraps it in a JSON-RPC response.
+    /// Both additions are charged on every revision, which leaves a client on an older one about 250 characters unused.
+    /// Outside a tool call (a test calling <see cref="RunAsync(Func{Answer, Task}, Func{ViewCaps, ViewPayload?}?, Func{string, object}?)"/>
+    /// directly) there is no envelope and the result alone is measured.
+    /// </summary>
+    private static int WireLength(CallToolResult result)
+    {
+        if (Call.Value is not { } call) return JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions).Length;
+        var sent = JsonSerializer.SerializeToNode(result, McpJsonUtilities.DefaultOptions)!.AsObject();
+        sent["resultType"] ??= "complete";
+        if (sent["_meta"] is not JsonObject meta) sent["_meta"] = meta = new JsonObject();
+        meta[MetaKeys.ServerInfo] = call.ServerInfo.DeepClone();
+        JsonRpcMessage response = new JsonRpcResponse { Id = call.Id, Result = sent };
+        return JsonSerializer.Serialize(response, McpJsonUtilities.DefaultOptions).Length;
+    }
 
     public Answer Write(string text)
     {

@@ -14,7 +14,10 @@ follow [Semantic Versioning](https://semver.org/).
   filter text, the table's scroll and an opened row survive the host redrawing the view. A `network` or `siteId` over
   200 characters gets a one-line refusal.
 - A view too large for the answer keeps shrinking until its limits are exhausted, so a large client table still
-  shows ten rows with shortened names rather than falling back to the text.
+  shows ten rows with shortened names rather than falling back to the text. The answer's size is measured as it is
+  sent, with the fields the SDK adds and the JSON-RPC envelope, so it never passes the limit on the wire.
+- In the client table, opening a row near the bottom keeps its Trace path and Diagnose actions in sight, under a
+  host's height cap and in short frames.
 - `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
   "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
   negotiation take priority over historical errors or link drops. The answer reports when measurements are missing

@@ -132,7 +132,7 @@ public static class McpHost
 #pragma warning restore MCP9006
             })
             // Who ran which tool, for every tool; arguments are never logged.
-            .WithRequestFilters(f => f.AddCallToolFilter(Audit.Calls).AddCallToolFilter(DiagnosticTools.ValidatePort))
+            .WithRequestFilters(f => f.AddCallToolFilter(Audit.Calls).AddCallToolFilter(DiagnosticTools.ValidatePort).AddCallToolFilter(Answer.Measured))
             .WithTools<GuideTools>()
             .WithTools<FaqTools>()
             .WithTools<DiagnosticTools>()

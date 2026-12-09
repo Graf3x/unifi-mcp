@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp.Tests;
 
@@ -15,11 +16,11 @@ public partial class FaqTests
         var args = new Dictionary<string, object?>();
         if (network is not null) args["network"] = network;
         if (site is not null) args["siteId"] = site;
-        var result = await h.CallRawAsync("who_is_on_network_faq", args);
-        var wire = JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
+        // The response as the client receives it: the SDK adds to the result, and the JSON-RPC message is what counts.
+        var (result, wire) = await h.CallOnWireAsync("who_is_on_network_faq", args);
         Assert.InRange(wire.Length, 1, Answer.ResultBudget);
         Assert.DoesNotContain("secret-marker", wire);
-        var answer = JsonNode.Parse(wire)!;
+        var answer = JsonNode.Parse(wire)!["result"]!;
         Assert.Null(answer["structuredContent"]);
         var view = Assert.IsType<JsonObject>(answer["_meta"]?[ViewResources.ViewMetaKey]);
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$", (string?)view["builtAt"]);
@@ -236,18 +237,7 @@ public partial class FaqTests
     public async Task Who_view_keeps_a_table_for_2000_clients_whose_names_fit_32_characters()
     {
         await using var h = await Harness.StartAsync();
-        h.Unifi.WithSite();
-        var nets = Enumerable.Range(0, 10).Select(i => $"eeeeeeee-0000-0000-0002-{i:D12}").ToList();
-        string Net(int i) => ($"Net {i} " + new string('é', 25)).PadRight(31, 'n'); // 31 characters
-        h.Unifi.Route("GET", $"{Site}/networks", FakeUnifi.Page([.. nets.Select((id, i) => $$"""{"id":"{{id}}","name":"{{Net(i)}}","vlanId":{{100 + i}} }""")]));
-        for (var i = 0; i < nets.Count; i++)
-            h.Unifi.Route("GET", $"{Site}/networks/{nets[i]}", $$"""{"ipv4Configuration":{"hostIpAddress":"10.{{i}}.0.1","prefixLength":16,"additionalHostIpSubnets":[{{string.Join(",", Enumerable.Range(0, 18).Select(k => $"\"172.{16 + i}.{k}.1/24\""))}}]} }""");
-        var device = ("Switch " + new string('ü', 19)).PadRight(30, 's'); // 30 characters
-        h.Unifi.Route("GET", $"{Site}/devices", FakeUnifi.Page($$"""{"id":"{{Switch}}","name":"{{device}}","macAddress":"00:00:00:00:00:02"}"""));
-        string Client(int n) => $$"""{"name":"{{($"p{n:D4} " + new string('é', 19)).PadRight(30, 'x')}}","type":"WIRED","ipAddress":"10.{{n % 10}}.{{n / 250}}.{{n % 250 + 2}}","macAddress":"aa:bb:cc:00:{{n / 256:x2}}:{{n % 256:x2}}","uplinkDeviceId":"{{Switch}}"}""";
-        for (var page = 0; page < 10; page++)
-            h.Unifi.Route("GET", $"{Site}/clients?offset={page * 200}&limit=200",
-                $$"""{"offset":{{page * 200}},"limit":200,"count":200,"totalCount":2000,"data":[{{string.Join(",", Enumerable.Range(page * 200, 200).Select(Client))}}]}""");
+        SeedTwoThousand(h.Unifi, subnets: 18, via: 30);
         var (v, text, _) = await WhoResult(h);
         Assert.Equal("clients", (string?)v["view"]); // a usable table, not the fallback message
         Assert.Equal(2000, (int)v["total"]!);
@@ -256,6 +246,50 @@ public partial class FaqTests
         Assert.Equal(10, v["networks"]!.AsArray().Count);
         Assert.StartsWith($"This view has {rows.Count} of 2000 clients.", text);
         Assert.DoesNotContain("too large to send", text);
+    }
+
+    // 2,000 clients on ten pages and ten networks with accented 30-character names, each network with this many
+    // additional subnets, all through one switch whose name is this many characters.
+    private static void SeedTwoThousand(FakeUnifi f, int subnets, int via)
+    {
+        f.WithSite();
+        var nets = Enumerable.Range(0, 10).Select(i => $"eeeeeeee-0000-0000-0002-{i:D12}").ToList();
+        string Net(int i) => ($"Net {i} " + new string('é', 25)).PadRight(31, 'n'); // 31 characters
+        f.Route("GET", $"{Site}/networks", FakeUnifi.Page([.. nets.Select((id, i) => $$"""{"id":"{{id}}","name":"{{Net(i)}}","vlanId":{{100 + i}} }""")]));
+        for (var i = 0; i < nets.Count; i++)
+            f.Route("GET", $"{Site}/networks/{nets[i]}", $$"""{"ipv4Configuration":{"hostIpAddress":"10.{{i}}.0.1","prefixLength":16,"additionalHostIpSubnets":[{{string.Join(",", Enumerable.Range(0, subnets).Select(k => $"\"172.{16 + i}.{k}.1/24\""))}}]} }""");
+        var device = ("Switch " + new string('ü', 19)).PadRight(via, 's');
+        f.Route("GET", $"{Site}/devices", FakeUnifi.Page($$"""{"id":"{{Switch}}","name":"{{device}}","macAddress":"00:00:00:00:00:02"}"""));
+        string Client(int n) => $$"""{"name":"{{($"p{n:D4} " + new string('é', 19)).PadRight(30, 'x')}}","type":"WIRED","ipAddress":"10.{{n % 10}}.{{n / 250}}.{{n % 250 + 2}}","macAddress":"aa:bb:cc:00:{{n / 256:x2}}:{{n % 256:x2}}","uplinkDeviceId":"{{Switch}}"}""";
+        for (var page = 0; page < 10; page++)
+            f.Route("GET", $"{Site}/clients?offset={page * 200}&limit=200",
+                $$"""{"offset":{{page * 200}},"limit":200,"count":200,"totalCount":2000,"data":[{{string.Join(",", Enumerable.Range(page * 200, 200).Select(Client))}}]}""");
+    }
+
+    // The SDK sends more than the tool's result: a JSON-RPC response with the request's id around it and, on the
+    // 2026-07-28 revision, the result's resultType and the server's identity in its _meta, about 280 characters here.
+    // These fixtures land a table within that much of the budget: when only the result was measured, 32 subnets and a
+    // 31-character switch name made a 120,247-character response, and three of the others went over too. The whole
+    // response must stay under the budget, on the newest revision and on one with sessions, and still carry a table.
+    [Fact]
+    public async Task Who_view_response_stays_under_the_budget_on_the_wire()
+    {
+        var longest = 0;
+        foreach (var (subnets, via, protocol) in new (int, int, string?)[]
+                 { (20, 32, null), (20, 40, null), (28, 39, null), (32, 31, null), (24, 32, null), (32, 31, "2025-11-25") })
+        {
+            await using var h = await Harness.StartAsync();
+            SeedTwoThousand(h.Unifi, subnets, via);
+            var (result, wire) = await h.CallOnWireAsync("who_is_on_network_faq", protocolVersion: protocol);
+            Assert.InRange(wire.Length, 1, Answer.ResultBudget);
+            Assert.Equal(protocol is null, JsonNode.Parse(wire)!["result"]!["_meta"]![MetaKeys.ServerInfo] is not null);
+            var v = result.Meta![ViewResources.ViewMetaKey]!;
+            Assert.Equal("clients", (string?)v["view"]);
+            Assert.InRange(v["clients"]!.AsArray().Count, 10, 299);
+            Assert.Equal(10, v["networks"]!.AsArray().Count);
+            if (protocol is null) longest = Math.Max(longest, wire.Length);
+        }
+        Assert.InRange(longest, Answer.ResultBudget - 500, Answer.ResultBudget); // the fixtures still reach the boundary
     }
 
     // The clients list is read up to this server's limit; past it, every count the view gives is a lower bound, and it
