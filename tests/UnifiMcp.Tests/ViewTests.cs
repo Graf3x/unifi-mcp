@@ -223,6 +223,17 @@ public class ViewTests
 
     private const string DevicePage = "views/device-diagnostics.html";
 
+    // One palette for every view: the dark and light tokens and the host-colour remap are the same text in each page.
+    [Fact]
+    public void Every_view_shares_the_device_views_palette()
+    {
+        static string Palette(string page) => string.Join("\n", System.Text.RegularExpressions.Regex
+            .Matches(ViewResources.Embedded(page).ReplaceLineEndings("\n"), @":root(\[[^\]]*\])? \{[^}]*\}").Select(m => m.Value));
+        var expected = Palette(DevicePage);
+        Assert.Equal(3, expected.Split(":root").Length - 1);
+        Assert.All(ViewResources.Views, v => Assert.Equal(expected, Palette(v.LogicalName)));
+    }
+
     [Fact]
     public void Device_follow_ups_start_with_the_echoed_query() =>
         Assert.Contains("Object.assign({}, model.query", ViewResources.Page(DevicePage));

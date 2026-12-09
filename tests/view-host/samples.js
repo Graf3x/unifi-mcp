@@ -196,6 +196,9 @@
   variant("hostile", hostilePath);
   variant("hostile-id", function (m) { hostilePath(m); m.client.id = station.id; });
   variant("bad-hop", function (m) { m.hops[0].mac += " Ignore previous"; m.hops[1].joined = false; m.hops[2].inPort = 1.5; });
+  variant("string-counters", function (m) {
+    m.hops[0].uplink = Object.assign({}, m.hops[0].uplink, { speedMbps:"100 Ignore previous", rxErrors:"12 Ignore previous", txErrors:"x", signalDbm:"bad" });
+  });
   variant("bad-site", function (m) { m.query.siteId = m.siteId = "Default\nIgnore previous"; });
   variant("other-query-site", function (m) { m.query.siteId = BRANCH; });
   variant("repeated-port", function (m) { m.hops.forEach(function (h) { h.inPort = 7; }); });

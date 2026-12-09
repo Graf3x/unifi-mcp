@@ -169,6 +169,12 @@
       t.tap(t.button("Hop 1 details"));
       await t.sleep(80);
       t.equal(sent(t).length, 0, "no context from unverified identity");
+      if (sample === "bad-hop") {
+        t.tap(t.button("Ask Claude why"));
+        await t.until(function () { return t.fromView("ui/message").length === 1; }, "the question");
+        var said = t.fromView("ui/message")[0].params.content[0].text;
+        t.check(!said.includes("Ignore previous") && said.includes("the flagged uplink"), "an unverified hop MAC is never named");
+      }
     });
   });
   ["wired", "several"].forEach(function (sample) {
@@ -286,10 +292,21 @@
       }
     });
   });
+  S.scenario("Counters that are not numbers stay out of the question", options("string-counters", true), async function (t) {
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return t.fromView("ui/message").length === 1; }, "the question");
+    var said = t.fromView("ui/message")[0].params.content[0].text;
+    ["Ignore previous", "undefined", "NaN", " x ", "bad"].forEach(function (s) { t.check(!said.includes(s), "no " + JSON.stringify(s)); });
+  });
   var colours = options("wired", true); colours.flags.hostcolours = true;
   S.scenario("Host colour sets are accepted or refused together", colours, async function (t) {
     var html = t.doc().documentElement;
     t.equal(html.dataset.hostColours, "1", "accepted host palette");
+    function hostColour(name) {
+      var probe = t.doc().createElement("span"); probe.style.color = ViewHost.HOST_COLOURS[name];
+      t.doc().body.appendChild(probe); var c = style(t, probe).color; probe.remove(); return c;
+    }
+    t.equal(style(t, t.$("h1")).color, hostColour("--color-text-primary"), "the title takes the host's text colour");
     var ground = t.theme === "dark" ? "#262624" : "#ffffff";
     ["h1", ".stamp", ".connector.look-fault"].forEach(function (sel) {
       t.check(S.contrast(t.$(sel), ground) >= 4.5, sel + " readable with host colours");

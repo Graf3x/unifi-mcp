@@ -215,7 +215,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP", "In port", "Link to next"],
                 hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
                     Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? (i == 0 && endpointInfo.Connection == "wifi" ? "Wi-Fi" : "?"),
-                    h.Uplink?.Label ?? (i == hops.Count - 1 && stopped is null ? "—" : "?") })));
+                    h.Uplink is { } up ? up.Label + (up.Flags.Count > 0 ? $" ({string.Join(", ", up.Flags)})" : "") : i == hops.Count - 1 && stopped is null ? "—" : "?" })));
             a.Line(weakest is not null ? $"**Weakest link:** {weakest.Reason}" : summary);
             const string noStation = "The console did not report the switch port for this client, only the device it uplinks through.";
             if (moved) a.Line(movedNote);

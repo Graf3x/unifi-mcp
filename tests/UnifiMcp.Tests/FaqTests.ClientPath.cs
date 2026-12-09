@@ -51,6 +51,8 @@ public partial class FaqTests
         Assert.Contains("Core Switch", text);
         Assert.Contains("UDM", text);
         Assert.Matches(@"UDM[^\n]*—", text);
+        Assert.Matches(@"\| 100 Mb half duplex \([^)\n]*errors[^)\n]*\) \|", text);
+        Assert.DoesNotMatch(@"\([^)]*half duplex[^)]*\)", (string)v["weakest"]!["reason"]!);
         var device = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = "00:00:00:00:00:01", ["port"] = 4 });
         var faceplate = device.Meta![ViewResources.ViewMetaKey]!;
         Assert.Equal("100 Mb", (string?)faceplate["portSpeedLabel"]);
@@ -68,6 +70,7 @@ public partial class FaqTests
         var (v, text) = await PathResult(h, "bulb");
         Assert.Single(text.Split("step failed:").Skip(1));
         Assert.Contains("No link measurements were reported", text);
+        Assert.Equal("No link measurements were reported.", (string?)v["linkSummary"]);
         Assert.Contains("Wi-Fi", text);
         Assert.Equal("wifi", (string?)v["client"]!["connection"]);
         Assert.False((bool)v["hops"]![0]!["joined"]!);
@@ -173,7 +176,7 @@ public partial class FaqTests
             $$"""{"id":"{{branch}}","name":"Branch","internalReference":"branch"}"""));
         var name = "branch" + new string('<', 2100);
         h.Unifi.Route("GET", $"/v1/sites/{branch}/clients", FakeUnifi.Page(Enumerable.Range(0, 40)
-            .Select(i => $$"""{"name":"{{name}}","id":"aaaaaaaa-0000-0000-0000-{{i:D12}}"}""").ToArray()));
+            .Select(i => $$"""{"name":"{{name}}","id":"aaaaaaaa-0000-0000-0000-{{i:D12}}","macAddress":"AA-BB-CC-00-00-{{i:X2}}"}""").ToArray()));
         var (v, text) = await PathResult(h, "branch", "Branch");
         Assert.Equal(branch, (string?)v["siteId"]);
         Assert.Equal(branch, (string?)v["query"]!["siteId"]);
@@ -181,6 +184,7 @@ public partial class FaqTests
         Assert.Equal(40, (int)v["total"]!);
         Assert.InRange(v["candidates"]!.AsArray().Count, 10, 20);
         Assert.All(v["candidates"]!.AsArray(), c => Assert.True(Guid.TryParse((string?)c!["id"], out _)));
+        Assert.All(v["candidates"]!.AsArray(), c => Assert.Matches("^[0-9a-f]{2}(:[0-9a-f]{2}){5}$", (string?)c!["mac"]));
         Assert.StartsWith($"This view has {v["candidates"]!.AsArray().Count} of 40 matching clients.", (string?)v["note"]);
         Assert.Contains((string)v["note"]!, text);
         var (missing, line) = await PathResult(h, "absent", "Branch");

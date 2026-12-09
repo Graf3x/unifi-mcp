@@ -8,7 +8,7 @@ follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
-  "In port" and "Link to next" columns and identifies the weakest measured link. Weak signal, half duplex and slow
+  "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
   negotiation take priority over historical errors or link drops. The answer reports when measurements are missing
   or the client record places a wired client on another switch.
 - Client lookup prefers an exact client ID or MAC over a partial name. A missing uplink is distinguished from a VPN
