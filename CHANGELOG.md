@@ -7,7 +7,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- An older copy of the device diagnostics view for the same device greys out when a newer one opens.
+- When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
+  device diagnostics view dims and stops refreshing and talking to Claude. Copies of different devices stay live.
 
 ### Changed
 

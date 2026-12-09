@@ -51,13 +51,12 @@ function resolvedAlpha(resolved) {
   return Math.min(1, Math.max(0, alpha.slice(-1) === "%" ? number / 100 : number));
 }
 
-/* Compare transcript keys, independent of when their frames were mounted. An absent host tie sorts as empty. */
+/* A mount id identifies a peer, including a twin in another tab. Only transcript fields order results. */
 function younger(a, b) {
   var at = Date.parse(a.builtAt), bt = Date.parse(b.builtAt);
   if (at !== bt) return at > bt;
   if (a.seq !== b.seq) return a.seq > b.seq;
-  if ((a.tie || "") !== (b.tie || "")) return (a.tie || "") > (b.tie || "");
-  return a.instance > b.instance;
+  return a.tie !== undefined && b.tie !== undefined && a.tie > b.tie;
 }
 
 function createApp(info, options) {
@@ -162,9 +161,12 @@ function createApp(info, options) {
       key = { instance: instance, builtAt: model.builtAt, seq: model.seq };
       var id = context && context.toolInfo && context.toolInfo.id;
       if (validId(id) && String(id).length <= 128) key.tie = String(id);
-      channel = new BroadcastChannel(options.channel);
-      channel.onmessage = receivePeer;
+      openChannel();
     } catch (e) { leaveElection(); } // the host may disable channels in its sandbox
+  }
+  function openChannel() {
+    channel = new BroadcastChannel(options.channel);
+    channel.onmessage = receivePeer;
   }
   function elect(next) {
     if (!channel) return;
@@ -175,19 +177,35 @@ function createApp(info, options) {
     announce("hello");
     recompute();
   }
-  function leaveElection() {
-    electionClosed = true;
-    window.removeEventListener("pagehide", leaveElection);
+  function closeChannel() {
     if (channel) {
       if (subject) channel.postMessage({ type: "bye", instance: key.instance });
       channel.close();
       channel = null;
     }
-    subject = null;
     peers.clear();
     recompute();
   }
-  window.addEventListener("pagehide", leaveElection);
+  function leaveElection() {
+    electionClosed = true;
+    window.removeEventListener("pagehide", pageHide);
+    window.removeEventListener("pageshow", pageShow);
+    closeChannel();
+    subject = null;
+  }
+  function pageHide(event) {
+    if (event.persisted) closeChannel();
+    else leaveElection();
+  }
+  function pageShow(event) {
+    if (!event.persisted || phase !== "ready" || !key || channel || electionClosed) return;
+    try {
+      openChannel();
+      announce("hello");
+    } catch (e) { leaveElection(); }
+  }
+  window.addEventListener("pagehide", pageHide);
+  window.addEventListener("pageshow", pageShow);
 
   /* The theme: the host's, else the system's. data-theme and the colour scheme go on <html> together, so the host's
      light-dark() colours resolve for the theme the page shows. */

@@ -577,6 +577,17 @@ public class DiagnosticTests
         Assert.Equal(Harness.SiteId, (await ViewAsync(h, new() { ["siteId"] = "Default" })).GetProperty("siteId").GetString());
     }
 
+    [Theory]
+    [InlineData("core", "device")]
+    [InlineData("toaster", "message")]
+    public async Task Device_and_message_views_keep_the_supplied_site_name(string device, string screen)
+    {
+        await using var h = await StartAsync();
+        var view = await ViewAsync(h, new() { ["siteId"] = "Default", ["device"] = device });
+        Assert.Equal(screen, view.GetProperty("view").GetString());
+        Assert.Equal("Default", view.GetProperty("siteId").GetString());
+    }
+
     [Fact]
     public async Task Device_view_for_no_match_or_several_is_a_message()
     {

@@ -128,10 +128,10 @@ Each decision states what was chosen and why. The plan holds the implementation 
   id, which can repeat, and iOS rehydration leaves it out.
 - **What takes part.** Only device subjects (`device:<mac>`, `devices:<site>`) and path subjects take part. Log, client,
   radio, WAN and change views are usually deliberately different investigations, so they show their age (D13) instead.
-- **Ordering.** No client-clock fallback, and `bye` is sent before the channel closes.
+- **Ordering.** Compare the server timestamp, assuming a nondecreasing server clock, then the sequence. With equal stamps, compare host ties only when both exist and differ. Twin mounts stay live. A persisted page sends `bye` before closing its channel and rejoins on restore.
 - **The channel.** Its name, `unifi-network/views/v1`, is a constant in each page that elects, passed to the bridge with
   the result's meta key. The bridge stays free of anything UniFi.
-- **The banner:** "Another copy of this is open later in the conversation; this one is read-only."
+- **The banner:** "A newer copy of `<device name>` is further down the conversation. This one no longer refreshes or asks Claude."
 
 **D3. Border and ground.**
 
@@ -380,6 +380,7 @@ written agreement, quoted here with its date.*
 | Id | Risk | Why accepted | Revisit when |
 |---|---|---|---|
 | R1 | A newer copy that unmounts without `pagehide` leaves an older copy greyed | The user scrolls to the newer copy; there is no safe timer-free alternative | A host reports teardown reliably |
+| R1a | A host sharing one origin across conversations can supersede the same subject across chats on the fixed channel | Claude scopes the origin to the conversation and connector | A supported host shares an origin across conversations |
 | R2 | The entry point may not show (it needs a remote connector, organisation access, the unified experience and a tools refresh) | This is outside the server's control; the view works without it | Never: this is a documentation matter |
 | R3 | A host that ignores the CSV BOM shows one stray character in the first header | It is harmless, and the BOM is needed for names in non-Latin scripts | A host is reported to break on it |
 | R4 | A host listed in `COMPAT` gets one undeclared `tools/call` or `ui/message` before a `-32601` latches it off (D10) | Only hosts with a "Host handshakes" record showing they serve the method undeclared are listed, so today's drill-in keeps working there; every other host is strict | Check A recorded; delete the table if every surface declares its capabilities |

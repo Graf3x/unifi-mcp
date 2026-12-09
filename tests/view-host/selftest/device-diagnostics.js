@@ -21,6 +21,7 @@
   var STILL = "Still waiting for the answer.";
   /* What the status line says: the page's one live region, always there, empty when it has nothing to say. */
   function said(t) { return t.text("#status"); }
+  function locked(button) { return button.getAttribute("aria-disabled") === "true"; }
   function liveRegion(t) { var line = t.$("#status"); return line && line.getAttribute("role") === "status" && !line.hidden && getComputedStyle(line).display !== "none"; }
   // A self-test entry put first in the bridge's COMPAT table, whatever entries the table already holds.
   function compat(entry) { return [["var COMPAT = {\n", "var COMPAT = {\n  " + entry + ",\n"]]; }
@@ -306,18 +307,18 @@
       t.equal(t.fromView().filter(notSize).length, before, "hovering sends nothing");
       t.$("#refresh").focus();
       t.key(t.$("#refresh"));
-      t.check(t.$("#refresh").disabled, "Refresh is disabled at once");
+      t.check(locked(t.$("#refresh")), "Refresh is disabled at once");
       return t.until(function () { call = t.fromView("tools/call")[0]; return call && t.answerTo(call.id); }, "the refreshed device");
     }).then(function () { return t.sleep(150); }).then(function () {
       t.equal(call.params.arguments, { device: CORE }, "tools/call arguments");
       t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 still selected");
-      t.check(t.doc().activeElement === t.port(5), "keyboard focus follows the selected port across Refresh");
+      t.check(t.doc().activeElement === t.$("#refresh"), "focus stays on Refresh across its redraw");
       t.equal(contexts(t).length, 1, "Refresh tells the model nothing");
-      t.check(t.$("#refresh").disabled, "Refresh is still disabled after the answer");
+      t.check(locked(t.$("#refresh")), "Refresh is still disabled after the answer");
       return t.sleep(9000); // real time: the tab must be in the foreground
     }).then(function () {
-      t.check(t.$("#refresh").disabled, "Refresh is still disabled 9 s later");
-      return t.until(function () { return !t.$("#refresh").disabled; }, "Refresh to come back", 3000);
+      t.check(locked(t.$("#refresh")), "Refresh is still disabled 9 s later");
+      return t.until(function () { return !locked(t.$("#refresh")); }, "Refresh to come back", 3000);
     }).then(function () {
       t.equal(t.fromView("tools/call").length, 1, "tools/call count");
     });
@@ -1023,9 +1024,9 @@
   // 1.2 s and the lock would be 0.2 s, so "at once" is checked within the next 20 ms poll.
   S.scenario("Refresh comes back at once after a call that got no answer", { sample: "core", flags: caps({ toolsnever: true }), clock: 0.02 }, function (t) {
     t.tap(t.$("#refresh"));
-    t.check(t.$("#refresh").disabled, "disabled while it waits");
+    t.check(locked(t.$("#refresh")), "disabled while it waits");
     return t.until(function () { return t.text("#status") === TIMED_OUT; }, "the timeout sentence", 4000).then(function () {
-      t.check(!t.$("#refresh").disabled, "Refresh is back with the sentence");
+      t.check(!locked(t.$("#refresh")), "Refresh is back with the sentence");
       t.tap(t.$("#refresh"));
       return t.until(function () { return t.fromView("tools/call").length === 2; }, "a second Refresh to go out");
     });
@@ -2025,10 +2026,9 @@
     function heights() { return t.fromView("ui/notifications/size-changed").map(function (m) { return m.params.height; }); }
     function last() { var h = heights(); return h[h.length - 1]; }
     var before, content;
-    return t.sleep(300).then(function () {
+    return t.until(function () { return last() === t.doc().body.offsetHeight; }, "the rendered device's height to reach the host").then(function () {
       before = last();
       content = t.$("#app").getBoundingClientRect().height;
-      t.equal(before, t.doc().body.offsetHeight, "settled: the host has the page's height");
       t.host.contextChanged({ safeAreaInsets: { top: 0, right: 0, bottom: 40, left: 0 } });
       return t.until(function () { return paddings(t)[2] === "52px"; }, "the bottom inset");
     }).then(function () {
@@ -2237,17 +2237,34 @@
   S.byHand("H17 the port list reads well on a phone", "needs eyes: tick 'phone: 320 px, touch' with the big sample, then Show all");
   S.byHand("H17 a screen reader reads the status line when it changes", "needs a screen reader: cancel a call, and hold a result for 60 s");
 
-  S.scenario("H10 Refresh on a portless device restores keyboard focus when the lock expires", { sample: "portless", flags: ALL, clock: FAST }, async function (t) {
+  S.scenario("H10 Refresh on a portless device keeps focus through the redraw and unlock", { sample: "portless", flags: ALL, clock: FAST }, async function (t) {
     var refresh = t.$("#refresh");
     refresh.focus();
     t.key(refresh);
     await t.until(function () { return refresh !== t.$("#refresh"); }, "the fresh header");
-    await t.until(function () { return t.doc().activeElement === t.$("#refresh"); }, "focus on the enabled Refresh");
+    t.check(t.doc().activeElement === t.$("#refresh"), "the new Refresh has focus");
+    await t.until(function () { return !locked(t.$("#refresh")); }, "the lock to expire");
+    t.check(t.doc().activeElement === t.$("#refresh"), "unlock leaves focus there");
+  });
+
+  S.scenario("H10 leaving the frame while Refresh waits keeps focus in the host", { sample: "portless", flags: ALL, clock: 0.05 }, async function (t) {
+    t.host.holdNextAnswer();
+    var refresh = t.$("#refresh"), outside = document.createElement("button");
+    t.frame.after(outside);
+    refresh.focus();
+    t.key(refresh);
+    await t.until(function () { return t.fromView("tools/call").length === 1; }, "the held Refresh");
+    try {
+      outside.focus();
+      t.host.release();
+      await t.until(function () { return refresh !== t.$("#refresh") && !locked(t.$("#refresh")); }, "the redraw and unlock");
+      t.check(document.activeElement === outside, "focus stays where the user moved it");
+    } finally { outside.remove(); }
   });
 
   /* --- P3c: elections between mounted copies ------------------------------------------------------------------- */
 
-  var BANNER = "Another copy of this is open later in the conversation; this one is read-only.";
+  function banner(name) { return "A newer copy of " + name + " is further down the conversation. This one no longer refreshes or asks Claude."; }
   var CHANNEL = "unifi-network/views/v1";
   function dimmed(doc) { return doc.getElementById("app").classList.contains("superseded"); }
   function later(model) { return Object.assign({}, model, { builtAt: new Date(Date.parse(model.builtAt) + 1).toISOString(), seq: model.seq + 1 }); }
@@ -2260,24 +2277,42 @@
   S.scenario("H19 older tiles drill into Core, yield to a later copy, and Back restores the tiles", { sample: "devices", flags: ALL }, async function (t) {
     t.tap(tileNamed(t, "Core Switch"));
     await t.until(function () { return t.button("Ask Claude why") && contexts(t).length === 1; }, "the drill-in and its context");
+    var ask = t.button("Ask Claude why");
+    ask.focus();
     // The tools/call just finished, with a newer stamp than either stored result. Only the mounting result may rank.
     var copy = await t.copy(later(t.sample.results.core));
     await t.until(function () { return dimmed(t.doc()); }, "the older Core to dim", 1000);
     t.check(!dimmed(copy.doc), "the later copy stays live");
-    t.check(liveRegion(t) && said(t) === BANNER, "the live region shows the read-only banner");
-    t.check(Number(getComputedStyle(t.$("#app")).opacity) < 1, "the older content is visibly dimmed");
-    var ask = t.button("Ask Claude why");
-    t.check(ask.disabled && t.button("Trace its path").disabled && t.$("#refresh").disabled, "Ask, Trace and Refresh disabled");
-    t.tap(ask);
-    // Bypass the disabled button to exercise the bridge gate with an open gesture latch.
-    ask.disabled = false;
+    var notice = t.$("#notice");
+    t.check(!notice.hidden && notice.nextElementSibling === t.$("#app"), "the notice is visible above the content");
+    t.equal(notice.textContent, banner("Core Switch"), "the notice identifies this device");
+    t.check(liveRegion(t) && said(t) === notice.textContent, "the live region announces the notice");
+    t.check(t.doc().activeElement === ask, "supersession leaves keyboard focus on Ask");
+    var calls = t.fromView("tools/call").length;
+    [ask, t.button("Trace its path"), t.$("#refresh")].forEach(function (button) {
+      t.check(!button.disabled && locked(button) && button.getAttribute("aria-describedby") === notice.id, button.textContent + " stays focusable and explains its lock");
+      t.key(button);
+    });
+    await t.sleep(50);
+    t.equal(said(t), notice.textContent, "locked controls ignore activation without reporting a failed request");
+    readable(t, ["#notice", ".bar .muted", ".port.look-up", ".port.look-fault", "#refresh", ".buttons .action"], GROUNDS[t.theme]);
+    t.equal(getComputedStyle(t.$(".face")).borderTopStyle, "dashed", "the faceplate border signals supersession");
+    var changes = new MutationObserver(function () {});
+    changes.observe(t.$("#status"), { subtree: true, childList: true, characterData: true });
+    t.tap(t.port(2));
+    t.equal(changes.takeRecords().length, 0, "selecting a port does not repeat the announcement");
+    changes.disconnect();
+    ask = t.button("Ask Claude why");
+    // Remove the page's Ask guard to reach the independent bridge gate with an open gesture latch.
+    ask.removeAttribute("aria-disabled");
     t.tap(ask);
     t.tap(t.port(5));
     await t.sleep(100);
-    t.equal(t.fromView("ui/message").length, 0, "neither click sends a message");
+    t.equal(t.fromView("ui/message").length, 0, "neither the controls nor the bridge let a message through");
+    t.equal(t.fromView("tools/call").length, calls, "Refresh made no call");
     t.equal(contexts(t).length, 1, "port selection sends no context while superseded");
     t.equal(t.port(5).getAttribute("aria-pressed"), "true", "local port selection still works");
-    t.check(t.button("Ask Claude why").disabled, "the redrawn panel is also disabled");
+    t.check(locked(t.button("Ask Claude why")), "the redrawn panel is also disabled");
     t.tap(t.button("Back"));
     await t.until(function () { return contexts(t).length === 2; }, "Back on live tiles to send its context");
     t.check(!dimmed(t.doc()) && said(t) === "" && !tileNamed(t, "Core Switch").disabled, "tiles live again");
@@ -2287,15 +2322,37 @@
     var copy = await t.copy(later(t.sample.results.big));
     await t.sleep(150);
     t.check(!dimmed(t.doc()) && !dimmed(copy.doc), "different device subjects are independent");
-    t.check(!t.$("#refresh").disabled && !copy.doc.getElementById("refresh").disabled, "both can refresh");
+    t.check(!locked(t.$("#refresh")) && !locked(copy.doc.getElementById("refresh")), "both can refresh");
   });
 
-  S.scenario("H19c reverse replay, equal milliseconds, numeric host id reused", { sample: "big", flags: ALL, context: { toolInfo: { id: 7 } } }, async function (t) {
+  S.scenario("H19c reverse replay at equal milliseconds is decided by the invocation sequence", { sample: "big", flags: ALL, context: { toolInfo: { id: 7 } } }, async function (t) {
     var newer = t.sample.results.big;
     var older = Object.assign({}, newer, { seq: newer.seq - 1 });
     var replay = await t.copy(older);
     await t.until(function () { return dimmed(replay.doc); }, "the older copy to yield", 1000);
     t.check(!dimmed(t.doc()), "the newest key wins despite an older key mounting last");
+  });
+
+  S.scenario("H19 twins of one transcript result both stay live", { sample: "core", flags: ALL, context: { toolInfo: { id: "toolu_same" } } }, async function (t) {
+    var probe = channelProbe();
+    try {
+      var twin = await t.copy(t.sample.results.core);
+      await t.until(function () { return probe.messages.some(function (m) { return m.type === "born"; }); }, "the mounts to exchange keys");
+      await t.sleep(100);
+      t.check(!dimmed(t.doc()) && !dimmed(twin.doc), "both twins stay live after the exchange");
+    } finally { probe.channel.close(); }
+  });
+
+  S.scenario("H19 the device name in the notice is local plain text", { sample: "hostile", flags: ALL }, async function (t) {
+    var model = clone(t.sample.results.hostile);
+    model.device.name = "<b>Lab Switch</b>";
+    t.host.send(resultOf(model));
+    await t.until(function () { return t.text("h1") === model.device.name; }, "the device name to change");
+    await t.copy(later(model));
+    await t.until(function () { return dimmed(t.doc()); }, "the older copy to yield");
+    t.equal(t.text("#notice"), banner(model.device.name), "the literal device name in the notice");
+    t.equal(t.$$("#notice *").length, 0, "the name creates no markup");
+    t.equal([contexts(t), t.fromView("ui/message")], [[], []], "announcing the notice sends nothing to Claude");
   });
 
   S.scenario("H19d historical result without seq stays live and never announces", { sample: "core", flags: ALL }, async function (t) {
@@ -2305,7 +2362,7 @@
       var historical = await t.copy(old);
       await t.copy(later(t.sample.results.core));
       await t.until(function () { return dimmed(t.doc()); }, "the two stamped copies to elect");
-      t.check(!dimmed(historical.doc) && !historical.doc.getElementById("refresh").disabled, "historical copy stays live");
+      t.check(!dimmed(historical.doc) && !locked(historical.doc.getElementById("refresh")), "historical copy stays live");
       t.equal(new Set(probe.messages.map(function (m) { return m.instance; })).size, 2, "only the two stamped mounts announced");
     } finally { probe.channel.close(); }
   });
@@ -2324,9 +2381,95 @@
         await t.until(function () {
           return !dimmed(t.doc()) && probe.messages.some(function (m) { return m.type === "bye" && m.instance === winner.instance; });
         }, "the departing winner's bye and recovery");
-        t.check(!t.$("#refresh").disabled && !t.button("Ask Claude why").disabled && said(t) === "", "controls live again");
+        t.check(!locked(t.$("#refresh")) && !locked(t.button("Ask Claude why")) && said(t) === "", "controls live again");
       } finally { probe.channel.close(); }
     });
+  });
+
+  S.scenario("H19f older tiles drill into a device a newer copy already shows", { sample: "devices", flags: ALL }, async function (t) {
+    var probe = channelProbe();
+    try {
+      await t.copy(later(t.sample.results.core));
+      await t.until(function () { return probe.messages.some(function (m) { return m.type === "born" && m.subject.startsWith("devices:"); }); }, "the tiles to hear the newer device");
+      t.tap(tileNamed(t, "Core Switch"));
+      await t.until(function () { return dimmed(t.doc()) && t.text("h1") === "Core Switch"; }, "the older copy to arrive superseded");
+      t.equal(t.text("#notice"), banner("Core Switch"), "the notice identifies the destination");
+      [t.$("#refresh"), t.button("Ask Claude why"), t.button("Trace its path")].forEach(function (b) {
+        t.check(locked(b) && b.getAttribute("aria-describedby") === "notice", b.textContent + " drawn locked");
+        t.tap(b);
+      });
+      await t.sleep(100);
+      t.equal(contexts(t), [], "the drill-in sent no context before drawing");
+      t.equal(t.fromView("tools/call").length, 1, "only the tile read reached the console");
+      t.equal(t.fromView("ui/message").length, 0, "no question or trace sent");
+    } finally { probe.channel.close(); }
+  });
+
+  S.scenario("H19 newer tiles announce a device on drill-in and the site on Back", { sample: "devices", flags: ALL }, async function (t) {
+    var older = await t.copy(Object.assign({}, t.sample.results.core, { builtAt: "2020-01-01T00:00:00.000Z" }));
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return dimmed(older.doc); }, "the older device to yield to the drill-in");
+    t.tap(t.button("Back"));
+    await t.until(function () { return !dimmed(older.doc); }, "the older device to revive after Back");
+  });
+
+  S.scenario("H19 a second host result changes the screen and keeps the mount's original rank", { sample: "devices", flags: ALL }, async function (t) {
+    var next = later(t.sample.results.core);
+    t.host.send(resultOf(later(next)));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "the second host result");
+    await t.copy(next);
+    await t.until(function () { return dimmed(t.doc()); }, "the original mount key to yield");
+  });
+
+  ["message", "text"].forEach(function (screen) {
+    S.scenario("H19 a host " + screen + " result leaves the subject with bye", { sample: "core", flags: ALL }, async function (t) {
+      var copy = await t.copy(later(t.sample.results.core));
+      await t.until(function () { return dimmed(t.doc()); }, "the newer copy to win");
+      var result = resultOf(t.sample.message);
+      if (screen === "text") delete result.params._meta;
+      copy.host.send(result);
+      await t.until(function () { return !dimmed(t.doc()); }, "the earlier copy to revive");
+      t.check(!dimmed(copy.doc) && copy.doc.getElementById("notice").hidden, "the replacement screen stays live");
+    });
+  });
+
+  S.scenario("H19 persisted pagehide leaves and pageshow rejoins with the same subject", { sample: "core", flags: ALL }, async function (t) {
+    var copy = await t.copy(later(t.sample.results.core));
+    await t.until(function () { return dimmed(t.doc()); }, "the newer copy to win");
+    function transition(doc, type) {
+      var win = doc.defaultView;
+      win.dispatchEvent(new win.PageTransitionEvent(type, { persisted: true }));
+    }
+    transition(copy.doc, "pagehide");
+    await t.until(function () { return !dimmed(t.doc()); }, "the surviving copy to revive");
+    transition(t.doc(), "pagehide");
+    transition(copy.doc, "pageshow");
+    transition(t.doc(), "pageshow");
+    await t.until(function () { return dimmed(t.doc()); }, "the restored peers to elect again");
+    t.check(!dimmed(copy.doc), "the newer copy stays live");
+    copy.host.cancel();
+    await t.until(function () { return !dimmed(t.doc()); }, "the cancelled copy to leave");
+    transition(copy.doc, "pageshow");
+    await t.sleep(100);
+    t.check(!dimmed(t.doc()), "pageshow cannot revive a cancelled election");
+  });
+
+  S.scenario("H19 superseded during Refresh: the redrawn button stays locked after the timer", { sample: "core", flags: ALL, clock: 0.05 }, async function (t) {
+    t.host.holdNextAnswer();
+    var refresh = t.$("#refresh");
+    t.tap(refresh);
+    await t.until(function () { return t.fromView("tools/call").length === 1; }, "the held Refresh");
+    var copy = await t.copy(later(t.sample.results.core));
+    await t.until(function () { return dimmed(t.doc()); }, "the older copy to yield");
+    t.host.release();
+    await t.until(function () { return refresh !== t.$("#refresh"); }, "the fresh header");
+    await t.sleep(650); // 10 seconds at this clock scale is half a second
+    t.check(locked(t.$("#refresh")), "unlock kept the superseded Refresh locked");
+    t.tap(t.$("#refresh"));
+    copy.host.cancel();
+    await t.until(function () { return !dimmed(t.doc()); }, "the older copy to revive");
+    t.equal(t.fromView("tools/call").length, 1, "the locked Refresh ignored activation");
+    t.check(!locked(t.$("#refresh")), "the timer had expired before revival");
   });
 
   S.scenario("H19 same-site tiles elect, other sites stay live", { sample: "devices", flags: ALL }, async function (t) {
@@ -2335,6 +2478,16 @@
     var same = await t.copy(tiles);
     await t.until(function () { return dimmed(t.doc()); }, "the older site's tiles to yield");
     t.check(!dimmed(other.doc) && !dimmed(same.doc), "each site's newest tiles stay live");
+    t.equal(t.text("#notice"), banner("this site's device list"), "the notice names the list");
+    t.flags.down = true;
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return /503/.test(said(t)); }, "the console's sentence on superseded tiles");
+    t.flags.down = false;
+    t.flags.refuse = true;
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return /Could not refresh/.test(said(t)); }, "the refusal on superseded tiles");
+    t.check(!t.$("#notice").hidden, "the notice stays visible with the error");
+    t.flags.refuse = false;
     t.tap(tileNamed(t, "Core Switch"));
     await t.until(function () { return t.$("h1") && !dimmed(t.doc()); }, "the superseded tiles can open a live device");
   });
@@ -2350,8 +2503,12 @@
       });
       await t.sleep(100);
       t.check(!dimmed(t.doc()), "every malformed announcement was ignored");
+      // February 30 parses as March 2. An invalid hello must receive no born, even if its date ranks older.
+      probe.channel.postMessage(Object.assign({}, valid, { type: "hello", builtAt: "2026-02-30T10:00:00.000Z" }));
       probe.channel.postMessage(valid);
       await t.until(function () { return dimmed(t.doc()); }, "a valid announcement to win");
+      await t.sleep(100);
+      t.check(!probe.messages.some(function (m) { return m.type === "born"; }), "no reply to a normalized invalid date");
       probe.channel.postMessage({ type: "bye", instance: valid.instance, extra: true });
       await t.sleep(100);
       t.check(dimmed(t.doc()), "malformed bye ignored");
@@ -2376,11 +2533,27 @@
     [[changed({ seq: 2 }), first], true],
     [[changed({ tie: "b" }), changed({ tie: "a" })], true],
     [[first, changed({ tie: "a" })], false],
-    [[changed({ instance: "0000000000000002" }), first], true],
+    [[changed({ tie: "a" }), first], false],
+    [[changed({ instance: "0000000000000002" }), first], false],
     [[first, first], false],
   ]);
 
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
+
+  S.real("real input: Tab away during Refresh keeps the new keyboard position", { sample: "core", flags: ALL, clock: 0.2 },
+    "press Tab while Refresh holds focus", async function (t) {
+      t.host.holdNextAnswer();
+      var refresh = t.$("#refresh");
+      refresh.focus();
+      refresh.click();
+      await t.until(function () { return t.fromView("tools/call").length === 1; }, "the held Refresh");
+      t.prompt("press Tab (Refresh has focus)");
+      await t.until(function () { return t.doc().activeElement === t.port(1); }, "Tab from Refresh to the first port", 180000);
+      t.prompt(null);
+      t.host.release();
+      await t.until(function () { return refresh !== t.$("#refresh") && !locked(t.$("#refresh")); }, "the redraw and unlock");
+      t.check(t.doc().activeElement === t.port(1), "the user's new keyboard position survives both");
+    });
 
   function onlyGesture(type) { return [["var GESTURES = [\"pointerdown\", \"keydown\", \"click\"];", "var GESTURES = [\"" + type + "\"];"]]; }
   function realQuestion(t, path) {

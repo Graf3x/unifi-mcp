@@ -49,7 +49,8 @@
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
   .bar .grow { flex: 1 1 200px; min-width: 0; }
   .action { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
-  .action:hover:not(:disabled) { border-color: var(--blue); }
+  .action:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--blue); }
+  .action[aria-disabled="true"] { cursor: default; border: 1px dashed var(--muted); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
   .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); padding: 10px 12px; }
   button.tile:hover:not(:disabled) { border-color: var(--blue); }
@@ -107,10 +108,11 @@
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   /* The one live region. It is always in the page, empty when there is nothing to say, so a change to it is read out. */
   #status { margin-top: 10px; color: var(--orange); overflow-wrap: anywhere; }
-  #status:empty { margin: 0; }
+  #status:empty, #status:has(> .sr-only:only-child) { margin: 0; }
   #status.plain { color: var(--text); }
   #status.quiet { color: var(--muted); }
-  #app.superseded { opacity: 0.65; }
+  #notice { border-inline-start: 3px solid var(--muted); padding-inline-start: 8px; margin-bottom: 10px; overflow-wrap: anywhere; }
+  #app.superseded :is(.face, .tile) { border-style: dashed; }
   .cant { color: var(--muted); }
   p.cant { margin-bottom: 10px; }
 
@@ -137,6 +139,7 @@
 </style>
 </head>
 <body>
+<p id="notice" hidden></p>
 <main id="app" aria-busy="true"><p class="muted">Waiting for the answer…</p></main>
 <p id="status" role="status"></p>
 <script>
@@ -148,6 +151,7 @@
   var CHANNEL = "unifi-network/views/v1";
   var app = createApp({ name: "unifi-device-diagnostics", version: "1" }, { metaKey: META_KEY, channel: CHANNEL });
   var root = document.getElementById("app"), statusLine = document.getElementById("status");
+  var notice = document.getElementById("notice");
   var state = { model: null, devicesModel: null, selectedPort: null, allPorts: false };
 
   function el(tag, className, text) {
@@ -179,12 +183,8 @@
      is not one, "quiet" for a note. more: text shown after it, muted. */
   var superseded = false;
   function setStatus(text, tone, more) {
-    if (superseded) {
-      text = "Another copy of this is open later in the conversation; this one is read-only.";
-      tone = "plain";
-      more = null;
-    }
     var said = text ? String(text).slice(0, 400) : "";
+    if (!said && (!statusLine.firstChild || statusLine.firstChild === announcement)) return;
     statusLine.textContent = said;
     statusLine.className = said && tone ? tone : "";
     if (said && more) statusLine.appendChild(el("span", "muted", " " + more));
@@ -193,13 +193,33 @@
   var redrawPanel = null;
   /* The port buttons on screen, as { port, button }; none when no device with ports shows. */
   var portButtons = [];
+  var announcement = el("span", "sr-only");
+  function updateNotice() {
+    notice.hidden = !superseded;
+    if (!superseded) {
+      announcement.remove();
+      notice.textContent = "";
+      return;
+    }
+    var device = state.model && state.model.device;
+    var name = device ? device.name || "(unnamed)" : "this site's device list";
+    var text = "A newer copy of " + name + " is further down the conversation. This one no longer refreshes or asks Claude.";
+    if (notice.textContent === text) return;
+    notice.textContent = text;
+    announcement.textContent = text;
+    statusLine.appendChild(announcement);
+  }
+  function updateAction(button) {
+    if (superseded || (button.id === "refresh" && refreshing)) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
+    if (superseded) button.setAttribute("aria-describedby", notice.id);
+    else button.removeAttribute("aria-describedby");
+  }
   app.onSuperseded(function (older) {
     superseded = older;
     root.classList.toggle("superseded", older);
-    setStatus("");
-    var refresh = document.getElementById("refresh");
-    if (refresh) refresh.disabled = older || refreshing;
-    root.querySelectorAll(".buttons button").forEach(function (button) { button.disabled = older; });
+    updateNotice();
+    root.querySelectorAll("#refresh, .buttons button").forEach(updateAction);
   });
   function replace(nodes) {
     redrawPanel = null;
@@ -244,16 +264,14 @@
      on the first port; on the button with the same words. */
   function focusHeld() {
     var node = document.activeElement;
-    if (!node || !root.contains(node)) return null;
-    if (node.tagName === "H1") return { heading: true };
+    if (!document.hasFocus() || !node || !root.contains(node)) return null;
     var entry = portButtons.filter(function (e) { return e.button === node; })[0];
     return entry ? { port: entry.port.index } : node.classList.contains("more") ? { more: true } : { words: node.textContent };
   }
   function refocus(held) {
     if (!held) return;
     var more = root.querySelector(".more"), node;
-    if (held.heading) node = root.querySelector("h1");
-    else if (held.more) node = more || (portButtons[0] && portButtons[0].button);
+    if (held.more) node = more || (portButtons[0] && portButtons[0].button);
     else if (held.words !== undefined) node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
     else {
       var entry = portButtons.filter(function (e) { return e.port.index === held.port; })[0];
@@ -421,9 +439,7 @@
       bar.appendChild(back);
     }
     var title = el("div", "grow");
-    var heading = el("h1", "", d.name || "(unnamed)");
-    heading.tabIndex = -1;
-    title.appendChild(heading);
+    title.appendChild(el("h1", "", d.name || "(unnamed)"));
     var facts = el("p", "muted");
     facts.appendChild(document.createTextNode((d.model || "?") + " · "));
     facts.appendChild(el("span", d.online ? "" : "bad", d.state));
@@ -449,22 +465,17 @@
     var refresh = el("button", "action", "Refresh");
     refresh.type = "button";
     refresh.id = "refresh";
-    refresh.disabled = refreshing || superseded;
+    updateAction(refresh);
     refresh.addEventListener("click", function () {
       // The console keeps an answer for 10 seconds, so a sooner refresh would only show the same one. A call that got
       // no answer (refused, or out of time) left nothing kept, so Refresh comes back at once.
       if (refreshing || superseded) return;
-      var restore = document.activeElement === refresh;
-      if (restore) (root.querySelector(".port[aria-pressed=true]") || heading).focus({ preventScroll: true });
-      var started = navigation;
       refreshing = true;
-      refresh.disabled = true;
+      updateAction(refresh);
       function unlock() {
         refreshing = false;
         var current = document.getElementById("refresh");
-        if (current) current.disabled = superseded;
-        if (restore && started === navigation && current && !current.disabled && document.activeElement === root.querySelector("h1"))
-          current.focus({ preventScroll: true });
+        if (current) updateAction(current);
       }
       open(d.mac, null, navigation, false).then(function (answered) {
         if (!answered) return unlock();
@@ -558,15 +569,19 @@
     if (app.canMessage() && list(port.flags).length > 0 && isMac(device.mac)) { // the question names the device by its MAC
       var why = el("button", "action", "Ask Claude why");
       why.type = "button";
-      why.disabled = superseded;
-      why.addEventListener("click", function () { say(whyMessage(device, port)); });
+      updateAction(why);
+      why.addEventListener("click", function () {
+        if (!why.hasAttribute("aria-disabled")) say(whyMessage(device, port));
+      });
       buttons.appendChild(why);
     }
     if (app.canMessage() && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
       var trace = el("button", "action", "Trace its path");
       trace.type = "button";
-      trace.disabled = superseded;
-      trace.addEventListener("click", function () { say("Trace the network path of the client with MAC " + connected[0].mac + "."); });
+      updateAction(trace);
+      trace.addEventListener("click", function () {
+        if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + ".");
+      });
       buttons.appendChild(trace);
     }
     if (buttons.childNodes.length > 0) panel.appendChild(buttons);
@@ -703,8 +718,9 @@
     var mac = model.view === "device" && model.device && model.device.mac;
     var site = model.siteId;
     var tiles = model.view === "devices" && typeof site === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(site);
-    app.elect(isMac(mac) ? "device:" + mac.toLowerCase().replace(/-/g, ":") : tiles ? "devices:" + site.toLowerCase() : null);
     setStatus("");
+    app.elect(isMac(mac) ? "device:" + mac.toLowerCase().replace(/-/g, ":") : tiles ? "devices:" + site.toLowerCase() : null);
+    if (superseded) updateNotice(); // the subject or device name may change while the copy still yields
     draw(model, announce);
   }
 
