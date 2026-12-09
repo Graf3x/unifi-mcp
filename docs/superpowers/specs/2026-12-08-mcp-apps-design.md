@@ -1,8 +1,8 @@
 # MCP Apps program: design
 
-Status: requirements agreed by the owner on 2026-12-08. The decisions below go with plan revision 2,
-`docs/superpowers/plans/2026-12-08-mcp-apps.md`, which was reworked after the plan reviews by Astra and Fable (the plan's
-appendix lists every finding and its disposition). The sections under "Records" are filled in as the program runs: a
+Status: requirements agreed by the owner on 2026-12-08. The decisions below go with plan revision 3,
+`docs/superpowers/plans/2026-12-08-mcp-apps.md`, which was reworked after the plan reviews by Astra and Fable, then amended
+after Astra's re-check (the plan's appendix lists every finding and its disposition). The sections under "Records" are filled in as the program runs: a
 dated entry each time, never rewritten.
 
 Base: `origin/main` at `2cfe133` (v0.14.0). The faceplate spec, `2026-11-21-switch-faceplate-design.md`, still holds
@@ -129,13 +129,16 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - **What takes part.** Only device subjects (`device:<mac>`, `devices:<site>`) and path subjects take part. Log, client,
   radio, WAN and change views are usually deliberately different investigations, so they show their age (D13) instead.
 - **Ordering.** No client-clock fallback, and `bye` is sent before the channel closes.
+- **The channel.** Its name, `unifi-network/views/v1`, is a constant in each page that elects, passed to the bridge with
+  the result's meta key. The bridge stays free of anything UniFi.
 - **The banner:** "Another copy of this is open later in the conversation; this one is read-only."
 
 **D3. Border and ground.**
 
 - `prefersBorder: false`, set explicitly.
 - When the host gives valid background and text colours, `html` and `body` are both transparent (`data-host-colours="1"`).
-  Otherwise the page paints its own ground.
+  Valid means each passes the style filter and is a usable colour (`CSS.supports("color", v)`, no `var(`), so a value
+  such as `banana` never makes the ground transparent. Otherwise the page paints its own ground.
 - Withdrawn variables are cleared.
 - No `preferredDisplayMode`: it would move every answer card to the side panel.
 
@@ -152,6 +155,9 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - The view gets what the text leaves, at most 80 KiB.
 - Builders shrink their lists by halving until the view fits, then fall back to a message. Strings are clipped on the
   server.
+- The text is clipped too, when escaping swells it, so the message fallback always fits.
+- Log pages never lose rows: a page shrinks only to a limit that divides its own, and the echoed query rescales the page
+  number, so the next page starts after the last row delivered.
 - Tests assert that a usable view survives the worst case.
 
 **D6. Log paging.**
@@ -160,6 +166,8 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - **The window.** It is pinned with a new optional `until` argument, so pages never shift.
 - **Dedupe.** Events are deduplicated by the console's event id. Without an id they are never dropped.
 - **Counts.** They come with every first page for the view. The text keeps today's rule.
+- **Continuing.** "Load older" uses the page and limit the latest answer echoed, so a page shrunk to fit (D5) skips and
+  repeats nothing.
 
 **D7. CSV.**
 
@@ -175,19 +183,29 @@ Each decision states what was chosen and why. The plan holds the implementation 
   unchanged (a golden test).
 - **The preview is a bounded, redacted copy:**
   - every field in the form's order, fully expanded;
-  - secret-named values withheld, with an explicit marker. The form itself shows every value, because the owner must
+  - secret values withheld, with an explicit marker, by the redactor's own rule (one shared predicate, so bare
+    pre-shared keys are withheld as the redactor hides them). The form itself shows every value, because the owner must
     see what is sent; the preview stays in the transcript, so it never holds a secret.
-  - an explicit "too large: read the form" state when the change is too large for the form, on every branch.
+  - the path as the document's template, never the expanded path, so no typed id or query value can make it unbounded;
+  - an explicit too-large state when the change is too large for the form, on every branch.
 - **Outcomes** are fixed codes: `awaiting`, `not-sent` (with a reason), `confirm-preview`, `sent` (with status and
-  approval), `refused` and `unknown`.
+  approval), `refused` and `unknown`. A non-2xx answer never claims that nothing changed: a 500 after dispatch cannot
+  show it.
+- **Instructions follow what happened.** The server says whether a form was actually shown (`FormShown`). The card's
+  first line, its too-large sentence and its withheld marker come from a fixed table keyed by outcome, reason and
+  `FormShown`, so a card never sends the reader to a form that did not open.
 - **Kept out:** MRTR state, answers, tokens and console bodies.
-- **The gate:** a single table, G1-G5 in the plan.
+- **The gate:** a single table, G0-G6 in the plan.
+  - The spike must approve once (a synthetic record, removed afterwards) as well as decline, and must show whether the
+    final result reaches the view; without that evidence there is no decision (G0).
   - P7b proceeds as a preview only if all of these hold:
     - the form is unchanged (S2);
     - the host refuses a view's call to a model-only write (S4);
     - Claude Code and Codex still work (S6);
     - the view holds the change while the form is open (S1, S3).
-  - Otherwise P7b is cut, or rescoped to an "outcome receipt" only with the owner's written agreement.
+  - If the view gets the change only with the final result, and that result is shown to reach it on both runs and after
+    a reload, P7b is cut, or rescoped to an "outcome receipt" only with the owner's written agreement. If the final
+    result does not reach it, P7b is cancelled.
 
 **D9. What may reach the model.**
 
@@ -195,7 +213,9 @@ Each decision states what was chosen and why. The plan holds the implementation 
   - fixed phrases;
   - validated MACs and UUIDs;
   - numbers;
-  - `token()`-checked enum values (`^[A-Z0-9_]{1,64}$`, else `(other)`);
+  - `token()`-checked enum values: only values in a fixed allow-list, else `(other)`. The lists are constants in C#
+    (severities, the known log categories and events, `WAN` to `WAN4`, the flag words the readings emit), never read from
+    the console; a well-shaped console string such as `PRIVATE_CUSTOMER` is `(other)`;
   - owner-set device and port names.
 - **Never:** client names or hostnames, log messages, SSIDs, search text, or unvalidated identifiers.
 - **Actions without a valid target are not drawn.**
@@ -203,8 +223,13 @@ Each decision states what was chosen and why. The plan holds the implementation 
 **D10. Capabilities.**
 
 - Negotiated capabilities are kept from the handshake.
-- **Tool calls:** allowed when `serverTools` is declared. If it is absent, they are allowed until the first `-32601`,
-  which turns them off. This becomes strict once owner check A shows that every Claude surface declares the capability.
+- **Strict by default.** Tool calls need `serverTools`, messages need `message.text` and model context needs
+  `updateModelContext.text` ([T] `McpUiHostCapabilities`). A `-32601` turns a method off for the page on any host.
+- **A compatibility exception for verified hosts only.** A constant table, keyed by the handshake's `hostInfo.name`, lists
+  the methods a host is verified to serve without declaring the capability. Only those get "allowed until the first
+  `-32601`". The table starts empty, and an entry needs a record under "Host handshakes" (the spike's S0 or owner check
+  A). Kept because a strict gate could silently remove today's drill-in on a Claude surface that serves calls without
+  declaring `serverTools`; scoped so that no unverified host gets a call it did not advertise.
 - **Downloads:** only with `downloadFile`.
 - **Fullscreen:** only when it is in `availableDisplayModes`.
 - **A failed handshake:** shows a sentence pointing to the text reply, instead of waiting forever.
@@ -248,6 +273,7 @@ no timer.
 | The page paints its own ground | Transparent under valid host colours | Requirement 1, [C] theming |
 | No `_meta.ui` on the resource | `{"prefersBorder": false}` | D3 |
 | The bridge lives inside the page | Spliced from a shared file | D1 |
+| An up port without `full_duplex` is flagged and shown as half duplex | Half only when `full_duplex` is present and false; missing is unknown ("?") | One rule for faceplate and path (D14); unknown is never half (Astra re-check A12) |
 
 ## Records
 
@@ -274,6 +300,22 @@ and [T]: `ui/initialize` (`protocolVersion`, `appInfo`, `appCapabilities`), `ui/
 (`content?`, `structuredContent?`), `tool-input`, `tool-input-partial`, `tool-result`, `host-context-changed`, and
 `hostCapabilities.serverTools`.
 
+### P2 acceptance amendment
+
+| Date | Change | Why |
+|---|---|---|
+| 2026-12-08 | P2's acceptance now allows the added `createApp.pure = {};` line besides the two bracketing comment lines | Astra re-check N1: the old wording contradicted the plan's own "Bridge file" step. P2 shipped at `18a097a` with that line (`mcp-app-bridge.js:69`), so the amendment records what was accepted; no code changes. |
+
+### Host handshakes (S0, owner check A)
+
+*What each host reports at `ui/initialize`: `hostInfo.name` and version, the keys of `hostCapabilities` (with the
+modality keys under `message` and `updateModelContext`), and whether drill-in (`tools/call`) and "Ask Claude"
+(`ui/message`) worked. Keys only, never values a user typed. D10's `COMPAT` table may hold an entry only when a row here
+shows that host serving a method it did not declare. Record S0 before P3a merges.*
+
+| Date | Host and surface | `hostInfo.name` | Capability keys | `tools/call` worked | `ui/message` worked | `COMPAT` entry |
+|---|---|---|---|---|---|---|
+
 ### Spike outcomes (P7a)
 
 *Fill in after the spike prerelease. Record the host, its version, the audit lines (`via mrtr` or `via elicit`), and only
@@ -281,17 +323,18 @@ synthetic values.*
 
 | Id | Question | Outcome | Date | Evidence |
 |---|---|---|---|---|
-| S1 | When the view mounts during an MRTR write; the order of notifications; the MRTR or session path | | | |
-| S2 | The owner's form is unchanged; decline and approve behave as today | | | |
+| S0 | The handshake per Claude surface (also recorded under "Host handshakes") | | | |
+| S1 | When the view mounts during an MRTR write; the order of notifications; the MRTR or session path; whether the `final` marker reaches the view on the declined and the approved run | | | |
+| S2 | The owner's form is unchanged; decline and the required approve (one synthetic record, sent once, then removed in the UniFi app) behave as today | | | |
 | S3 | `_meta` on the input-required result reaches the view while the form is open | | | |
 | S4 | Claude refuses a view's `tools/call` to a `["model"]` write; no audit line for it | | | |
 | S5 | What Claude does with a view-originated call that answers "input required" | | | |
 | S6 | Claude Code and Codex still list and run the write; Codex still shows the form | | | |
-| S7 | A reloaded conversation redraws the view with the final result | | | |
+| S7 | A reloaded conversation redraws the view with the final result and its `final` marker | | | |
 
 ### P7 gate decision
 
-*The matching row of the plan's D8 table (G1-G5) and what follows. A G5 rescope to "outcome receipt" needs the owner's
+*The matching row of the plan's D8 table (G0-G6) and what follows. A G5 rescope to "outcome receipt" needs the owner's
 written agreement, quoted here with its date.*
 
 | Date | Row | Decision | Owner's agreement (G5 only) |
@@ -303,7 +346,7 @@ written agreement, quoted here with its date.*
 
 | Item | Claude web | Claude desktop | Claude iOS | Claude Code | Codex |
 |---|---|---|---|---|---|
-| `hostCapabilities` (keys only) and `availableDisplayModes` | | | | n/a | n/a |
+| `hostInfo.name`, `hostCapabilities` (keys only, with `message`/`updateModelContext` modalities) and `availableDisplayModes` | | | | n/a | n/a |
 | Writes listed and run, form shown (P1 visibility) | | | | | |
 | Supersession: the older copy of the same switch greys out | | | | n/a | n/a |
 | Theme blends in light and dark | | | | n/a | n/a |
@@ -329,7 +372,7 @@ written agreement, quoted here with its date.*
 | R1 | A newer copy that unmounts without `pagehide` leaves an older copy greyed | The user scrolls to the newer copy; there is no safe timer-free alternative | A host reports teardown reliably |
 | R2 | The entry point may not show (it needs a remote connector, organisation access, the unified experience and a tools refresh) | This is outside the server's control; the view works without it | Never: this is a documentation matter |
 | R3 | A host that ignores the CSV BOM shows one stray character in the first header | It is harmless, and the BOM is needed for names in non-Latin scripts | A host is reported to break on it |
-| R4 | Until check A, `tools/call` is allowed without `serverTools` (the latch, D10) | A strict gate could break today's drill-in on a host that serves calls without declaring the capability | Check A recorded |
+| R4 | A host listed in `COMPAT` gets one undeclared `tools/call` or `ui/message` before a `-32601` latches it off (D10) | Only hosts with a "Host handshakes" record showing they serve the method undeclared are listed, so today's drill-in keeps working there; every other host is strict | Check A recorded; delete the table if every surface declares its capabilities |
 | R5 | `_meta` may or may not count toward Claude's ~150,000-character threshold | The budget assumes it does (120,000 characters combined) | Check B records large-view hydration |
 | R6 | WAN `downtime_history` fields other than `start`/`end`, and some WAN event keys, are unknown | Unknown fields are left out, and unknown keys are `other`, never guessed | Check B captures the key names |
 | R7 | The model can type a secret into a write body, which the form shows | The owner must see what is sent; the preview withholds secret-named values | Never: this is by design |
