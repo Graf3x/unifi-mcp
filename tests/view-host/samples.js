@@ -86,7 +86,7 @@
     ] },
     messageOnly: { view: "message", builtAt: BUILT, message: "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP." },
     down: { view: "message", builtAt: BUILT, message: "The console answered 503 to GET /api/s/default/stat/device: service unavailable" },
-    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile },
+    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp }, // portless: an AP, whose answer lists no ports
     byMac: {},
   };
   [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { set.byMac[m.device.mac] = m; });

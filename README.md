@@ -1249,7 +1249,8 @@ After a release that changes either script, install it again (step 3's first two
 For a local run: `MCP_LISTEN=http://127.0.0.1:5199 MCP_ALLOW_LOOPBACK_TCP=true MCP_ALLOWED_LOGINS=you@example.com dotnet run --project src/UnifiMcp`.
 To exercise the device diagnostics view without a host, serve the repository root with any static file server and open
 `tests/view-host/index.html`: it plays the host's side with sample answers, and splices the shared bridge
-(`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. `?selftest=1` runs the scripted
+(`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. The host declares no capability
+until you tick it, as a strict host would, and answers `-32601` to what it does not offer. `?selftest=1` runs the scripted
 checks in both themes and prints a pass/fail table; keep its tab in the foreground, since one check waits out a real
 10 s lock.
 

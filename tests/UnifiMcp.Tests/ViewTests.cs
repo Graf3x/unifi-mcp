@@ -128,10 +128,7 @@ public class ViewTests
     [Fact]
     public void The_view_host_splices_with_the_same_marker()
     {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "unifi-mcp.slnx"))) dir = dir.Parent;
-        Assert.NotNull(dir);
-        var host = File.ReadAllText(Path.Combine(dir!.FullName, "tests", "view-host", "index.html"));
+        var host = File.ReadAllText(RepoFile("tests", "view-host", "index.html"));
         Assert.Contains("var MARKER = \"" + ViewResources.BridgeMarker + "\";", host);
     }
 
@@ -187,15 +184,86 @@ public class ViewTests
         Assert.DoesNotContain(rule, ViewResources.Page(DevicePage));
 
     // An answer that arrives after the user moved on (another tile, Back, a new result from the host) must not replace
-    // the screen. Each of those starts a new navigation; Refresh keeps the current one.
+    // the screen, nor one that arrives after the host cancelled the call or tore the view down. Each of those starts a
+    // new navigation; Refresh keeps the current one.
     [Fact]
     public void The_view_drops_answers_to_calls_the_user_moved_on_from()
     {
         var html = ViewResources.Embedded(DevicePage);
         Assert.Equal(2, Count(html, "if (token !== navigation) return;")); // the answer and the refusal
-        Assert.Contains("open(mac, button, ++navigation)", html); // a tile
-        Assert.Contains("open(d.mac, null, navigation)", html);   // Refresh
-        Assert.Equal(3, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result
+        Assert.Contains("open(mac, button, ++navigation, true)", html); // a tile
+        Assert.Contains("open(d.mac, null, navigation, false)", html);  // Refresh
+        Assert.Equal(5, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result, cancel, teardown
+        Assert.Contains("app.onCancelled(function (cancel) {\n    navigation++;", html.ReplaceLineEndings("\n"));
+        Assert.Contains("app.onTeardown(function () { navigation++; });", html);
+    }
+
+    // P3a's protocol hygiene, pinned as text in the bridge: the requests a host sends (ping, teardown, anything else is
+    // "Method not found"), cancel, the timeout table, the capability gates and their verified exceptions, and the
+    // gesture backstop for what reaches the model.
+    [Theory]
+    [InlineData("\"ui/notifications/tool-cancelled\"")] [InlineData("-32601")] [InlineData("\"Method not found\"")]
+    [InlineData("\"ui/resource-teardown\"")] [InlineData("var TIMEOUTS = {")] [InlineData("present(c.serverTools)")]
+    [InlineData("present(c.updateModelContext) && present(c.updateModelContext.text)")] [InlineData("present(c.message) && present(c.message.text)")]
+    [InlineData("var COMPAT = {")] [InlineData("\"no-gesture\"")] [InlineData("if (code === -32601) off[waiting.method] = true;")]
+    [InlineData("window.addEventListener(\"pointerdown\", act, true);")] [InlineData("window.addEventListener(\"keydown\", act, true);")]
+    [InlineData("\"ui/initialize\": 15000, \"tools/call\": 60000, \"ui/message\": 60000, \"ui/update-model-context\": 10000,")]
+    [InlineData("\"ui/request-display-mode\": 10000, \"ui/download-file\": 600000,")]
+    public void The_bridge_keeps_protocol_hygiene(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
+
+    // Context reaches the model only from the user's own click: a tile or a candidate announces the device it opens,
+    // and a device the host delivered never announces, with ports or without.
+    [Theory]
+    [InlineData("open(mac, button, ++navigation, true)")] [InlineData("if (announce) tellModel(device, null);")]
+    [InlineData("select(chosen, announce);")] [InlineData("if (model) show(model, false);")]
+    public void The_device_view_tells_the_model_only_what_the_user_opened(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(DevicePage));
+
+    // setTimeout is allowed only for the bridge's request timeouts, the Refresh lock and the one "still waiting" note.
+    [Fact]
+    public void Timers_are_only_the_ones_allowed()
+    {
+        Assert.Equal(1, Count(ViewResources.Embedded(ViewResources.BridgeName), "setTimeout("));
+        var page = ViewResources.Embedded(DevicePage);
+        Assert.Equal(2, Count(page, "setTimeout("));
+        Assert.Contains("}, 10000);", page); // the Refresh lock
+        Assert.Contains("}, 60000);", page); // the still-waiting note
+    }
+
+    // D10: a host is let off a capability it did not declare only on recorded evidence. Each COMPAT entry,
+    // "<hostInfo.name>|<method>": "<date>, <surface>", must match a row of the spec's "Host handshakes" table that names
+    // the entry; the table starts empty.
+    [Fact]
+    public void Every_compat_entry_names_its_host_handshake_record()
+    {
+        var bridge = ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n");
+        var table = System.Text.RegularExpressions.Regex.Match(bridge, @"\nvar COMPAT = \{(?<body>[^{}]*)\};\n");
+        Assert.True(table.Success, "the bridge has no flat COMPAT table");
+        var body = table.Groups["body"].Value;
+        var entries = System.Text.RegularExpressions.Regex.Matches(body,
+            "\"(?<host>[^\"|]+)\\|(?<method>tools/call|ui/message|ui/update-model-context)\"\\s*:\\s*\"(?<date>\\d{4}-\\d{2}-\\d{2}), (?<surface>[^\"]+)\",?");
+        Assert.Equal(body.Count(c => c == ':'), entries.Count); // nothing in the table that this check cannot read
+
+        var spec = File.ReadAllText(RepoFile("docs", "superpowers", "specs", "2026-12-08-mcp-apps-design.md")).ReplaceLineEndings("\n");
+        var start = spec.IndexOf("\n### Host handshakes", StringComparison.Ordinal);
+        Assert.True(start >= 0, "the spec has no Host handshakes record");
+        var end = spec.IndexOf("\n### ", start + 1, StringComparison.Ordinal);
+        var rows = spec[start..(end < 0 ? spec.Length : end)].Split('\n').Where(l => System.Text.RegularExpressions.Regex.IsMatch(l, @"^\| \d{4}-")).ToList();
+        foreach (System.Text.RegularExpressions.Match e in entries)
+        {
+            var key = e.Groups["host"].Value + "|" + e.Groups["method"].Value;
+            Assert.True(rows.Any(r => r.StartsWith($"| {e.Groups["date"].Value} | {e.Groups["surface"].Value} |", StringComparison.Ordinal) && r.Contains($"`{key}`", StringComparison.Ordinal)),
+                $"COMPAT entry {key} has no Host handshakes row for {e.Groups["date"].Value}, {e.Groups["surface"].Value} that names it");
+        }
+    }
+
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "unifi-mcp.slnx"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine([dir!.FullName, .. parts]);
     }
 
     private static int Count(string text, string part) => text.Split(part).Length - 1;

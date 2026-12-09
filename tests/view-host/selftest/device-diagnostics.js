@@ -1,23 +1,49 @@
-/* Self-test scenarios for the device diagnostics view (the faceplate plan's H1-H11, where they can be scripted), loaded
-   by selftest.js for ?selftest=1&view=device-diagnostics. */
+/* Self-test scenarios for the device diagnostics view (the faceplate plan's H1-H11, where they can be scripted, and the
+   MCP Apps plan's H12-H18 from P3a), loaded by selftest.js for ?selftest=1&view=device-diagnostics.
+
+   The host declares nothing by default (D10), so a scenario that clicks through to the console, asks Claude or tells
+   the model names what the host offers (ALL, or caps({...}) for less). Clicks that may reach the model go through
+   t.tap or t.key: the bridge's gesture latch ignores a bare click(). */
 (function (S) {
   "use strict";
   var CORE = "aa:00:00:00:00:03", RACK = "aa:00:00:00:00:05", FLEX = "aa:00:00:00:00:06";
   var GROUNDS = { dark: "rgb(15, 19, 24)", light: "rgb(246, 248, 250)" };
+  var CANT = "This host can't fetch more here; ask Claude.";
+  var FAILED = "This view couldn't connect to Claude. The answer is in the text of this reply.";
+  var TIMED_OUT = "No answer in 60 seconds. Try again.";
+  var FAST = 0.01; // the clock hook: the bridge's 60 s become 0.6 s, its 15 s 0.15 s
+  var COMPAT_TABLE = "var COMPAT = {\n};";
+  function compat(entry) { return [[COMPAT_TABLE, "var COMPAT = {\n  " + entry + "\n};"]]; }
+
+  var ALL = { serverTools: true, message: true, updateModelContext: true };
+  function caps(over) {
+    var f = {};
+    Object.keys(ALL).forEach(function (k) { f[k] = ALL[k]; });
+    Object.keys(over || {}).forEach(function (k) { f[k] = over[k]; });
+    return f;
+  }
+
   function tileNamed(t, name) { return t.$$(".tile").filter(function (b) { var n = b.querySelector(".name"); return n && n.textContent === name; })[0] || null; }
   function dd(t, term) {
     var dts = t.$$(".facts dt");
     for (var i = 0; i < dts.length; i++) if (dts[i].textContent === term) return dts[i].nextElementSibling.textContent;
     return null;
   }
+  function contexts(t) { return t.fromView("ui/update-model-context").map(function (m) { return m.params.content[0].text; }); }
+  function notSize(m) { return m.method !== "ui/notifications/size-changed"; }
+  function skeletonUp(t) { return !!t.$(".skeleton"); }
 
-  S.scenario("H1 devices: tiles in the server's order, marks; handshake order; the frame grows", { sample: "devices" }, function (t) {
+  /* --- the faceplate plan's H1-H11 ------------------------------------------------------------------------------- */
+
+  S.scenario("H1 devices: tiles in the server's order, marks; handshake order; the frame grows", { sample: "devices", flags: ALL }, function (t) {
     // The first report can come before the result is drawn; wait for the one that measures the tiles.
     var grown = function () { var s = t.fromView("ui/notifications/size-changed"); return s.length > 0 && s[s.length - 1].params.height > 80; };
     return t.until(grown, "a size-changed above 80 px").then(function () { return t.sleep(100); }).then(function () {
       var tiles = t.$$(".tile");
       t.equal(tiles.map(function (b) { return b.querySelector(".name").textContent; }),
         t.sample.results.devices.devices.map(function (d) { return d.name; }), "tiles, in the order the server gave");
+      t.check(tiles.every(function (b) { return b.tagName === "BUTTON"; }), "every tile is a button when the host serves tool calls");
+      t.equal(t.$(".cant"), null, "no can't-fetch sentence");
       t.check(tileNamed(t, "Garage AP").querySelector(".bad") && tileNamed(t, "Garage AP").querySelector(".bad").textContent === "offline", "the offline tile is marked offline");
       t.check(tileNamed(t, "Core Switch").querySelector(".chip.update"), "Core Switch carries the update mark");
       t.equal(tileNamed(t, "Rack Switch").querySelectorAll(".chip.issue").length, 3, "Rack Switch issue chips");
@@ -35,57 +61,59 @@
     });
   });
 
-  S.scenario("H2 a tile opens its device with one tools/call; Back returns with none", { sample: "devices" }, function (t) {
-    tileNamed(t, "Core Switch").click();
+  S.scenario("H2 a tile opens its device with one tools/call; Back returns with none", { sample: "devices", flags: ALL }, function (t) {
+    t.tap(tileNamed(t, "Core Switch"));
     return t.until(function () { return t.text("h1") === "Core Switch"; }, "the Core Switch header").then(function () {
       var calls = t.fromView("tools/call");
       t.equal(calls.length, 1, "tools/call count");
       t.equal(calls[0].params, { name: "device_diagnostics_faq", arguments: { device: CORE } }, "tools/call params");
       t.equal(t.fromView("ui/message").length, 0, "ui/message count");
-      t.button("Back").click();
+      t.tap(t.button("Back"));
       return t.until(function () { return t.$$(".tile").length === 7 && t.fromView("ui/update-model-context").length === 2; }, "the tiles again");
     }).then(function () {
       t.equal(t.fromView("tools/call").length, 1, "tools/call count after Back");
-      t.equal(t.fromView("ui/update-model-context").slice(-1)[0].params.content[0].text,
-        "The user is looking at the device list in the device diagnostics view.", "context after Back");
+      t.equal(contexts(t).slice(-1)[0], "The user is looking at the device list in the device diagnostics view.", "context after Back");
     });
   });
 
-  S.scenario("H3 message: the sentence and two candidates; a candidate opens like a tile", { sample: "message" }, function (t) {
+  S.scenario("H3 message: the sentence and two candidates; a candidate opens like a tile", { sample: "message", flags: ALL }, function (t) {
     t.equal(t.text(".sentence"), "'switch' matches 2 devices; use the IP or MAC.", "sentence");
     t.equal(t.$$(".tile").length, 2, "candidate tiles");
-    tileNamed(t, "Rack Switch").click();
+    t.tap(tileNamed(t, "Rack Switch"));
     return t.until(function () { return t.text("h1") === "Rack Switch"; }, "the Rack Switch header").then(function () {
       t.equal(t.fromView("tools/call").map(function (m) { return m.params.arguments.device; }), [RACK], "tools/call");
       t.equal(t.fromView("ui/message").length, 0, "ui/message count");
+      return t.until(function () { return contexts(t).length === 1; }, "the candidate's context");
+    }).then(function () {
+      t.check(/^The user is looking at Rack Switch \(aa:00:00:00:00:05\) in the device diagnostics view, port 31 /.test(contexts(t)[0]), "a candidate click announces (" + contexts(t)[0] + ")");
     });
   });
 
-  S.scenario("H3 messageOnly: the sentence alone", { sample: "messageOnly" }, function (t) {
+  S.scenario("H3 messageOnly: the sentence alone", { sample: "messageOnly", flags: ALL }, function (t) {
     t.equal(t.text(".sentence"), "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP.", "sentence");
     t.equal(t.$$(".tile").length, 0, "tiles");
     return Promise.resolve();
   });
 
-  S.scenario("H4 text-only result: the text in place of the view, no error", { sample: "devices", flags: { textonly: true } }, function (t) {
+  S.scenario("H4 text-only result: the text in place of the view, no error", { sample: "devices", flags: caps({ textonly: true }) }, function (t) {
     t.equal(t.text("#app pre"), "(the markdown answer for a 'devices' result)", "text shown");
     t.equal(t.$$(".tile").length, 0, "tiles");
     return Promise.resolve();
   });
 
-  S.scenario("H5 console down, then refused: the screen stays, the status line says why", { sample: "devices" }, function (t) {
-    tileNamed(t, "Core Switch").click();
+  S.scenario("H5 console down, then refused: the screen stays, the status line says why", { sample: "devices", flags: ALL }, function (t) {
+    t.tap(tileNamed(t, "Core Switch"));
     return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch").then(function () {
       t.flags.down = true;
-      t.button("Back").click();
-      tileNamed(t, "Core Switch").click();
+      t.tap(t.button("Back"));
+      t.tap(tileNamed(t, "Core Switch"));
       return t.until(function () { return !t.$("#status").hidden; }, "the status line");
     }).then(function () {
       t.equal(t.$$(".tile").length, 7, "the tiles stay");
       t.equal(t.text("#status"), "The console answered 503 to GET /api/s/default/stat/device: service unavailable", "status (down)");
       t.flags.down = false;
       t.flags.refuse = true;
-      tileNamed(t, "Desk Switch").click();
+      t.tap(tileNamed(t, "Desk Switch"));
       return t.until(function () { return /declined/.test(t.text("#status")); }, "the refusal");
     }).then(function () {
       t.equal(t.$$(".tile").length, 7, "the tiles stay after a refusal");
@@ -94,52 +122,36 @@
     });
   });
 
-  S.scenario("serverTools not offered: tools/call is refused with -32601 and the screen stays", { sample: "devices", flags: { serverTools: false } }, function (t) {
-    t.equal(t.answerTo(t.fromView("ui/initialize")[0].id).result.hostCapabilities.serverTools, undefined, "serverTools is not offered");
-    tileNamed(t, "Core Switch").click();
-    return t.until(function () { return !t.$("#status").hidden; }, "the status line").then(function () {
-      var call = t.fromView("tools/call")[0];
-      t.equal(t.answerTo(call.id).error.code, -32601, "the host's answer to that tools/call");
-      t.equal(t.$$(".tile").length, 7, "the tiles stay");
-      t.equal(t.text("#status"), "Could not refresh: Method not found.", "status");
+  S.scenario("the host declares nothing by default and answers -32601 to what it does not offer", { sample: "devices" }, function (t) {
+    var init = t.answerTo(t.fromView("ui/initialize")[0].id).result;
+    t.equal(init.hostCapabilities, {}, "no capability declared by default");
+    t.equal(init.hostInfo, { name: "view-host", version: "0" }, "hostInfo");
+    t.equal(init.hostContext.availableDisplayModes, undefined, "no display modes by default");
+    ["tools/call", "ui/message", "ui/update-model-context", "ui/download-file", "ui/request-display-mode"].forEach(function (method, i) {
+      t.postFromView({ jsonrpc: "2.0", id: 9100 + i, method: method, params: method === "tools/call" ? { name: "device_diagnostics_faq", arguments: {} } : {} });
+    });
+    return t.until(function () { return [0, 1, 2, 3, 4].every(function (i) { return t.answerTo(9100 + i); }); }, "five answers").then(function () {
+      t.equal([0, 1, 2, 3, 4].map(function (i) { var a = t.answerTo(9100 + i); return a.error && a.error.code; }), [-32601, -32601, -32601, -32601, -32601], "each refused with -32601");
     });
   });
 
-  S.scenario("message not offered: ui/message is refused with -32601 and the status line says so", { sample: "hostile", flags: { message: false } }, function (t) {
-    t.equal(t.answerTo(t.fromView("ui/initialize")[0].id).result.hostCapabilities.message, undefined, "message is not offered");
-    t.button("Ask Claude why").click();
-    return t.until(function () { return !t.$("#status").hidden; }, "the status line").then(function () {
-      t.equal(t.answerTo(t.fromView("ui/message")[0].id).error.code, -32601, "the host's answer to that ui/message");
-      t.equal(t.text("#status"), "Claude did not take the message.", "status");
-    });
-  });
-
-  S.scenario("updateModelContext not offered: -32601, swallowed by the view", { sample: "core", flags: { updateModelContext: false } }, function (t) {
-    t.equal(t.answerTo(t.fromView("ui/initialize")[0].id).result.hostCapabilities.updateModelContext, undefined, "updateModelContext is not offered");
-    t.port(5).click();
-    return t.until(function () { return t.fromView("ui/update-model-context").length === 2; }, "the context for port 5").then(function () {
-      return t.sleep(100);
-    }).then(function () {
-      t.check(t.fromView("ui/update-model-context").every(function (m) { var a = t.answerTo(m.id); return a && a.error && a.error.code === -32601; }), "every context update got -32601");
-      t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 selected");
-      t.check(t.$("#status").hidden, "no status line");
-    });
-  });
-
-  S.scenario("the host serves only what it offers: other tools refused, unknown methods -32601, ping answered", { sample: "devices" }, function (t) {
-    var init = t.answerTo(t.fromView("ui/initialize")[0].id).result.hostCapabilities;
-    t.equal(init, { serverTools: {}, message: { text: {} }, updateModelContext: { text: {} } }, "the capabilities offered by default");
+  S.scenario("the host serves only what it offers: other tools refused, unknown methods -32601, ping answered", { sample: "devices", flags: caps({ downloadFile: true, fullscreen: true }) }, function (t) {
+    var init = t.answerTo(t.fromView("ui/initialize")[0].id).result;
+    t.equal(init.hostCapabilities, { serverTools: {}, message: { text: {} }, updateModelContext: { text: {} }, downloadFile: {} }, "the capabilities offered");
+    t.equal(init.hostContext.availableDisplayModes, ["fullscreen"], "the display modes offered");
     t.postFromView({ jsonrpc: "2.0", id: 9001, method: "tools/call", params: { name: "delete_network", arguments: {} } });
     t.postFromView({ jsonrpc: "2.0", id: 9002, method: "tools/call", params: { name: "device_diagnostics_faq", arguments: { device: FLEX } } });
     t.postFromView({ jsonrpc: "2.0", id: 9003, method: "ui/open-link", params: { url: "about:blank" } });
     t.postFromView({ jsonrpc: "2.0", id: 9004, method: "ping" });
-    return t.until(function () { return [9001, 9002, 9003, 9004].every(function (id) { return t.answerTo(id); }); }, "four answers").then(function () {
+    t.postFromView({ jsonrpc: "2.0", id: 9005, method: "ui/request-display-mode", params: { mode: "fullscreen" } });
+    return t.until(function () { return [9001, 9002, 9003, 9004, 9005].every(function (id) { return t.answerTo(id); }); }, "five answers").then(function () {
       var refused = t.answerTo(9001);
       t.equal(refused.error && refused.error.code, -32000, "a tool not open to the view is refused");
       t.check(refused.result === undefined && /delete_network/.test(refused.error.message), "the refusal names the tool (" + JSON.stringify(refused) + ")");
       t.equal(t.answerTo(9002).result._meta["unifi-network/view"].device.name, "Desk Switch", "the view's own tool is answered");
       t.equal(t.answerTo(9003).error && t.answerTo(9003).error.code, -32601, "a method the host does not serve");
       t.equal(t.answerTo(9004).result, {}, "ping");
+      t.equal(t.answerTo(9005).result, { mode: "fullscreen" }, "a display mode on offer");
       t.equal(t.$$(".tile").length, 7, "the screen is untouched");
     });
   });
@@ -158,7 +170,7 @@
     });
   });
 
-  S.scenario("H7 core: blocks, looks and marks, port 2 selected, its panel, context per selection", { sample: "core" }, function (t) {
+  S.scenario("H7 core: blocks, looks and marks, port 2 selected, its panel; context only per selection", { sample: "core", flags: ALL }, function (t) {
     var blocks = t.$$(".face .block");
     t.equal(blocks.map(function (b) { return b.querySelectorAll("button.port").length; }), [12, 12, 2], "ports per block");
     t.check(blocks[2].classList.contains("others"), "the SFP group stands apart");
@@ -176,19 +188,19 @@
     t.check(/^Counters run since the device restarted, 2 d 0 h ago\.$/.test(t.text(".panel .small")), "the counters line");
     t.check(/suspect the cable/.test(t.text(".panel .note")), "the note");
     t.equal(t.$$(".legend > span").length, 6, "legend entries");
-    var context = t.fromView("ui/update-model-context");
-    t.equal(context.length, 1, "context on open");
-    t.equal(context[0].params, { content: [{ type: "text", text: "The user is looking at Core Switch (aa:00:00:00:00:03) in the device diagnostics view, port 2 (\"NAS\"; up; errors, flapping, half duplex, slow link)." }] }, "context text");
-    p5.click();
+    t.equal(contexts(t), [], "no context on open: the host delivered it");
+    t.tap(p5);
     t.equal(p5.getAttribute("aria-pressed"), "true", "port 5 selected");
     t.equal(p2.getAttribute("aria-pressed"), "false", "port 2 no longer selected");
     t.check(t.$$("button.port").every(function (b) { return b.tabIndex === 0; }), "every port is in the tab order");
-    return t.until(function () { return t.fromView("ui/update-model-context").length >= 2; }, "the context for port 5").then(function () {
-      return t.sleep(100);
-    }).then(function () {
-      var all = t.fromView("ui/update-model-context");
-      t.equal(all.length, 2, "one context per selection");
-      t.check(/port 5 \("Printer"; up; slow link\)\.$/.test(all[1].params.content[0].text), "context names port 5");
+    return t.until(function () { return contexts(t).length >= 1; }, "the context for port 5").then(function () {
+      t.tap(t.port(2));
+      return t.until(function () { return contexts(t).length >= 2; }, "the context for port 2");
+    }).then(function () { return t.sleep(100); }).then(function () {
+      t.equal(contexts(t), [
+        "The user is looking at Core Switch (aa:00:00:00:00:03) in the device diagnostics view, port 5 (\"Printer\"; up; slow link).",
+        "The user is looking at Core Switch (aa:00:00:00:00:03) in the device diagnostics view, port 2 (\"NAS\"; up; errors, flapping, half duplex, slow link).",
+      ], "one context per selection");
     });
   });
 
@@ -221,19 +233,17 @@
     return Promise.resolve();
   });
 
-  S.scenario("H8 gateway: header only", { sample: "gateway" }, function (t) {
+  S.scenario("H8 gateway: header only, and no context", { sample: "gateway", flags: ALL }, function (t) {
     t.equal(t.text("h1"), "Gateway", "header");
     t.equal([t.$(".face"), t.$(".legend"), t.$(".panel")], [null, null, null], "no faceplate, legend or panel");
-    t.equal(t.fromView("ui/update-model-context").map(function (m) { return m.params.content[0].text; }),
-      ["The user is looking at Gateway (aa:00:00:00:00:04) in the device diagnostics view."], "context");
-    return Promise.resolve();
+    return t.sleep(200).then(function () { t.equal(contexts(t), [], "context"); });
   });
 
-  S.scenario("H9 hostile: names are text; the messages carry the MAC and the exact question", { sample: "hostile" }, function (t) {
+  S.scenario("H9 hostile: names are text; the messages carry the MAC and the exact question", { sample: "hostile", flags: ALL }, function (t) {
     t.equal(dd(t, "Connected"), "<img src=x onerror=alert(1)>", "the client's name as literal text");
     t.equal(t.$$("img").length + t.$$("b").length, 0, "no markup from a name");
-    t.button("Trace its path").click();
-    t.button("Ask Claude why").click();
+    t.tap(t.button("Trace its path"));
+    t.tap(t.button("Ask Claude why"));
     return t.until(function () { return t.fromView("ui/message").length === 2; }, "two ui/message").then(function () {
       var sent = t.fromView("ui/message").map(function (m) { return m.params; });
       t.equal(sent[0], { role: "user", content: [{ type: "text", text: "Trace the network path of the client with MAC cc:00:00:00:00:09." }] }, "trace message");
@@ -244,31 +254,31 @@
     });
   });
 
-  S.scenario("H9 a refused ui/message says so in the status line", { sample: "hostile", flags: { nomessage: true } }, function (t) {
-    t.button("Ask Claude why").click();
+  S.scenario("H9 a refused ui/message says so in the status line", { sample: "hostile", flags: caps({ nomessage: true }) }, function (t) {
+    t.tap(t.button("Ask Claude why"));
     return t.until(function () { return !t.$("#status").hidden; }, "the status line").then(function () {
       t.equal(t.text("#status"), "Claude did not take the message.", "status");
+      t.check(t.button("Ask Claude why"), "a refusal is not -32601: the button stays");
     });
   });
 
-  function notSize(m) { return m.method !== "ui/notifications/size-changed"; }
-
-  S.scenario("H10 Refresh: one tools/call, locked for 10 s, the selected port kept; hovering sends nothing", { sample: "core" }, function (t) {
-    var before;
-    t.port(5).click();
-    return t.until(function () { return t.fromView("ui/update-model-context").length === 2; }, "the context for port 5").then(function () {
+  S.scenario("H10 Refresh: one tools/call, locked for 10 s, the selected port kept, no context; hovering sends nothing", { sample: "core", flags: ALL }, function (t) {
+    var before, call;
+    t.tap(t.port(5));
+    return t.until(function () { return contexts(t).length === 1; }, "the context for port 5").then(function () {
       // size-changed may land at any time as the frame settles; only messages a hover could cause count.
       before = t.fromView().filter(notSize).length;
       ["mouseover", "mouseenter", "mousemove"].forEach(function (type) { t.port(7).dispatchEvent(new MouseEvent(type, { bubbles: true })); });
       return t.sleep(200);
     }).then(function () {
       t.equal(t.fromView().filter(notSize).length, before, "hovering sends nothing");
-      t.$("#refresh").click();
+      t.tap(t.$("#refresh"));
       t.check(t.$("#refresh").disabled, "Refresh is disabled at once");
-      return t.until(function () { return t.fromView("tools/call").length === 1 && t.fromView("ui/update-model-context").length === 3; }, "the refreshed device");
-    }).then(function () {
-      t.equal(t.fromView("tools/call")[0].params.arguments, { device: CORE }, "tools/call arguments");
+      return t.until(function () { call = t.fromView("tools/call")[0]; return call && t.answerTo(call.id); }, "the refreshed device");
+    }).then(function () { return t.sleep(150); }).then(function () {
+      t.equal(call.params.arguments, { device: CORE }, "tools/call arguments");
       t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 still selected");
+      t.equal(contexts(t).length, 1, "Refresh tells the model nothing");
       t.check(t.$("#refresh").disabled, "Refresh is still disabled after the answer");
       return t.sleep(9000); // real time: the tab must be in the foreground
     }).then(function () {
@@ -279,7 +289,7 @@
     });
   });
 
-  S.scenario("H11 port 23: five names then +2 more, no trace; an unflagged port has no question and no note", { sample: "core" }, function (t) {
+  S.scenario("H11 port 23: five names then +2 more, no trace; an unflagged port has no question and no note", { sample: "core", flags: ALL }, function (t) {
     t.port(23).click();
     t.equal(dd(t, "Connected"), "console, receiver, set-top box, speaker, tv +2 more", "connected");
     t.equal(t.button("Trace its path"), null, "no trace for seven");
@@ -293,13 +303,13 @@
 
   // The first answer is held until the user has moved on and the second answer is drawn, then released: it must not
   // replace the screen. Removing the view's "if (token !== navigation) return;" guards makes this fail.
-  S.scenario("a slow answer the user moved on from is dropped", { sample: "devices" }, function (t) {
+  S.scenario("a slow answer the user moved on from is dropped", { sample: "devices", flags: ALL }, function (t) {
     var core, desk;
     t.host.holdNextAnswer();
-    tileNamed(t, "Core Switch").click();
+    t.tap(tileNamed(t, "Core Switch"));
     return t.until(function () { return t.host.held() === 1; }, "the Core Switch call, held").then(function () {
       core = t.fromView("tools/call")[0];
-      tileNamed(t, "Desk Switch").click();
+      t.tap(tileNamed(t, "Desk Switch"));
       return t.until(function () { return t.text("h1") === "Desk Switch"; }, "Desk Switch");
     }).then(function () {
       desk = t.fromView("tools/call")[1];
@@ -315,8 +325,354 @@
     });
   });
 
+  /* --- P3a: H12-H18 ---------------------------------------------------------------------------------------------- */
+
+  S.scenario("H12 tool-input only (a device): the skeleton, then the result replaces it and the frame grows once", { sample: "core", flags: caps({ inputonly: true }), start: skeletonUp }, function (t) {
+    var app = t.$("#app"), sizesBefore;
+    t.equal(app.getAttribute("aria-busy"), "true", "#app is busy");
+    t.equal(t.$$(".skeleton .face .block .sk-port").length, 24, "24 grey ports");
+    var rows = {};
+    t.$$(".sk-port").forEach(function (p) { rows[p.getBoundingClientRect().top] = (rows[p.getBoundingClientRect().top] || 0) + 1; });
+    t.equal(Object.keys(rows).map(function (k) { return rows[k]; }), [12, 12], "two rows of 12");
+    t.equal(t.$$(".skeleton .bar .sk-title").length, 1, "a header bar");
+    t.equal(t.$$(".sk-tile").length + t.$$(".tile").length + t.$$("button").length, 0, "no tiles and no buttons");
+    t.equal(t.text(".skeleton .sr-only"), "Waiting for the answer…", "the words for a screen reader");
+    t.check(t.$(".skeleton [aria-hidden=\"true\"] .sk-port"), "the shapes are hidden from a screen reader");
+    var reduce = t.frame.contentWindow.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+    t.equal(getComputedStyle(t.$(".sk-port")).animationName, reduce ? "pulse" : "none", "the pulse follows prefers-reduced-motion");
+    t.equal(t.$(".waiting"), null, "no still-waiting note yet");
+    t.equal(t.fromView("tools/call").length + t.fromView("ui/update-model-context").length, 0, "nothing sent while waiting");
+    return t.sleep(300).then(function () {
+      var sizes = t.fromView("ui/notifications/size-changed");
+      sizesBefore = sizes.length;
+      t.check(sizesBefore > 0, "the skeleton reported its height");
+      t.host.sendResult();
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result");
+    }).then(function () { return t.sleep(300); }).then(function () {
+      t.equal(app.getAttribute("aria-busy"), null, "#app is no longer busy");
+      t.equal(t.$(".skeleton"), null, "the skeleton is gone");
+      var sizes = t.fromView("ui/notifications/size-changed").map(function (m) { return m.params.height; });
+      var after = sizes.slice(sizesBefore);
+      t.equal(after.length, 1, "one size-changed after the result (" + JSON.stringify(sizes) + ")");
+      t.check(after[0] > sizes[sizesBefore - 1], "the frame grew (" + JSON.stringify(sizes) + ")");
+    });
+  });
+
+  S.scenario("H12 tool-input only (no device): six grey tiles", { sample: "devices", flags: caps({ inputonly: true }), start: skeletonUp }, function (t) {
+    t.equal(t.$$(".skeleton .tiles .sk-tile").length, 6, "six grey tiles");
+    t.equal(t.$$(".sk-port").length, 0, "no grey ports");
+    t.host.sendResult();
+    return t.until(function () { return t.$$(".tile").length === 7; }, "the tiles").then(function () {
+      t.equal(t.$$(".sk").length, 0, "no grey shapes left");
+    });
+  });
+
+  S.scenario("H12 no result: \"Still waiting\" once the 60 s run out, gone with the result", { sample: "core", flags: caps({ inputonly: true }), clock: FAST, start: skeletonUp }, function (t) {
+    var shown = Date.now();
+    return t.until(function () { return t.$(".waiting"); }, "the still-waiting note", 3000).then(function () {
+      t.check(Date.now() - shown >= 400, "the note waited about 60 s (scaled: " + (Date.now() - shown) + " ms)");
+      t.equal(t.$$(".waiting").map(function (n) { return n.textContent; }), ["Still waiting for the answer."], "one note");
+      t.check(t.$(".skeleton"), "the skeleton stays");
+      t.host.sendResult();
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result");
+    }).then(function () {
+      t.equal(t.$(".waiting"), null, "the note is gone");
+    });
+  });
+
+  S.scenario("H12 a result before 60 s: no note ever", { sample: "core", flags: caps({ inputonly: true }), clock: FAST, start: skeletonUp }, function (t) {
+    t.host.sendResult();
+    return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result").then(function () {
+      return t.sleep(1000);
+    }).then(function () { t.equal(t.$(".waiting"), null, "no still-waiting note after the result"); });
+  });
+
+  var LONG = "<b>stopped</b> " + new Array(40).join("by the user ");
+  S.scenario("H13 cancel during the skeleton: the sentence and the reason as text, cut to 200, no buttons", { sample: "core", flags: caps({ inputonly: true }), start: skeletonUp }, function (t) {
+    t.host.cancel(LONG);
+    return t.until(function () { return t.text(".sentence") === "The call was cancelled."; }, "the cancelled sentence").then(function () {
+      t.equal(t.text("#app .muted"), LONG.slice(0, 200), "the reason, cut to 200 characters");
+      t.equal(t.$$("#app b").length, 0, "the reason is text");
+      t.equal(t.$$("button").length, 0, "no buttons");
+      t.equal(t.$(".skeleton"), null, "no skeleton");
+      t.equal(t.$("#app").getAttribute("aria-busy"), null, "not busy");
+      t.host.sendResult(); // a result after the cancel draws afresh (a host should not send one)
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "a later result");
+    });
+  });
+
+  S.scenario("H13 cancel with no reason: the sentence alone", { sample: "devices", flags: caps({ inputonly: true }), start: skeletonUp }, function (t) {
+    t.host.cancel();
+    return t.until(function () { return t.text(".sentence") === "The call was cancelled."; }, "the cancelled sentence").then(function () {
+      t.equal(t.$$("#app > *").length, 1, "only the sentence");
+    });
+  });
+
+  // Removing the cancel handler's "navigation++" makes this fail: the held answer would draw Core Switch.
+  S.scenario("H13 a drill-in answer that arrives after a cancel does not redraw", { sample: "devices", flags: ALL }, function (t) {
+    var call;
+    t.host.holdNextAnswer();
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.until(function () { return t.host.held() === 1; }, "the Core Switch call, held").then(function () {
+      call = t.fromView("tools/call")[0];
+      t.host.cancel("The user stopped the call.");
+      return t.until(function () { return t.text(".sentence") === "The call was cancelled."; }, "the cancelled sentence");
+    }).then(function () {
+      t.host.release();
+      return t.until(function () { return t.answerTo(call.id); }, "the held answer to go out");
+    }).then(function () { return t.sleep(200); }).then(function () {
+      t.check(t.answerTo(call.id).result, "the late answer was a device result");
+      t.equal(t.text(".sentence"), "The call was cancelled.", "the cancelled screen stays");
+      t.equal(t.$("h1"), null, "no device drawn");
+      t.equal(contexts(t), [], "nothing told to the model");
+    });
+  });
+
+  S.scenario("H14 a tools/call with no answer: the status says so after 60 s, the tile works again, a late answer is dropped", { sample: "devices", flags: ALL, clock: FAST }, function (t) {
+    var core = tileNamed(t, "Core Switch"), call;
+    t.host.holdNextAnswer();
+    t.tap(core);
+    t.check(core.disabled, "the tile is disabled while it waits");
+    return t.until(function () { return t.text("#status") === TIMED_OUT; }, "the timeout sentence", 3000).then(function () {
+      call = t.fromView("tools/call")[0];
+      t.check(!core.disabled && core.isConnected, "the tile is clickable again");
+      t.equal(t.$$(".tile").length, 7, "the tiles stay");
+      t.host.release(); // the late answer
+      return t.until(function () { return t.answerTo(call.id); }, "the late answer to go out");
+    }).then(function () { return t.sleep(200); }).then(function () {
+      t.equal(t.$("h1"), null, "the late answer did not replace the screen");
+      t.equal(t.text("#status"), TIMED_OUT, "the status stays");
+      t.tap(core);
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch, on a second click");
+    }).then(function () {
+      t.equal(t.fromView("tools/call").length, 2, "two calls");
+    });
+  });
+
+  S.scenario("H14 ui/message with no answer: Claude may be waiting for the user, not a refusal", { sample: "hostile", flags: caps({ messagenever: true }), clock: FAST }, function (t) {
+    t.tap(t.button("Ask Claude why"));
+    return t.until(function () { return !t.$("#status").hidden; }, "the status line", 3000).then(function () {
+      t.equal(t.text("#status"), "Claude didn't confirm the message; it may be waiting for you in the chat.", "status");
+      t.check(t.button("Ask Claude why") && t.button("Trace its path"), "the buttons stay");
+    });
+  });
+
+  // Without the bridge's -32601 latch this fails: the buttons would stay.
+  S.scenario("H14 ui/message answered -32601 on a COMPAT host: the asking buttons go", { sample: "hostile", flags: caps({ message: false }), patch: compat("\"view-host|ui/message\": \"self-test only\"") }, function (t) {
+    t.check(t.button("Ask Claude why") && t.button("Trace its path"), "both drawn for a COMPAT host");
+    t.tap(t.button("Ask Claude why"));
+    return t.until(function () { return !t.$("#status").hidden; }, "the status line").then(function () {
+      t.equal(t.answerTo(t.fromView("ui/message")[0].id).error.code, -32601, "the host answered -32601");
+      t.equal(t.text("#status"), "Claude did not take the message.", "status");
+      t.equal([t.button("Ask Claude why"), t.button("Trace its path")], [null, null], "the buttons are gone");
+      t.port(2).click();
+      t.port(1).click();
+      t.equal(t.button("Ask Claude why"), null, "and stay gone");
+    });
+  });
+
+  S.scenario("H15 ping, an unknown request and teardown are answered; an unknown notification is ignored", { sample: "devices", flags: ALL }, function (t) {
+    var ping = t.host.request("ping"), bogus = t.host.request("ui/bogus", { x: 1 });
+    t.host.send({ jsonrpc: "2.0", method: "ui/notifications/bogus", params: {} });
+    var teardown;
+    return t.until(function () { return t.replyTo(ping) && t.replyTo(bogus); }, "two answers").then(function () {
+      t.equal(t.replyTo(ping), { jsonrpc: "2.0", id: ping, result: {} }, "ping");
+      t.equal(t.replyTo(bogus), { jsonrpc: "2.0", id: bogus, error: { code: -32601, message: "Method not found" } }, "ui/bogus");
+      teardown = t.host.request("ui/resource-teardown", {});
+      return t.until(function () { return t.replyTo(teardown); }, "the teardown answer");
+    }).then(function () {
+      t.equal(t.replyTo(teardown), { jsonrpc: "2.0", id: teardown, result: {} }, "teardown");
+      t.equal(t.$$(".tile").length, 7, "the screen is untouched");
+    });
+  });
+
+  // Removing the teardown handler's "navigation++" makes this fail: the held answer would draw Core Switch.
+  S.scenario("H15 teardown drops an answer still on its way", { sample: "devices", flags: ALL }, function (t) {
+    var call, teardown;
+    t.host.holdNextAnswer();
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.until(function () { return t.host.held() === 1; }, "the Core Switch call, held").then(function () {
+      call = t.fromView("tools/call")[0];
+      teardown = t.host.request("ui/resource-teardown", { reason: "closed" });
+      return t.until(function () { return t.replyTo(teardown); }, "the teardown answer");
+    }).then(function () {
+      t.host.release();
+      return t.until(function () { return t.answerTo(call.id); }, "the held answer to go out");
+    }).then(function () { return t.sleep(200); }).then(function () {
+      t.equal(t.$("h1"), null, "the answer after teardown did not draw");
+      t.equal(contexts(t), [], "nothing told to the model");
+    });
+  });
+
+  function failedHandshake(t) {
+    t.equal(t.text("#app"), FAILED, "the failed sentence");
+    t.equal(t.$("#app").getAttribute("aria-busy"), null, "not busy");
+    return t.sleep(400).then(function () {
+      t.equal(t.fromView().map(function (m) { return m.method; }), ["ui/initialize"], "nothing after ui/initialize");
+      var ping = t.host.request("ping");
+      return t.sleep(200).then(function () { t.equal(t.replyTo(ping), null, "a failed view answers nothing, not even ping"); });
+    });
+  }
+  S.scenario("H15b handshake refused: the failed sentence, nothing more", { sample: "devices", flags: caps({ initrefuse: true }), start: function (t) { return t.text("#app") === FAILED; } }, failedHandshake);
+  S.scenario("H15b handshake never answered: the failed sentence after 15 s, nothing more", { sample: "devices", flags: caps({ initnever: true }), clock: FAST, start: function (t) { return t.text("#app") === FAILED; } }, failedHandshake);
+
+  S.scenario("H15c serverTools off: no tools/call at all; the tiles say why", { sample: "devices", flags: caps({ serverTools: false }) }, function (t) {
+    t.equal(t.text(".cant"), CANT, "the sentence");
+    t.equal(t.$$(".tile").length, 7, "the tiles show");
+    t.equal(t.$$("button.tile").length, 0, "none of them is a button");
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.sleep(300).then(function () {
+      t.equal(t.fromView("tools/call").length, 0, "no tools/call");
+      t.equal(t.$("h1"), null, "nothing opened");
+    });
+  });
+
+  S.scenario("H15c serverTools off: a device has no Refresh, the sentence in its place; ports still work", { sample: "core", flags: caps({ serverTools: false }) }, function (t) {
+    t.equal(t.$("#refresh"), null, "no Refresh");
+    t.equal(t.text(".bar .cant"), CANT, "the sentence where Refresh was");
+    t.tap(t.port(5));
+    return t.until(function () { return contexts(t).length === 1; }, "the port's context").then(function () {
+      t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 selected");
+      t.equal(t.fromView("tools/call").length, 0, "no tools/call");
+    });
+  });
+
+  S.scenario("H15c candidates with serverTools off: cards and the sentence", { sample: "message", flags: caps({ serverTools: false }) }, function (t) {
+    t.equal(t.text(".cant"), CANT, "the sentence");
+    t.equal(t.$$("button.tile").length, 0, "no candidate is a button");
+    return Promise.resolve();
+  });
+
+  // Without the bridge's -32601 latch this fails: the second click sends a second tools/call.
+  S.scenario("H15d serverTools off on a COMPAT host: one call, -32601, then the sentence and no second call", { sample: "devices", flags: caps({ serverTools: false }), patch: compat("\"view-host|tools/call\": \"self-test only\"") }, function (t) {
+    t.equal(t.$(".cant"), null, "no sentence while the call is allowed");
+    t.equal(t.$$("button.tile").length, 7, "the tiles are buttons");
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.until(function () { return t.$(".cant"); }, "the sentence after -32601").then(function () {
+      var call = t.fromView("tools/call")[0];
+      t.equal(t.answerTo(call.id).error.code, -32601, "the host answered -32601");
+      t.equal(t.text(".cant"), CANT, "the sentence");
+      t.equal(t.$$("button.tile").length, 0, "the tiles are cards now");
+      t.tap(tileNamed(t, "Desk Switch"));
+      return t.sleep(300);
+    }).then(function () {
+      t.equal(t.fromView("tools/call").length, 1, "no second tools/call");
+    });
+  });
+
+  S.scenario("H15d a COMPAT entry for another host does not apply", { sample: "devices", flags: caps({ serverTools: false }), patch: compat("\"another-host|tools/call\": \"self-test only\"") }, function (t) {
+    t.equal(t.text(".cant"), CANT, "strict: the sentence from the start");
+    t.equal(t.$$("button.tile").length, 0, "no tile is a button");
+    return Promise.resolve();
+  });
+
+  function noAsking(t) {
+    t.equal(t.button("Ask Claude why"), null, "no Ask Claude why on flagged port 1");
+    t.equal(t.button("Trace its path"), null, "no Trace its path for port 1's one client");
+    t.tap(t.port(2));
+    t.tap(t.port(1));
+    return t.sleep(300).then(function () {
+      t.equal(t.button("Ask Claude why"), null, "still none after clicks");
+      t.equal(t.fromView("ui/message").length, 0, "no ui/message");
+    });
+  }
+  S.scenario("H15e message absent: no Ask Claude, no Trace, no ui/message", { sample: "hostile", flags: caps({ message: false }) }, noAsking);
+  S.scenario("H15e message without text: no Ask Claude, no Trace, no ui/message", { sample: "hostile", flags: caps({ message: false, messagenotext: true }) }, function (t) {
+    t.equal(t.answerTo(t.fromView("ui/initialize")[0].id).result.hostCapabilities.message, {}, "message is declared, without text");
+    return noAsking(t);
+  });
+  S.scenario("H15e updateModelContext absent: a port click sends no context, and nothing errors", { sample: "core", flags: caps({ updateModelContext: false }) }, function (t) {
+    t.tap(t.port(5));
+    return t.sleep(300).then(function () {
+      t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 selected");
+      t.equal(t.fromView("ui/update-model-context").length, 0, "no ui/update-model-context");
+      t.check(t.$("#status").hidden, "no status line");
+    });
+  });
+
+  // Without the page's "if (announce)" this fails at the end: after the user's clicks (so the bridge's backstop no
+  // longer holds anything back), a portless result from the host would announce Hall AP.
+  S.scenario("H18 portless: no context on load, nor from a host result after clicks; one per tile click and per Back", { sample: "portless", flags: ALL }, function (t) {
+    t.equal(t.text("h1"), "Hall AP", "the portless device");
+    return t.sleep(300).then(function () {
+      t.equal(contexts(t), [], "no context on load");
+      t.host.sendResult("devices");
+      return t.until(function () { return t.$$(".tile").length === 7; }, "the tiles");
+    }).then(function () {
+      t.tap(tileNamed(t, "Gateway"));
+      return t.until(function () { return contexts(t).length === 1; }, "the Gateway context");
+    }).then(function () {
+      t.tap(t.button("Back"));
+      return t.until(function () { return contexts(t).length === 2; }, "the Back context");
+    }).then(function () { return t.sleep(200); }).then(function () {
+      t.equal(contexts(t), [
+        "The user is looking at Gateway (aa:00:00:00:00:04) in the device diagnostics view.",
+        "The user is looking at the device list in the device diagnostics view.",
+      ], "exactly one per click");
+      t.host.sendResult("portless");
+      return t.until(function () { return t.text("h1") === "Hall AP"; }, "Hall AP again, from the host");
+    }).then(function () { return t.sleep(300); }).then(function () {
+      t.equal(contexts(t).length, 2, "a portless result from the host after clicks tells the model nothing");
+    });
+  });
+
+  // Without the page's select(chosen, announce) (select(chosen, true)) this fails: a host's result would announce port 2.
+  S.scenario("H18 core: no context on load, nor from a second host result after a click; one per port click", { sample: "core", flags: ALL }, function (t) {
+    return t.sleep(300).then(function () {
+      t.equal(contexts(t), [], "no context on load");
+      t.tap(t.port(5));
+      return t.until(function () { return contexts(t).length === 1; }, "the port 5 context");
+    }).then(function () {
+      t.host.sendResult("core");
+      return t.sleep(300);
+    }).then(function () {
+      t.equal(t.port(2).getAttribute("aria-pressed"), "true", "the new result drew afresh (port 2 chosen)");
+      t.equal(contexts(t).length, 1, "a host result after a click tells the model nothing");
+      t.host.sendResult("portless");
+      return t.until(function () { return t.text("h1") === "Hall AP"; }, "Hall AP");
+    }).then(function () { return t.sleep(300); }).then(function () {
+      t.equal(contexts(t).length, 1, "nor does a portless one");
+      t.host.sendResult("devices");
+      return t.until(function () { return t.$$(".tile").length === 7; }, "the tiles");
+    }).then(function () {
+      t.tap(tileNamed(t, "Core Switch"));
+      return t.until(function () { return contexts(t).length === 2; }, "the tile's context");
+    }).then(function () {
+      t.tap(t.port(11));
+      return t.until(function () { return contexts(t).length === 3; }, "the port's context");
+    }).then(function () { return t.sleep(200); }).then(function () {
+      var c = contexts(t);
+      t.check(/port 2 \("NAS"/.test(c[1]), "the tile click announced the chosen port (" + c[1] + ")");
+      t.check(/port 11 \("Old hub"; up\)\.$/.test(c[2]), "the port click announced port 11 (" + c[2] + ")");
+      t.equal(c.length, 3, "exactly one per click");
+    });
+  });
+
+  // The page's rule taken out (patched to announce on every render): the bridge's latch still holds context back until
+  // the user presses or types. Removing the latch ("toModel && !acted") makes this fail.
+  S.scenario("H18 backstop: with the page's rule taken out, nothing reaches the model before a gesture", { sample: "core", flags: ALL, patch: [
+    ["    select(chosen, announce);\n", "    select(chosen, true);\n"],
+    ["      if (announce) tellModel(device, null);\n", "      tellModel(device, null);\n"],
+  ] }, function (t) {
+    return t.sleep(300).then(function () {
+      t.equal(contexts(t), [], "no context on load, though the patched page asked");
+      t.host.sendResult("portless");
+      return t.until(function () { return t.text("h1") === "Hall AP"; }, "Hall AP");
+    }).then(function () { return t.sleep(300); }).then(function () {
+      t.equal(contexts(t), [], "nor from a portless result");
+      t.host.sendResult("core");
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    }).then(function () {
+      t.key(t.port(5)); // a key press counts as the user's action
+      return t.until(function () { return contexts(t).length === 1; }, "the context after a key press");
+    }).then(function () {
+      t.check(/port 5 \("Printer"/.test(contexts(t)[0]), "the key press's port");
+    });
+  });
+
   S.byHand("H6 the theme blend and colours look right in each theme", "needs eyes: open the host page and switch the theme");
   S.byHand("H7 Tab reaches every port; Enter and Space select", "needs a real keyboard: synthetic key events do not activate buttons");
   S.byHand("H7 the port 2 panel matches the spec's sketch", "needs eyes");
   S.byHand("H8 blocks wrap cleanly at 320 px", "needs eyes (the scripted check covers scroll width, that every port is drawn and that each one opens its panel)");
+  S.byHand("H12 the skeleton looks like what replaces it, and pulses only without reduced motion", "needs eyes: tick 'send tool-input, hold the result', reload, then 'Send the result'");
 })(window.SelfTest);

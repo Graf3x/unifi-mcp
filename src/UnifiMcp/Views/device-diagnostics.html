@@ -34,7 +34,7 @@
   .action:hover:not(:disabled) { border-color: var(--blue); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
   .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
-  .tile:hover:not(:disabled) { border-color: var(--blue); }
+  button.tile:hover:not(:disabled) { border-color: var(--blue); }
   .tile .name { display: block; font-weight: 600; overflow-wrap: anywhere; }
   .tile .line { display: block; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
   .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
@@ -71,10 +71,22 @@
   .note { margin-top: 6px; overflow-wrap: anywhere; }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   #status { margin-top: 10px; color: var(--orange); overflow-wrap: anywhere; }
+  .cant { color: var(--muted); }
+  p.cant { margin-bottom: 10px; }
+
+  /* While the call runs: grey shapes of what is coming. They pulse only for someone who has not asked for less motion. */
+  .sk { background: var(--border); border-radius: 5px; }
+  .sk-title { flex: 0 1 220px; height: 18px; margin: 4px 0; }
+  .sk-port { width: 34px; height: 30px; }
+  .sk-tile { height: 74px; border-radius: 8px; }
+  @media (prefers-reduced-motion: no-preference) { .sk { animation: pulse 1.6s ease-in-out infinite; } }
+  @keyframes pulse { 50% { opacity: .45; } }
+  .waiting { margin-top: 10px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
 </head>
 <body>
-<main id="app"><p class="muted">Waiting for the answer…</p></main>
+<main id="app" aria-busy="true"><p class="muted">Waiting for the answer…</p></main>
 <p id="status" role="status" hidden></p>
 <script>
 /* mcp-app bridge: spliced in at serve time (ViewResources) */
@@ -141,11 +153,14 @@
 
   /* Opens or refreshes one device. Only a device answer replaces the screen; a message or a refusal leaves the
      screen as it is and says why underneath.
-     Each tile click, Back and result from the host starts a new navigation, and an answer is applied only while its
-     own is still the current one, so a slow answer cannot replace the screen the user moved on to. Refresh keeps the
-     current navigation: its answer belongs to the device on screen. */
+     Each tile click, Back, result from the host, cancel and teardown starts a new navigation, and an answer is applied
+     only while its own is still the current one, so a slow answer cannot replace the screen the user moved on to.
+     Refresh keeps the current navigation: its answer belongs to the device on screen.
+     announce: the user clicked a tile or a candidate, so the device that opens is told to the model. Nothing else
+     announces here; a result the host delivers never does. */
   var navigation = 0;
-  function open(mac, button, token) {
+  var CANT_FETCH = "This host can't fetch more here; ask Claude.";
+  function open(mac, button, token, announce) {
     var args = { device: mac };
     if (state.model && state.model.siteId) args.siteId = state.model.siteId;
     if (button) button.disabled = true;
@@ -155,20 +170,25 @@
       var model = modelOf(result);
       if (model && model.view === "device" && model.device) {
         if (state.model && state.model.view !== "device") state.devicesModel = state.model;
-        show(model);
+        show(model, announce);
       }
       else setStatus((model && model.message) || textOf(result) || "The answer had nothing to show.");
     }, function (error) {
       if (token !== navigation) return;
-      setStatus("Could not refresh: " + (error && error.message ? error.message.replace(/[.\s]+$/, "") : "the host refused the call") + ".");
+      // The host does not serve tool calls after all (-32601): the screen says so where the controls were.
+      if (!app.canCallTools()) { if (state.model) show(state.model, false); }
+      else if (error && error.code === "timeout") setStatus("No answer in 60 seconds. Try again.");
+      else setStatus("Could not refresh: " + (error && error.message ? error.message.replace(/[.\s]+$/, "") : "the host refused the call") + ".");
     }).then(function () { if (button && button.isConnected) button.disabled = false; });
   }
 
   /* --- screens ------------------------------------------------------------------------------------------------- */
 
+  /* A tile opens its device when the host serves tool calls; otherwise it is only a card, and the screen says why. */
   function tile(name, lines, chips, mac) {
-    var button = el("button", "tile");
-    button.type = "button";
+    var live = app.canCallTools();
+    var button = el(live ? "button" : "div", "tile");
+    if (live) button.type = "button";
     button.appendChild(el("span", "name", name || "(unnamed)"));
     lines.forEach(function (line) { button.appendChild(line); });
     if (chips.length > 0) {
@@ -176,7 +196,7 @@
       chips.forEach(function (chip) { row.appendChild(chip); });
       button.appendChild(row);
     }
-    button.addEventListener("click", function () { open(mac, button, ++navigation); });
+    if (live) button.addEventListener("click", function () { open(mac, button, ++navigation, true); });
     return button;
   }
 
@@ -200,7 +220,7 @@
   function renderDevices(model) {
     var grid = el("div", "tiles");
     list(model.devices).forEach(function (d) { grid.appendChild(deviceTile(d)); });
-    replace([grid]);
+    replace(app.canCallTools() ? [grid] : [el("p", "cant", CANT_FETCH), grid]);
   }
 
   function renderMessage(model) {
@@ -209,6 +229,7 @@
     if (candidates.length > 0) {
       var grid = el("div", "tiles");
       candidates.forEach(function (c) { grid.appendChild(tile(c.name, [el("span", "line", c.ip || ""), el("span", "line", c.mac || "")], [], c.mac)); });
+      if (!app.canCallTools()) nodes.push(el("p", "cant", CANT_FETCH));
       nodes.push(grid);
     }
     replace(nodes);
@@ -224,7 +245,7 @@
         navigation++;
         state.devicesModel = null;
         state.selectedPort = null;
-        show(earlier);
+        show(earlier, false);
         app.updateContext("The user is looking at the device list in the device diagnostics view.");
       });
       bar.appendChild(back);
@@ -246,6 +267,10 @@
       title.appendChild(marks);
     }
     bar.appendChild(title);
+    if (!app.canCallTools()) {
+      bar.appendChild(el("span", "cant", CANT_FETCH));
+      return bar;
+    }
     var refresh = el("button", "action", "Refresh");
     refresh.type = "button";
     refresh.id = "refresh";
@@ -254,7 +279,7 @@
       // The console keeps an answer for 10 seconds, so a sooner refresh would only show the same one.
       refreshing = true;
       refresh.disabled = true;
-      open(d.mac, null, navigation).then(function () {
+      open(d.mac, null, navigation, false).then(function () {
         setTimeout(function () {
           refreshing = false;
           var current = document.getElementById("refresh");
@@ -295,11 +320,16 @@
       (port.drops || 0) + " drops and " + (port.linkDowns || 0) + " link downs since the device restarted. What is the likely cause?";
   }
 
-  function say(text) {
+  /* Asks Claude, from a button's click. A timeout is not a refusal: Claude may be waiting for the user's consent. A
+     host that turns out not to take messages (-32601) loses the buttons that send them (redraw). */
+  function say(text, redraw) {
     setStatus("");
     app.sendMessage(text).then(function (result) {
       if (result && result.isError) setStatus("Claude did not take the message.");
-    }, function () { setStatus("Claude did not take the message."); });
+    }, function (error) {
+      setStatus(error && error.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude did not take the message.");
+      if (!app.canMessage()) redraw();
+    });
   }
 
   function fact(facts, name, value) {
@@ -331,28 +361,30 @@
     if (port.note) panel.appendChild(el("p", "note", port.note));
 
     var buttons = el("div", "buttons");
-    if (list(port.flags).length > 0) {
+    var redraw = function () { renderPanel(panel, device, port); };
+    if (app.canMessage() && list(port.flags).length > 0) {
       var why = el("button", "action", "Ask Claude why");
       why.type = "button";
-      why.addEventListener("click", function () { say(whyMessage(device, port)); });
+      why.addEventListener("click", function () { say(whyMessage(device, port), redraw); });
       buttons.appendChild(why);
     }
-    if (total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
+    if (app.canMessage() && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
       var trace = el("button", "action", "Trace its path");
       trace.type = "button";
-      trace.addEventListener("click", function () { say("Trace the network path of the client with MAC " + connected[0].mac + "."); });
+      trace.addEventListener("click", function () { say("Trace the network path of the client with MAC " + connected[0].mac + ".", redraw); });
       buttons.appendChild(trace);
     }
     if (buttons.childNodes.length > 0) panel.appendChild(buttons);
   }
 
-  function renderDevice(model) {
+  /* announce: the user's own click opened this device (a tile or a candidate), so the model is told what shows. */
+  function renderDevice(model, announce) {
     var device = model.device, ports = list(device.ports);
     var nodes = [deviceHeader(device)];
     if (ports.length === 0) {
       state.selectedPort = null;
       replace(nodes);
-      tellModel(device, null);
+      if (announce) tellModel(device, null);
       return;
     }
 
@@ -414,14 +446,14 @@
     /* Keep the port that was selected; else the first fault; else the first slow port; else none. */
     function first(kind) { return ports.filter(function (p) { return p.look === kind; })[0]; }
     var chosen = ports.filter(function (p) { return p.index === state.selectedPort; })[0] || first("fault") || first("slow") || null;
-    select(chosen, true);
+    select(chosen, announce);
   }
 
-  function show(model) {
+  function show(model, announce) {
     state.model = model;
     setStatus("");
     if (model.view === "devices") renderDevices(model);
-    else if (model.view === "device" && model.device) renderDevice(model);
+    else if (model.view === "device" && model.device) renderDevice(model, announce);
     else renderMessage(model);
   }
 
@@ -431,14 +463,78 @@
     replace([el("pre", "", text || "The answer had no text.")]);
   }
 
-  /* A result the host hands over starts afresh: nothing to go back to, nothing selected. */
+  /* --- the call's own life: running, answered, cancelled, torn down, or no host at all ----------------------------- */
+
+  /* Grey shapes of what is coming while the call runs (a device's header and two rows of ports, else six tiles), only
+     before the first answer; and one note if the answer has still not come after 60 s. */
+  var answered = false, stillWaiting = null;
+  function settled() {
+    answered = true;
+    root.removeAttribute("aria-busy");
+    if (stillWaiting !== null) { clearTimeout(stillWaiting); stillWaiting = null; }
+  }
+  function skeleton(args) {
+    var shapes = el("div", "skeleton");
+    shapes.appendChild(el("span", "sr-only", "Waiting for the answer…"));
+    var drawn = el("div", "");
+    drawn.setAttribute("aria-hidden", "true");
+    if (typeof args.device === "string" && args.device) {
+      var bar = el("div", "bar");
+      bar.appendChild(el("div", "sk sk-title"));
+      drawn.appendChild(bar);
+      var face = el("div", "face"), block = el("div", "block");
+      for (var i = 0; i < 24; i++) block.appendChild(el("div", "sk sk-port"));
+      face.appendChild(block);
+      drawn.appendChild(face);
+    } else {
+      var grid = el("div", "tiles");
+      for (var j = 0; j < 6; j++) grid.appendChild(el("div", "sk sk-tile"));
+      drawn.appendChild(grid);
+    }
+    shapes.appendChild(drawn);
+    return shapes;
+  }
+  app.onInput(function (args) {
+    if (answered) return;
+    root.setAttribute("aria-busy", "true");
+    replace([skeleton(args)]);
+    if (stillWaiting === null) stillWaiting = setTimeout(function () {
+      stillWaiting = null;
+      if (!answered) root.appendChild(el("p", "muted waiting", "Still waiting for the answer."));
+    }, 60000);
+  });
+
+  /* A result the host hands over starts afresh: nothing to go back to, nothing selected, and nothing told to the
+     model, whatever the user did before. */
   app.onResult(function (result) {
     navigation++;
+    settled();
     state.devicesModel = null;
     state.selectedPort = null;
     var model = modelOf(result);
-    if (model) show(model);
+    if (model) show(model, false);
     else showText(textOf(result));
+  });
+
+  /* The host cancelled the call: say so, offer nothing, and drop any answer still on its way. */
+  app.onCancelled(function (cancel) {
+    navigation++;
+    settled();
+    state.model = null;
+    state.devicesModel = null;
+    state.selectedPort = null;
+    setStatus("");
+    var nodes = [el("p", "sentence", "The call was cancelled.")];
+    if (cancel.reason) nodes.push(el("p", "muted", cancel.reason));
+    replace(nodes);
+  });
+
+  /* The host is about to remove the view: no answer still on its way may draw. */
+  app.onTeardown(function () { navigation++; });
+
+  app.onFailed(function () {
+    settled();
+    replace([el("p", "sentence", "This view couldn't connect to Claude. The answer is in the text of this reply.")]);
   });
 })();
 </script>

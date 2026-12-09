@@ -8,6 +8,11 @@
    The tab must stay in the foreground: H10 waits out the view's real 10 s Refresh lock, and a background tab's timers
    are throttled.
 
+   Self-test-only hooks, never in a served page: a scenario's "clock" scales every setTimeout in its frame (0.01 turns
+   the bridge's 60 s into 0.6 s), and its "patch" rewrites the page's text before it loads ([from, to] pairs, each
+   "from" found exactly once), for example to add a COMPAT entry or to take a page rule out and show what is left.
+   ?only=<text> runs only the scenarios whose name contains it.
+
    Results: a table (scenario, theme, result, detail) and a summary line, also left in window.SELFTEST for a headless
    runner ({ done, passed, failed, manual, rows }). */
 (function () {
@@ -16,13 +21,15 @@
   if (!p.selftest) return;
   var view = p.view;
   var themes = p.theme ? [p.theme] : ["dark", "light"];
+  var only = p.query.get("only");
   var section = document.getElementById("selftest");
   section.hidden = false;
 
   var scenarios = [], manual = [], tables = [];
   window.SelfTest = {
-    /* A scripted check. options: { sample, width, flags }. fn(t) returns a promise and calls t.check / t.equal. */
-    scenario: function (name, options, fn) { scenarios.push({ name: name, options: options, fn: fn }); },
+    /* A scripted check. options: { sample, width, flags, hostName, clock, patch, start }; start(t) says when the view is
+       ready for fn (by default: the host's result is drawn). fn(t) returns a promise and calls t.check / t.equal. */
+    scenario: function (name, options, fn) { if (!only || name.indexOf(only) >= 0) scenarios.push({ name: name, options: options, fn: fn }); },
     /* A check that needs eyes: listed, never run. */
     byHand: function (name, why) { manual.push({ name: name, why: why }); },
     /* Table cases on one of createApp.pure's functions: rows of [arguments, expected]. */
@@ -58,10 +65,21 @@
 
   /* An error recorder put first in the frame's head, so a script error or a rejected promise inside the view fails the
      scenario that caused it. Only the self-test's copy of the page carries it, and a page it cannot go into fails. */
-  var RECORDER = "<script>window.__selftestErrors=[];window.addEventListener('error',function(e){__selftestErrors.push(String(e.message))});" +
-    "window.addEventListener('unhandledrejection',function(e){__selftestErrors.push('unhandled rejection: '+String(e.reason&&e.reason.message||e.reason))});</" + "script>";
-  function instrument(html) {
-    var out = html.replace("<head>", function () { return "<head>" + RECORDER; });
+  var RECORDER = "window.__selftestErrors=[];window.addEventListener('error',function(e){__selftestErrors.push(String(e.message))});" +
+    "window.addEventListener('unhandledrejection',function(e){__selftestErrors.push('unhandled rejection: '+String(e.reason&&e.reason.message||e.reason))});";
+  /* The clock hook: every setTimeout in the frame waits scale times as long. */
+  function clockHook(scale) {
+    if (typeof scale !== "number" || !(scale > 0)) throw new Error("A scenario's clock must be a positive number.");
+    return "(function(s){var later=window.setTimeout;window.setTimeout=function(f,ms){return later.call(window,f,(ms||0)*s);};})(" + scale + ");";
+  }
+  function instrument(html, options) {
+    (options.patch || []).forEach(function (pair) {
+      var found = html.split(pair[0]).length - 1;
+      if (found !== 1) throw new Error("the patch's text occurs " + found + " times in the page: " + pair[0]);
+      html = html.replace(pair[0], function () { return pair[1]; });
+    });
+    var script = "<script>" + RECORDER + (options.clock !== undefined ? clockHook(options.clock) : "") + "</" + "script>";
+    var out = html.replace("<head>", function () { return "<head>" + script; });
     if (out === html) throw new Error("The page has no <head> for the error recorder.");
     return out;
   }
@@ -83,7 +101,7 @@
       if (ViewHost.FLAGS.indexOf(k) < 0) throw new Error("The scenario '" + s.name + "' sets an unknown flag '" + k + "'.");
       flags[k] = s.options.flags[k];
     });
-    var settings = { sample: s.options.sample, theme: theme, flags: flags };
+    var settings = { sample: s.options.sample, theme: theme, hostName: s.options.hostName || ViewHost.HOST_NAME, flags: flags };
     var host = ViewHost.Host(frame, view, function () { return settings; });
     var failures = [];
 
@@ -98,6 +116,23 @@
       /* Messages from the view, optionally one method's only. */
       fromView: function (method) {
         return host.log.filter(function (e) { return e.direction === "in" && (!method || e.message.method === method); }).map(function (e) { return e.message; });
+      },
+      /* The view's answer to the host's request with this id (host.request), or null while it has not sent one. */
+      replyTo: function (id) {
+        var back = host.log.filter(function (e) { return e.direction === "in" && e.message.method === undefined && e.message.id === id; });
+        return back.length ? back[0].message : null;
+      },
+      /* Whether the host has sent the call's result yet. */
+      resultSent: function () { return host.log.some(function (e) { return e.direction === "out" && e.message.method === "ui/notifications/tool-result"; }); },
+      /* A user's press, then the click: the bridge's gesture latch sees only real input events (pointerdown, keydown),
+         and a bare click() is neither. key() does the same with a key. */
+      tap: function (node) {
+        node.dispatchEvent(new frame.contentWindow.PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+        node.click();
+      },
+      key: function (node) {
+        node.dispatchEvent(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        node.click();
       },
       /* The host's answer to the request with this id (a result or an error), or null while it has not sent one. */
       answerTo: function (id) {
@@ -141,8 +176,12 @@
       },
     };
 
-    host.load(html);
-    return t.until(function () { return t.fromView("ui/notifications/initialized").length === 1 && t.$("#app") && !t.text("#app").match(/^Waiting/); }, "the view to show its first result")
+    var start = s.options.start || function () {
+      return t.fromView("ui/notifications/initialized").length === 1 && t.resultSent() && t.$("#app") && t.$("#app").getAttribute("aria-busy") !== "true";
+    };
+    try { host.load(instrument(html, s.options)); }
+    catch (e) { host.dispose(); report(s.name, theme, "fail", e.message); return Promise.resolve(); }
+    return t.until(function () { return start(t); }, "the view to be ready for the scenario")
       .then(function () { return sleep(150); }) // messages the first render posted are delivered asynchronously
       .then(function () { return s.fn(t); })
       .then(function () {}, function (error) { failures.push(error && error.message ? error.message : String(error)); })
@@ -195,7 +234,7 @@
       runSplice(bridge);
       runTables(bridge);
       if (scenarios.length === 0) return report("selftest/" + view + ".js registers scenarios", "-", "fail", "no scenario ran for this view");
-      try { html = instrument(parts[0]); } catch (e) { return report("instrument the page", "-", "fail", e.message); }
+      html = parts[0];
       var chain = Promise.resolve();
       themes.forEach(function (theme) {
         scenarios.forEach(function (s) { chain = chain.then(function () { return runScenario(s, theme, html); }); });
@@ -211,7 +250,7 @@
   function finish() {
     results.done = true;
     summary.textContent = "Self-test " + (results.failed === 0 ? "PASSED" : "FAILED") + ": " + results.passed + " passed, " +
-      results.failed + " failed, " + results.manual + " manual (" + view + ", " + themes.join(" and ") + ").";
+      results.failed + " failed, " + results.manual + " manual (" + view + ", " + themes.join(" and ") + (only ? ", only '" + only + "'" : "") + ").";
     document.title = (results.failed === 0 ? "PASS " : "FAIL ") + results.passed + "/" + (results.passed + results.failed) + " view self-test";
   }
 
