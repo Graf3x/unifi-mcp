@@ -1,7 +1,7 @@
 /* Sample answers for the development host page, one set per view (the page's ?view=). Made-up names and addresses; for
    device-diagnostics, field names follow DeviceViewModel.cs, and the server's decisions (online, each port's look) are
    written out as it makes them. Each set names its results (the sample picker), the arguments the host's tool-input
-   carries for one, and how the host answers the view's own tools/call. */
+   carries for one, and the tools the view may call (tools: name -> answer); the host refuses any other name. */
 (function () {
   "use strict";
   var BUILT = "2026-11-21T12:00:00Z";
@@ -93,9 +93,12 @@
   set.results = { devices: set.devices, message: set.message, messageOnly: set.messageOnly };
   Object.keys(set.named).forEach(function (k) { set.results[k] = set.named[k]; });
   set.input = function (model) { return model.view === "device" ? { device: model.device.mac } : {}; };
-  set.answer = function (args, flags) {
-    return flags.down ? set.down : set.byMac[args.device] ||
-      { view: "message", builtAt: set.down.builtAt, message: "No device matches '" + args.device + "'." };
+  /* The app-visible tools the host answers for this view, by name; it refuses a call to any other. */
+  set.tools = {
+    device_diagnostics_faq: function (args, flags) {
+      return flags.down ? set.down : set.byMac[args.device] ||
+        { view: "message", builtAt: set.down.builtAt, message: "No device matches '" + args.device + "'." };
+    },
   };
 
   window.SAMPLES = { "device-diagnostics": set };

@@ -18,11 +18,11 @@ public static class ViewResources
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
     public const string ViewMetaKey = "unifi-network/view";
 
-    /// <summary>An embedded file's text as it is, by the logical name given in the project file.</summary>
-    internal static string Html(string logicalName)
+    /// <summary>An embedded file's text as it is (a view's page or the bridge), by the logical name given in the project file.</summary>
+    internal static string Embedded(string logicalName)
     {
         using var stream = typeof(ViewResources).Assembly.GetManifestResourceStream(logicalName)
-                           ?? throw new InvalidOperationException($"The embedded view '{logicalName}' is missing from the assembly.");
+                           ?? throw new InvalidOperationException($"The embedded file '{logicalName}' is missing from the assembly.");
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }
@@ -37,7 +37,7 @@ public static class ViewResources
         [(DeviceDiagnosticsUri, "device-diagnostics", "Device diagnostics view", "views/device-diagnostics.html")];
 
     /// <summary>A view's page as a host receives it: one document, the shared bridge spliced in where its marker was.</summary>
-    internal static string Page(string logicalName) => Splice(Html(logicalName), Html(BridgeName));
+    internal static string Page(string logicalName) => Splice(Embedded(logicalName), Embedded(BridgeName));
 
     /// <summary>
     /// The page with its one marker replaced by the bridge, a plain single replace (the development host does the same).

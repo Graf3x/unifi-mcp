@@ -43,6 +43,12 @@ public class ViewTests
         }
         foreach (var t in tools.Except(writes))
             Assert.True(t.Meta?["ui"]?["visibility"] is null, $"{t.Name} is read-only but has a visibility");
+
+        // Picked by what the wire says, against the catalogue's own methods, so the marking and the hint cannot agree by
+        // sharing one source.
+        var modelOnly = tools.Where(t => t.Meta?["ui"]?["visibility"]?.ToJsonString() == "[\"model\"]").Select(t => t.Name).Order(StringComparer.Ordinal);
+        var nonGet = OpenApiCatalog.Load().Operations.Where(o => o.Method != HttpMethod.Get).Select(o => o.ToolName).Order(StringComparer.Ordinal);
+        Assert.Equal(nonGet, modelOnly);
     }
 
     [Fact]
@@ -78,7 +84,7 @@ public class ViewTests
     }
 
     private static string Served(string source) =>
-        source == ViewResources.BridgeName ? ViewResources.Html(source) : ViewResources.Page(source);
+        source == ViewResources.BridgeName ? ViewResources.Embedded(source) : ViewResources.Page(source);
 
     [Theory]
     [MemberData(nameof(ServedTextAndBanned))]
@@ -91,12 +97,42 @@ public class ViewTests
     [MemberData(nameof(Views))]
     public void Every_view_is_served_with_the_bridge_once(string logicalName)
     {
-        var source = ViewResources.Html(logicalName);
+        var source = ViewResources.Embedded(logicalName);
         var served = ViewResources.Page(logicalName);
         Assert.Equal(1, Count(source, ViewResources.BridgeMarker));
+        // D1: the marker is the first statement of the page's only script, so the bridge is defined before the view's code.
+        Assert.Equal(1, Count(source, "<script"));
+        Assert.Contains("<script>\n" + ViewResources.BridgeMarker + "\n", source.ReplaceLineEndings("\n"));
         Assert.Equal(0, Count(source, "function createApp("));
         Assert.Equal(1, Count(served, "function createApp("));
         Assert.Equal(0, Count(served, ViewResources.BridgeMarker));
+    }
+
+    // Every page embedded under views/ is a row of ViewResources.Views (so the Theories above cover it), and every view a
+    // tool names is one of those rows.
+    [Fact]
+    public async Task Every_embedded_view_is_listed_and_every_tool_view_is_served()
+    {
+        var embedded = typeof(ViewResources).Assembly.GetManifestResourceNames()
+            .Where(n => n.StartsWith("views/", StringComparison.Ordinal) && n.EndsWith(".html", StringComparison.Ordinal)).Order(StringComparer.Ordinal);
+        Assert.Equal(embedded, ViewResources.Views.Select(v => v.LogicalName).Order(StringComparer.Ordinal));
+
+        await using var h = await Harness.StartAsync(writes: true);
+        var named = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool.Meta?["ui"]?["resourceUri"]?.GetValue<string>()).OfType<string>().ToList();
+        Assert.NotEmpty(named);
+        Assert.All(named, uri => Assert.Contains(uri, ViewResources.Views.Select(v => v.Uri)));
+    }
+
+    // The development host splices as the server does, with its own copy of the marker; a drift would show only in a
+    // browser, so it is checked here.
+    [Fact]
+    public void The_view_host_splices_with_the_same_marker()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "unifi-mcp.slnx"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var host = File.ReadAllText(Path.Combine(dir!.FullName, "tests", "view-host", "index.html"));
+        Assert.Contains("var MARKER = \"" + ViewResources.BridgeMarker + "\";", host);
     }
 
     [Fact]
@@ -129,19 +165,19 @@ public class ViewTests
     [Theory]
     [InlineData("unifi-network/view")] [InlineData("device_diagnostics_faq")] [InlineData("faceplate")]
     public void The_bridge_knows_nothing_of_unifi(string word) =>
-        Assert.DoesNotContain(word, ViewResources.Html(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain(word, ViewResources.Embedded(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
 
     // The bridge is spliced inside a script element, where "</script" would end it early.
     [Fact]
     public void The_bridge_never_closes_its_script() =>
-        Assert.DoesNotContain("</script", ViewResources.Html(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("</script", ViewResources.Embedded(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
 
     // The view has no script test runner here, so the two protocol shapes a host checks are pinned as text.
     [Theory]
     [InlineData("request(\"ui/message\", { role: \"user\", content: [{ type: \"text\", text: text }] })")] // a list of blocks, as the SDK's types say
     [InlineData("notify(\"ui/notifications/size-changed\", { height: height })")] // height only: a host applies a width it is given
     public void The_view_speaks_the_protocol_the_way_hosts_check_it(string expected) =>
-        Assert.Contains(expected, ViewResources.Html(ViewResources.BridgeName));
+        Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
 
     // The server decides what a device and a port look like (DeviceReading); the view draws its words, and holds no rule
     // that would have to agree with C# by spelling.
@@ -155,7 +191,7 @@ public class ViewTests
     [Fact]
     public void The_view_drops_answers_to_calls_the_user_moved_on_from()
     {
-        var html = ViewResources.Html(DevicePage);
+        var html = ViewResources.Embedded(DevicePage);
         Assert.Equal(2, Count(html, "if (token !== navigation) return;")); // the answer and the refusal
         Assert.Contains("open(mac, button, ++navigation)", html); // a tile
         Assert.Contains("open(d.mac, null, navigation)", html);   // Refresh

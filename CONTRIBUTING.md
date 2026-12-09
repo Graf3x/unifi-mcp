@@ -45,7 +45,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/Connector/` | The connector Claude and Codex sign in to: OAuth, sign-in pages, token issuing |
 | `src/UnifiMcp/Setup/` | The setup page: its checks, its markup (with a Connect Claude and a Connect Codex panel), script and styles, and the README guide it renders |
 | `tests/UnifiMcp.Tests/` | xUnit tests; `ToolContractTests` checks every tool against Claude's tool rules and our own 64-character limit on Codex's names |
-| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers; `?selftest=1` runs its scripted checks |
+| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers (`samples.js`); `?selftest=1` runs its scripted checks, the view's own in `selftest/<view>.js` |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
 | `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
@@ -70,6 +70,12 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 - **Devices:** a rule about a console device record (online, its state, a port's flags or look, what is plugged in
   where) goes in `DeviceReading`, and the text and the view render the records it returns. Neither the tools nor the
   view page decide such a thing themselves; `DeviceReadingTests` tests each rule over one record.
+- **Views:** a view is one HTML page under `src/UnifiMcp/Views/` with one `<script>`, whose first line is the bridge
+  marker (`ViewResources.BridgeMarker`); the server and the view-host splice `mcp-app-bridge.js` in its place. Add the
+  page to the csproj as an `EmbeddedResource` and as a row of `ViewResources.Views` (`ViewTests` fails on a page that
+  is not a row). The bridge knows nothing of any one view. Give the view a sample set in `tests/view-host/samples.js`,
+  with hostile names and identifiers, and its scenarios in `tests/view-host/selftest/<view>.js`; the self-test fails a
+  view with none.
 - **Clients:** whether a client or a redirect address is acceptable is decided in `Clients.cs`, for registrations and
   metadata documents alike; the OAuth endpoints only translate to and from HTTP. `OAuthClientsTests` tests the rules
   through `Clients`, with no HTTP.

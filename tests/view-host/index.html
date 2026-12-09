@@ -36,7 +36,9 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label>Sample <select id="sample"></select></label>
   <label>Theme <select id="theme"><option>dark</option><option>light</option></select></label>
   <label>Width <select id="width"><option>760</option><option>480</option><option>320</option></select></label>
-  <label><input type="checkbox" id="serverTools" checked> host offers serverTools</label>
+  <label><input type="checkbox" id="serverTools"> host offers serverTools</label>
+  <label><input type="checkbox" id="message"> host offers message (text)</label>
+  <label><input type="checkbox" id="updateModelContext"> host offers updateModelContext (text)</label>
   <label><input type="checkbox" id="refuse"> refuse tools/call</label>
   <label><input type="checkbox" id="down"> console is down</label>
   <label><input type="checkbox" id="textonly"> text-only result</label>
@@ -54,8 +56,24 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
 window.ViewHost = (function () {
   "use strict";
   var VIEWS = "../../src/UnifiMcp/Views/";
-  var MARKER = "/* mcp-app bridge: spliced in at serve time (ViewResources) */"; // ViewResources.BridgeMarker
+  var MARKER = "/* mcp-app bridge: spliced in at serve time (ViewResources) */"; // ViewResources.BridgeMarker (ViewTests checks the copy)
   var META_KEY = "unifi-network/view";
+  var THEMES = ["dark", "light"];
+  /* The host capabilities the controls offer, as the SDK's types define them (McpUiHostCapabilities). The bridge does
+     not gate on them before P3a, so the three it uses are on by default. With one off, its method gets -32601. */
+  var FLAGS = ["serverTools", "message", "updateModelContext", "refuse", "down", "textonly", "nomessage", "slow"];
+  var DEFAULTS = { serverTools: true, message: true, updateModelContext: true, refuse: false, down: false, textonly: false, nomessage: false, slow: false };
+
+  function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
+
+  /* The page's query, checked once for the manual page and the self-test alike. */
+  function params(search) {
+    var query = new URLSearchParams(search);
+    var view = query.get("view") || "device-diagnostics", theme = query.get("theme"), problem = null;
+    if (!/^[a-z0-9-]+$/.test(view) || !window.SAMPLES || !has(window.SAMPLES, view)) problem = "No samples for the view '" + view + "' in samples.js.";
+    else if (theme !== null && THEMES.indexOf(theme) < 0) problem = "The theme must be dark or light, not '" + theme + "'.";
+    return { query: query, view: view, theme: theme, selftest: query.get("selftest") === "1", problem: problem };
+  }
 
   /* As ViewResources.Splice does: exactly one marker, replaced by the bridge's text as it is. A function replacement,
      so a "$" in the bridge is never read as a replacement pattern. */
@@ -77,29 +95,32 @@ window.ViewHost = (function () {
   }
 
   /* A host for one frame. settings() is read at every message, so the controls (or a scenario) can change the theme,
-     the sample and the switches while the view runs. onLine(direction, message) sees every message both ways. */
+     the sample and the switches while the view runs. onLine(direction, message) sees every message both ways.
+     It answers only what it offers: ping, and each method whose capability is on. Any other request gets -32601. */
   function Host(frame, view, settings, onLine) {
     var set = window.SAMPLES[view];
     var log = [];
+    var holdNext = false, held = [];
     function line(direction, message) { log.push({ direction: direction, message: message }); if (onLine) onLine(direction, message); }
     function send(message) { line("out", message); frame.contentWindow.postMessage(message, "*"); }
+    function answer(id, value) { send({ jsonrpc: "2.0", id: id, result: value }); }
+    function refuse(id, code, message) { send({ jsonrpc: "2.0", id: id, error: { code: code, message: message } }); }
     function result(model, flags) {
       var r = { content: [{ type: "text", text: "(the markdown answer for a '" + model.view + "' result)" }] };
       if (!flags.textonly) { r._meta = {}; r._meta[META_KEY] = model; }
       return r;
     }
     function context(s) { return { theme: s.theme, styles: { variables: { "--font-sans": "Georgia, serif" } } }; }
+    function capabilities(flags) {
+      var c = {};
+      if (flags.serverTools) c.serverTools = {};
+      if (flags.message) c.message = { text: {} };
+      if (flags.updateModelContext) c.updateModelContext = { text: {} };
+      return c;
+    }
 
-    function listener(event) {
-      if (event.source !== frame.contentWindow) return;
-      var m = event.data;
-      if (!m || m.jsonrpc !== "2.0") return;
-      line("in", m);
-      var s = settings(), flags = s.flags;
-      if (m.method === "ui/initialize") {
-        send({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "view-host", version: "0" },
-          hostCapabilities: flags.serverTools ? { serverTools: {} } : {}, hostContext: context(s) } });
-      } else if (m.method === "ui/notifications/initialized") {
+    function notification(m, s, flags) {
+      if (m.method === "ui/notifications/initialized") {
         var model = set.results[s.sample];
         send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: set.input(model) } });
         send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(model, flags) });
@@ -107,21 +128,46 @@ window.ViewHost = (function () {
         // As the reference host does: apply whatever the view reports, a width included.
         if (m.params.width != null) frame.style.width = m.params.width + "px";
         if (m.params.height != null) frame.style.height = Math.max(40, m.params.height) + "px";
-      } else if (m.method === "tools/call") {
-        // A host that did not offer serverTools has no tools/call to answer (MCP Apps: -32601).
-        if (!flags.serverTools) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
-        if (flags.refuse) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "The user declined the tool call." } });
-        var answer = set.answer((m.params && m.params.arguments) || {}, flags);
-        // Slow answers arrive out of order: tick the box, click, untick it, click again.
-        var reply = function () { send({ jsonrpc: "2.0", id: m.id, result: result(answer, flags) }); };
-        if (flags.slow) setTimeout(reply, 3000); else reply();
-      } else if (m.method === "ui/message" && !(m.params && m.params.role === "user" && Array.isArray(m.params.content))) {
-        // Hosts built on the SDK check the shape: content is a list of blocks.
-        send({ jsonrpc: "2.0", id: m.id, error: { code: -32602, message: "Invalid params: content must be a list of content blocks." } });
-      } else if (m.method === "ui/message" && flags.nomessage) {
-        send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "The user declined the message." } });
-      } else if (m.id !== undefined && m.method) {
-        send({ jsonrpc: "2.0", id: m.id, result: {} });
+      } // any other notification is ignored
+    }
+
+    function toolCall(m, flags) {
+      var name = m.params && m.params.name;
+      // A conforming host refuses a call to a tool whose visibility lacks "app" ([R] "Visibility"). No code is stated;
+      // -32000 is the draft's implementation-defined error. This host answers only the set's own tools.
+      if (typeof name !== "string" || !has(set.tools, name)) return refuse(m.id, -32000, "The tool '" + name + "' is not available to this view.");
+      if (flags.refuse) return refuse(m.id, -32000, "The user declined the tool call.");
+      var reply = function () { answer(m.id, result(set.tools[name]((m.params && m.params.arguments) || {}, flags), flags)); };
+      // Slow answers arrive out of order: tick the box, click, untick it, click again. A scenario holds one instead.
+      if (holdNext) { holdNext = false; held.push(reply); }
+      else if (flags.slow) setTimeout(reply, 3000);
+      else reply();
+    }
+
+    function listener(event) {
+      if (event.source !== frame.contentWindow) return;
+      var m = event.data;
+      if (!m || m.jsonrpc !== "2.0") return;
+      line("in", m);
+      if (typeof m.method !== "string") return; // a response: this host sends no requests yet
+      var s = settings(), flags = s.flags;
+      if (m.id === undefined) return notification(m, s, flags);
+      if (m.method === "ui/initialize") {
+        answer(m.id, { protocolVersion: "2026-01-26", hostInfo: { name: "view-host", version: "0" }, hostCapabilities: capabilities(flags), hostContext: context(s) });
+      } else if (m.method === "ping") {
+        answer(m.id, {});
+      } else if (m.method === "tools/call" && flags.serverTools) {
+        toolCall(m, flags);
+      } else if (m.method === "ui/message" && flags.message) {
+        if (!(m.params && m.params.role === "user" && Array.isArray(m.params.content)))
+          refuse(m.id, -32602, "Invalid params: content must be a list of content blocks."); // hosts built on the SDK check the shape
+        else if (flags.nomessage) refuse(m.id, -32000, "The user declined the message.");
+        else answer(m.id, {});
+      } else if (m.method === "ui/update-model-context" && flags.updateModelContext) {
+        answer(m.id, {});
+      } else {
+        // Not offered (its capability is off) or not serviced here at all: "Method not found", so nothing is masked.
+        refuse(m.id, -32601, "Method not found");
       }
     }
     window.addEventListener("message", listener);
@@ -131,23 +177,26 @@ window.ViewHost = (function () {
       send: send,
       load: function (html) { frame.removeAttribute("src"); frame.srcdoc = html; },
       themeChanged: function (theme) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: theme } }); },
+      /* The next tools/call's answer waits for release(): a slow answer on cue, for the self-test. */
+      holdNextAnswer: function () { holdNext = true; },
+      held: function () { return held.length; },
+      release: function () { var waiting = held; held = []; waiting.forEach(function (reply) { reply(); }); },
       dispose: function () { window.removeEventListener("message", listener); },
     };
   }
 
-  return { MARKER: MARKER, splice: splice, readBridge: readBridge, readPage: readPage, Host: Host };
+  return { MARKER: MARKER, FLAGS: FLAGS, DEFAULTS: DEFAULTS, params: params, splice: splice, readBridge: readBridge, readPage: readPage, Host: Host };
 })();
 
 /* The manual page: controls, one frame and the message log. */
 (function () {
   "use strict";
-  var query = new URLSearchParams(location.search);
-  var view = query.get("view") || "device-diagnostics";
+  var p = ViewHost.params(location.search), query = p.query, view = p.view;
   var problem = document.getElementById("problem");
   function fail(text) { problem.textContent = text; problem.hidden = false; }
-  if (!/^[a-z0-9-]+$/.test(view) || !window.SAMPLES || !window.SAMPLES[view]) return fail("No samples for the view '" + view + "' in samples.js.");
+  if (p.problem) return fail(p.problem);
   document.getElementById("title").textContent = "View host: plays the MCP Apps host for the " + view + " view";
-  if (query.get("selftest") === "1") {
+  if (p.selftest) {
     document.getElementById("controls").hidden = true;
     document.getElementById("frame").hidden = true;
     document.getElementById("log").hidden = true;
@@ -156,14 +205,17 @@ window.ViewHost = (function () {
 
   var frame = document.getElementById("frame"), log = document.getElementById("log");
   var picks = { sample: document.getElementById("sample"), theme: document.getElementById("theme"), width: document.getElementById("width") };
-  var flagNames = ["serverTools", "refuse", "down", "textonly", "nomessage", "slow"];
   var flags = {};
-  flagNames.forEach(function (k) { flags[k] = document.getElementById(k); });
+  ViewHost.FLAGS.forEach(function (k) { flags[k] = document.getElementById(k); flags[k].checked = ViewHost.DEFAULTS[k]; });
   var samples = window.SAMPLES[view].results;
 
   Object.keys(samples).forEach(function (name) { picks.sample.appendChild(new Option(name, name)); });
-  Object.keys(picks).forEach(function (k) { if (query.get(k)) picks[k].value = query.get(k); });
-  flagNames.forEach(function (k) { if (query.has(k)) flags[k].checked = query.get(k) === "1"; });
+  Object.keys(picks).forEach(function (k) {
+    if (!query.get(k)) return;
+    picks[k].value = query.get(k);
+    if (picks[k].value !== query.get(k)) fail("No " + k + " '" + query.get(k) + "' here; showing " + (picks[k].selectedIndex = 0, picks[k].value) + ".");
+  });
+  ViewHost.FLAGS.forEach(function (k) { if (query.has(k)) flags[k].checked = query.get(k) === "1"; });
 
   function line(direction, message) {
     var item = document.createElement("li");
@@ -175,7 +227,7 @@ window.ViewHost = (function () {
   }
   function settings() {
     var f = {};
-    flagNames.forEach(function (k) { f[k] = flags[k].checked; });
+    ViewHost.FLAGS.forEach(function (k) { f[k] = flags[k].checked; });
     return { sample: picks.sample.value, theme: picks.theme.value, flags: f };
   }
   var host = ViewHost.Host(frame, view, settings, line);
