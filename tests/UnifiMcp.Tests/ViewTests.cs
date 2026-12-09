@@ -1,4 +1,5 @@
 using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace UnifiMcp.Tests;
 
@@ -83,17 +84,21 @@ public class ViewTests
     // The wire cannot tell one _meta object handed out twice from two: both serialise alike. So two answers are compared
     // before they are serialised: each has a _meta of its own, and a change to one is not seen in the other.
     [Fact]
-    public void Each_answer_for_a_view_has_its_own_meta()
+    public async Task Each_answer_for_a_view_has_its_own_meta()
     {
-        var first = ViewResources.Contents(Uri, "<p>page</p>");
-        var second = ViewResources.Contents(Uri, "<p>page</p>");
+        await using var server = McpServer.Create(new StreamServerTransport(Stream.Null, Stream.Null), new McpServerOptions());
+        var resource = ViewResources.Create(Uri, "device-diagnostics", "Device diagnostics", DevicePage);
+        var request = new RequestContext<ReadResourceRequestParams>(server, new JsonRpcRequest { Id = new(1), Method = "resources/read" }, new() { Uri = Uri });
+        async Task<TextResourceContents> Read() => Assert.IsType<TextResourceContents>(Assert.Single((await resource.ReadAsync(request)).Contents));
+        var first = await Read();
+        var second = await Read();
         Assert.NotSame(first, second);
         Assert.NotSame(first.Meta, second.Meta);
         Assert.NotSame(first.Meta!["ui"], second.Meta!["ui"]);
         first.Meta["ui"]!["prefersBorder"] = true;
         first.Meta["added"] = 1;
         Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", second.Meta.ToJsonString());
-        Assert.Equal((Uri, ViewResources.MimeType, "<p>page</p>"), (second.Uri, second.MimeType, second.Text));
+        Assert.Equal((Uri, ViewResources.MimeType, ViewResources.Page(DevicePage)), (second.Uri, second.MimeType, second.Text));
     }
 
     // Without the tag a browser gives the frame an opaque backdrop whenever its colour scheme differs from the host's,
@@ -135,7 +140,7 @@ public class ViewTests
     [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
     [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
     [InlineData("Math.min(100, Math.max(0, insets[side]))")]
-    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha };")]
+    [InlineData("safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha")]
     public void The_bridge_filters_what_a_host_may_style(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
 
@@ -272,6 +277,18 @@ public class ViewTests
     [InlineData("unifi-network/view")] [InlineData("device_diagnostics_faq")] [InlineData("faceplate")]
     public void The_bridge_knows_nothing_of_unifi(string word) =>
         Assert.DoesNotContain(word, ViewResources.Embedded(ViewResources.BridgeName), StringComparison.OrdinalIgnoreCase);
+
+    [Fact]
+    public void The_page_supplies_the_election_channel_to_the_bridge()
+    {
+        var bridge = ViewResources.Embedded(ViewResources.BridgeName);
+        Assert.Contains("new BroadcastChannel(options.channel)", bridge);
+        Assert.Contains("\"superseded\"", bridge);
+        Assert.Contains("\"bye\"", bridge);
+        var page = ViewResources.Embedded(DevicePage);
+        Assert.Contains("\"unifi-network/views/v1\"", page);
+        Assert.Contains("{ metaKey: META_KEY, channel: CHANNEL }", page);
+    }
 
     // The bridge is spliced inside a script element, where "</script" would end it early.
     [Fact]

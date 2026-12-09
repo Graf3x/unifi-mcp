@@ -20,59 +20,63 @@ public sealed partial class DiagnosticTools
     public Task<CallToolResult> DeviceDiagnostics(
         [Description("Device name (partial match), IP address or MAC address; when no name matches, a model or type such as 'udm' or 'USW'. Omit for a summary of every device.")] string? device = null,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        CancellationToken ct = default) => Answer.RunAsync(async a =>
+        CancellationToken ct = default)
     {
-        var site = await reads.SiteAsync(siteId, ct);
-        var devices = await site.DevicesAsync(ct);
-        if (string.IsNullOrWhiteSpace(device))
+        var stamp = ViewResources.Stamp(time);
+        return Answer.RunAsync(async a =>
         {
-            var tiles = devices.OrderBy(DeviceReading.IsOnline).ThenBy(d => Text(d, "name")).Select(DeviceReading.Tile).ToList();
-            a.Line($"## Devices: {devices.Count}, {devices.Count(d => !DeviceReading.IsOnline(d))} not online");
-            a.Line(Answer.Table(["Device", "Model", "Type", "State", "Uptime", "CPU %", "Memory %", "Temp °C", "Firmware", "Issues"],
-                tiles.Select(t => new[]
-                {
-                    t.Name, t.Model, t.Type, t.State, t.UptimeSeconds is { } up ? Duration(up) : "", Num(t.CpuPct), Num(t.MemoryPct), Num(t.TemperatureC),
-                    t.UpdateTo is { } to ? $"{t.Firmware} → {(to == DeviceReading.UnknownVersion ? "update available" : to)}" : t.Firmware,
-                    string.Join(", ", t.Issues),
-                })));
-            a.Line("Call again with device set to one name for its ports, PoE and uplink.");
-            a.View = NewView("devices", siteId) with { Devices = tiles };
-            return;
-        }
-
-        var found = DeviceReading.Find(devices, device);
-        if (found.Count == 0)
-        {
-            var none = $"No device matches '{device}'. Devices: {string.Join(", ", devices.Select(d => Text(d, "name")))}.";
-            a.Line(none);
-            a.View = NewView("message", siteId) with { Message = none };
-            return;
-        }
-        if (found.Count > 1)
-        {
-            var several = $"'{device}' matches {found.Count} devices; use the IP or MAC";
-            a.Line($"{several}:\n" + Answer.Table(["Name", "IP", "MAC"], found.Select(d => new[] { Text(d, "name"), Text(d, "ip"), Text(d, "mac") })));
-            a.View = NewView("message", siteId) with
+            var site = await reads.SiteAsync(siteId, ct);
+            var devices = await site.DevicesAsync(ct);
+            if (string.IsNullOrWhiteSpace(device))
             {
-                Message = several + ".",
-                Candidates = found.Select(d => new Candidate(Text(d, "name"), Text(d, "ip"), Text(d, "mac"))).ToList(),
-            };
-            return;
-        }
+                var tiles = devices.OrderBy(DeviceReading.IsOnline).ThenBy(d => Text(d, "name")).Select(DeviceReading.Tile).ToList();
+                a.Line($"## Devices: {devices.Count}, {devices.Count(d => !DeviceReading.IsOnline(d))} not online");
+                a.Line(Answer.Table(["Device", "Model", "Type", "State", "Uptime", "CPU %", "Memory %", "Temp °C", "Firmware", "Issues"],
+                    tiles.Select(t => new[]
+                    {
+                        t.Name, t.Model, t.Type, t.State, t.UptimeSeconds is { } up ? Duration(up) : "", Num(t.CpuPct), Num(t.MemoryPct), Num(t.TemperatureC),
+                        t.UpdateTo is { } to ? $"{t.Firmware} → {(to == DeviceReading.UnknownVersion ? "update available" : to)}" : t.Firmware,
+                        string.Join(", ", t.Issues),
+                    })));
+                a.Line("Call again with device set to one name for its ports, PoE and uplink.");
+                a.View = NewView("devices", site.Id, stamp) with { Devices = tiles };
+                return;
+            }
 
-        var dev = found[0];
-        var stations = new List<JsonElement>();
-        var capabilities = new Dictionary<string, PortCapability>();
-        if (Items(dev, "port_table").Count > 0)
-        {
-            // Two more reads, each a step that may fail without losing the rest: who is on each port, and what each port can do.
-            stations = await a.Step("Connected clients", () => site.StationsAsync(ct)) ?? [];
-            capabilities = await a.Step("Port capabilities", () => PortCapabilitiesAsync(siteId, Text(dev, "mac"), ct)) ?? [];
-        }
-        var d = DeviceReading.Detail(dev, devices, stations, capabilities);
-        DetailText(a, d);
-        a.View = NewView("device", siteId) with { Device = d };
-    }, onFatal: message => NewView("message", siteId) with { Message = message });
+            var found = DeviceReading.Find(devices, device);
+            if (found.Count == 0)
+            {
+                var none = $"No device matches '{device}'. Devices: {string.Join(", ", devices.Select(d => Text(d, "name")))}.";
+                a.Line(none);
+                a.View = NewView("message", siteId, stamp) with { Message = none };
+                return;
+            }
+            if (found.Count > 1)
+            {
+                var several = $"'{device}' matches {found.Count} devices; use the IP or MAC";
+                a.Line($"{several}:\n" + Answer.Table(["Name", "IP", "MAC"], found.Select(d => new[] { Text(d, "name"), Text(d, "ip"), Text(d, "mac") })));
+                a.View = NewView("message", siteId, stamp) with
+                {
+                    Message = several + ".",
+                    Candidates = found.Select(d => new Candidate(Text(d, "name"), Text(d, "ip"), Text(d, "mac"))).ToList(),
+                };
+                return;
+            }
+
+            var dev = found[0];
+            var stations = new List<JsonElement>();
+            var capabilities = new Dictionary<string, PortCapability>();
+            if (Items(dev, "port_table").Count > 0)
+            {
+                // Two more reads, each a step that may fail without losing the rest: who is on each port, and what each port can do.
+                stations = await a.Step("Connected clients", () => site.StationsAsync(ct)) ?? [];
+                capabilities = await a.Step("Port capabilities", () => PortCapabilitiesAsync(siteId, Text(dev, "mac"), ct)) ?? [];
+            }
+            var d = DeviceReading.Detail(dev, devices, stations, capabilities);
+            DetailText(a, d);
+            a.View = NewView("device", siteId, stamp) with { Device = d };
+        }, onFatal: message => NewView("message", siteId, stamp) with { Message = message });
+    }
 
     /// <summary>One device's text answer, from its reading.</summary>
     private static void DetailText(Answer a, DeviceDetail d)
@@ -128,6 +132,6 @@ public sealed partial class DiagnosticTools
     private static string ConnectedCell(PortView port) =>
         string.Join(", ", port.Connected.Select(c => c.Name)) + (port.ConnectedCount > port.Connected.Count ? $" +{port.ConnectedCount - port.Connected.Count} more" : "");
 
-    private DiagnosticsView NewView(string kind, string? siteId) =>
-        new(kind, siteId, time.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture));
+    private static DiagnosticsView NewView(string kind, string? siteId, (string BuiltAt, long Seq) stamp) =>
+        new(kind, siteId, stamp.BuiltAt, stamp.Seq);
 }

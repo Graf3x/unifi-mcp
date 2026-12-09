@@ -5,6 +5,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- An older copy of the device diagnostics view for the same device greys out when a newer one opens.
+
 ### Changed
 
 - Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an

@@ -37,6 +37,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label>Theme <select id="theme"><option>dark</option><option>light</option></select></label>
   <label>Width <select id="width"><option>760</option><option>600</option><option>480</option><option>320</option></select></label>
   <label>hostInfo.name <input id="hostName" size="14"></label>
+  <label><input type="checkbox" id="twoCopies"> Two copies (same origin, later copy on Core Switch)</label>
 </fieldset>
 <fieldset id="offers">
   <legend>The host declares (none by default)</legend>
@@ -223,12 +224,12 @@ window.ViewHost = (function () {
     }
     function sendResult(name) {
       var s = settings();
-      send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(set.results[name || s.sample], s.flags) });
+      send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(name ? set.results[name] : s.model || set.results[s.sample], s.flags) });
     }
 
     function notification(m, s, flags) {
       if (m.method === "ui/notifications/initialized") {
-        var model = set.results[s.sample];
+        var model = s.model || set.results[s.sample];
         send({ jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: set.input(model) } });
         if (!flags.inputonly) sendResult(); // else the result waits for sendResult(): the skeleton shows meanwhile
       } else if (m.method === "ui/notifications/size-changed") {
@@ -365,8 +366,11 @@ window.ViewHost = (function () {
     return { sample: picks.sample.value, theme: picks.theme.value, hostName: picks.hostName.value, flags: f };
   }
   var host = ViewHost.Host(frame, view, settings, line);
+  var twoCopies = document.getElementById("twoCopies"), second = null, secondHost = null;
 
   function load() {
+    if (second) { secondHost.dispose(); second.remove(); second = null; secondHost = null; }
+    frame.setAttribute("sandbox", twoCopies.checked ? "allow-scripts allow-same-origin" : "allow-scripts");
     var phone = flags.phone.checked;
     if (phone) picks.width.value = "320";
     document.body.className = picks.theme.value;
@@ -376,13 +380,25 @@ window.ViewHost = (function () {
     problem.hidden = true;
     // The way a host does it: read the HTML (here with the bridge spliced in, as the server does) and hand it to the
     // sandboxed frame.
-    ViewHost.readPage(view).then(function (html) { host.load(html); }).then(null, function (error) {
+    ViewHost.readPage(view).then(function (html) {
+      host.load(html);
+      if (!twoCopies.checked) return;
+      var model = window.SAMPLES[view].at(samples.core, 0);
+      second = document.createElement("iframe");
+      second.title = "Later copy";
+      second.setAttribute("sandbox", "allow-scripts allow-same-origin");
+      second.style.width = frame.style.width;
+      frame.after(second);
+      secondHost = ViewHost.Host(second, view, function () { return Object.assign(settings(), { model: model }); }, line);
+      secondHost.load(html);
+    }).then(null, function (error) {
       frame.removeAttribute("srcdoc");
       fail(error.message + (location.protocol === "file:" || error instanceof TypeError
         ? " Serve the repository root over HTTP (any static file server) and open tests/view-host/index.html from there." : ""));
     });
   }
   picks.sample.addEventListener("change", load);
+  twoCopies.addEventListener("change", load);
   picks.width.addEventListener("change", function () { frame.style.width = picks.width.value + "px"; });
   picks.theme.addEventListener("change", function () {
     document.body.className = picks.theme.value;

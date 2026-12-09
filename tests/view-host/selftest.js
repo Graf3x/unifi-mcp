@@ -139,11 +139,26 @@
     var settings = { sample: s.options.sample, theme: theme, hostName: s.options.hostName || ViewHost.HOST_NAME, flags: flags,
       context: typeof s.options.context === "function" ? s.options.context(theme) : s.options.context };
     var host = ViewHost.Host(frame, view, function () { return settings; });
-    var failures = [];
+    var failures = [], copies = [];
 
     var t = {
       theme: theme, other: theme === "dark" ? "light" : "dark", frame: frame, host: host, flags: flags, settings: settings,
       sample: window.SAMPLES[view],
+      /* Replay another transcript result in a separate mount of the same served page, on the same origin. */
+      copy: async function (model) {
+        var other = document.createElement("iframe");
+        other.setAttribute("sandbox", "allow-scripts allow-same-origin");
+        other.style.width = frame.style.width;
+        stage.appendChild(other);
+        var otherHost = ViewHost.Host(other, view, function () { return Object.assign({}, settings, { model: model }); });
+        copies.push({ frame: other, host: otherHost });
+        otherHost.load(instrument(html, s.options));
+        await t.until(function () {
+          var app = other.contentDocument.querySelector("#app");
+          return app && !app.hasAttribute("aria-busy");
+        }, "the second copy to draw its result");
+        return { doc: other.contentDocument, host: otherHost };
+      },
       doc: function () { return frame.contentDocument; },
       $: function (selector) { return frame.contentDocument.querySelector(selector); },
       $$: function (selector) { return Array.prototype.slice.call(frame.contentDocument.querySelectorAll(selector)); },
@@ -239,6 +254,11 @@
         if (!Array.isArray(errors)) failures.push("the error recorder is missing from the frame");
         else errors.forEach(function (e) { failures.push("error in the view: " + e); });
         t.prompt(null);
+        copies.forEach(function (copy) {
+          copy.frame.contentWindow.__selftestErrors.forEach(function (e) { failures.push("error in the second copy: " + e); });
+          copy.host.dispose();
+          copy.frame.remove();
+        });
         host.dispose();
         report(s.name, theme, failures.length === 0 ? "pass" : "fail", failures.length === 0 ? "" : failures.join("; "));
       });

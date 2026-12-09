@@ -5,7 +5,7 @@ namespace UnifiMcp;
 // through. Serialised for the view with camelCase names and without nulls, by Answer.
 
 /// <summary>One answer for the view. <c>View</c> is <c>devices</c>, <c>device</c> or <c>message</c>.</summary>
-internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, IReadOnlyList<DeviceTile>? Devices = null,
+internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, long Seq, IReadOnlyList<DeviceTile>? Devices = null,
     DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null);
 
 /// <summary><c>Online</c> as on <see cref="DeviceDetail"/>. <c>UpdateTo</c> is the version an update brings, <see cref="DeviceReading.UnknownVersion"/> when the console does not say, null without one.</summary>

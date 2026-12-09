@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
@@ -18,6 +19,13 @@ public static class ViewResources
     public const string MimeType = "text/html;profile=mcp-app";
     /// <summary>The key in a tool result's _meta that carries the view's data, where the model never sees it.</summary>
     public const string ViewMetaKey = "unifi-network/view";
+
+    private static long _sequence;
+
+    /// <summary>The invocation's election key, taken before its first console read and shared by all answer paths.</summary>
+    internal static (string BuiltAt, long Seq) Stamp(TimeProvider time) =>
+        (time.GetUtcNow().UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
+         Interlocked.Increment(ref _sequence));
 
     /// <summary>An embedded file's text as it is (a view's page or the bridge), by the logical name given in the project file.</summary>
     internal static string Embedded(string logicalName)

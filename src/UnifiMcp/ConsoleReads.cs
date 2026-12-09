@@ -64,7 +64,7 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     public async Task<ConsoleSite> SiteAsync(string? hint, CancellationToken ct)
     {
         var site = await client.FindSiteAsync(hint, ct);
-        if (site.Reference is { } reference && SafeReference().IsMatch(reference)) return new ConsoleSite(this, reference, site.Name);
+        if (site.Reference is { } reference && SafeReference().IsMatch(reference)) return new ConsoleSite(this, reference, site.Name, site.Id);
         throw new UnifiError($"The console has no internal name for site '{site.Name}' that this server can use.");
     }
 
@@ -200,12 +200,13 @@ public sealed class ConsoleSite
 
     private readonly ConsoleReads _reads;
 
-    internal ConsoleSite(ConsoleReads reads, string reference, string name) => (_reads, Reference, Name) = (reads, reference, name);
+    internal ConsoleSite(ConsoleReads reads, string reference, string name, string id) => (_reads, Reference, Name, Id) = (reads, reference, name, id);
 
     /// <summary>The internal API's name for the site ("default").</summary>
     public string Reference { get; }
 
     public string Name { get; }
+    public string Id { get; }
 
     private string Classic => $"/api/s/{Reference}";
     private string V2 => $"/v2/api/site/{Reference}";

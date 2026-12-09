@@ -485,12 +485,73 @@ public class DiagnosticTests
     }
 
     [Fact]
+    public async Task Device_view_carries_an_election_key()
+    {
+        var (h, _) = await StartWithClockAsync();
+        await using var lifetime = h;
+        var a = await ViewAsync(h);
+        var b = await ViewAsync(h);
+        Assert.Matches(@"\.\d{3}Z$", a.GetProperty("builtAt").GetString());
+        Assert.Equal(a.GetProperty("builtAt").GetString(), b.GetProperty("builtAt").GetString());
+        Assert.True(a.GetProperty("seq").GetInt64() > 0);
+        Assert.True(a.GetProperty("seq").GetInt64() < b.GetProperty("seq").GetInt64());
+    }
+
+    [Fact]
+    public Task Device_view_stamp_is_taken_when_the_call_starts() => CheckStartStampAsync(fatal: false);
+
+    [Fact]
+    public Task Device_view_message_on_a_fatal_error_carries_the_same_stamp_shape() => CheckStartStampAsync(fatal: true);
+
+    private static async Task CheckStartStampAsync(bool fatal)
+    {
+        var (h, time) = await StartWithClockAsync();
+        await using var lifetime = h;
+        if (fatal) h.Unifi.Route("GET", $"{Classic}/stat/device", "{}", status: 500);
+        h.Unifi.Hold = request =>
+        {
+            if (request.Path == $"{Classic}/stat/device") time.Advance(TimeSpan.FromSeconds(5));
+            return null;
+        };
+        var view = await ViewAsync(h, isError: fatal);
+        Assert.Equal(fatal ? "message" : "devices", view.GetProperty("view").GetString());
+        Assert.Equal("2025-03-01T12:00:00.000Z", view.GetProperty("builtAt").GetString());
+        Assert.True(view.GetProperty("seq").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task Device_view_stamps_order_by_start_not_by_finish()
+    {
+        var (h, time) = await StartWithClockAsync();
+        await using var lifetime = h;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Internal reads are serialised. Hold the official device list used to look up the switch's port capabilities.
+        h.Unifi.Hold = r => r.Path.StartsWith($"/v1/sites/{Harness.SiteId}/devices?", StringComparison.Ordinal) && entered.TrySetResult()
+            ? release.Task : null;
+        var slow = ViewAsync(h, new() { ["device"] = "core" });
+        JsonElement b;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            b = await ViewAsync(h, new() { ["device"] = "core" }).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(slow.IsCompleted);
+        }
+        finally { release.TrySetResult(); }
+        var a = await slow;
+        Assert.Equal("2025-03-01T12:00:00.000Z", a.GetProperty("builtAt").GetString());
+        Assert.Equal("2025-03-01T12:00:00.001Z", b.GetProperty("builtAt").GetString());
+        Assert.True(a.GetProperty("seq").GetInt64() < b.GetProperty("seq").GetInt64());
+    }
+
+    [Fact]
     public async Task Device_view_without_a_device_lists_tiles_offline_first()
     {
         await using var h = await StartAsync();
         var v = await ViewAsync(h);
         Assert.Equal("devices", v.GetProperty("view").GetString());
-        Assert.False(v.TryGetProperty("siteId", out _));
+        Assert.Equal(Harness.SiteId, v.GetProperty("siteId").GetString());
         Assert.True(DateTimeOffset.TryParse(v.GetProperty("builtAt").GetString(), out _));
         var tiles = v.GetProperty("devices").EnumerateArray().ToList();
         Assert.Equal(["Garage AP", "Core Switch", "Gateway", "Hall AP"], tiles.Select(t => t.GetProperty("name").GetString()));
@@ -510,10 +571,10 @@ public class DiagnosticTests
     }
 
     [Fact]
-    public async Task Device_view_keeps_the_site_argument_as_given()
+    public async Task Device_tiles_resolve_a_site_name_to_the_same_election_subject()
     {
         await using var h = await StartAsync();
-        Assert.Equal("Default", (await ViewAsync(h, new() { ["siteId"] = "Default" })).GetProperty("siteId").GetString());
+        Assert.Equal(Harness.SiteId, (await ViewAsync(h, new() { ["siteId"] = "Default" })).GetProperty("siteId").GetString());
     }
 
     [Fact]

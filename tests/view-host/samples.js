@@ -9,11 +9,13 @@
 (function () {
   "use strict";
   function stamp(msAgo) { return new Date(Date.now() - (msAgo || 0)).toISOString(); }
-  var BUILT = stamp(0);
+  var BUILT = stamp(0), seq = 0;
+  var SITE = "11111111-1111-1111-1111-111111111111";
   function at(model, msAgo) {
     var copy = {};
     Object.keys(model).forEach(function (k) { copy[k] = model[k]; });
     copy.builtAt = stamp(msAgo);
+    copy.seq = ++seq;
     return copy;
   }
 
@@ -33,7 +35,7 @@
     var d = { name: "Device", mac: "aa:00:00:00:00:00", model: "US24", type: "usw", state: "online", online: true, ip: "192.168.1.2", firmware: "7.4.1",
               uptimeSeconds: 172800, cpuPct: 3, memoryPct: 55, temperatureC: 61, overheating: false, ports: ports || [] };
     Object.keys(over).forEach(function (k) { d[k] = over[k]; });
-    return { view: "device", builtAt: BUILT, device: d };
+    return { view: "device", builtAt: BUILT, seq: ++seq, device: d };
   }
 
   var corePorts = [];
@@ -95,16 +97,16 @@
   }
 
   var set = {
-    devices: { view: "devices", builtAt: BUILT, devices: [
+    devices: { view: "devices", siteId: SITE, builtAt: BUILT, seq: ++seq, devices: [
       { name: "Garage AP", mac: "aa:00:00:00:00:02", model: "U6M", type: "uap", state: "offline", online: false, firmware: "8.8.14", issues: [] },
       tile(core, ["port(s) 2, 15 flagged"]), tile(flex), tile(gateway), tile(hallAp), tile(hostile), tile(big, ["overheating", "port(s) 31 flagged", "uplink errors"]),
     ] },
-    message: { view: "message", builtAt: BUILT, message: "'switch' matches 2 devices; use the IP or MAC.", candidates: [
+    message: { view: "message", builtAt: BUILT, seq: ++seq, message: "'switch' matches 2 devices; use the IP or MAC.", candidates: [
       { name: "Core Switch", ip: "192.168.1.2", mac: "aa:00:00:00:00:03" }, { name: "Rack Switch", ip: "192.168.1.3", mac: "aa:00:00:00:00:05" },
     ] },
-    messageOnly: { view: "message", builtAt: BUILT, message: "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP." },
-    down: { view: "message", builtAt: BUILT, message: "The console answered 503 to GET /api/s/default/stat/device: service unavailable" },
-    hostileMacs: { view: "devices", builtAt: BUILT, devices: [tile(gateway), tile(hostileMac)] },
+    messageOnly: { view: "message", builtAt: BUILT, seq: ++seq, message: "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP." },
+    down: { view: "message", builtAt: BUILT, seq: ++seq, message: "The console answered 503 to GET /api/s/default/stat/device: service unavailable" },
+    hostileMacs: { view: "devices", siteId: SITE, builtAt: BUILT, seq: ++seq, devices: [tile(gateway), tile(hostileMac)] },
     named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp, hostileMac: hostileMac, // portless: an AP, whose answer lists no ports
              stale: at(core, 20 * 60000), yesterday: at(core, 24 * 3600000) },
     byMac: {},

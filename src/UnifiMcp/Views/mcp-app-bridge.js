@@ -51,11 +51,20 @@ function resolvedAlpha(resolved) {
   return Math.min(1, Math.max(0, alpha.slice(-1) === "%" ? number / 100 : number));
 }
 
-function createApp(info) {
+/* Compare transcript keys, independent of when their frames were mounted. An absent host tie sorts as empty. */
+function younger(a, b) {
+  var at = Date.parse(a.builtAt), bt = Date.parse(b.builtAt);
+  if (at !== bt) return at > bt;
+  if (a.seq !== b.seq) return a.seq > b.seq;
+  if ((a.tie || "") !== (b.tie || "")) return (a.tie || "") > (b.tie || "");
+  return a.instance > b.instance;
+}
+
+function createApp(info, options) {
   "use strict";
   var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
   var root = document.documentElement;
-  var handlers = { result: [], input: [], context: [], cancelled: [], teardown: [], failed: [] };
+  var handlers = { result: [], input: [], context: [], cancelled: [], teardown: [], failed: [], superseded: [] };
   /* "connecting", then "ready" or "failed"; "closed" once the host tore the view down. Before "ready" only the answer
      to ui/initialize is taken; once "failed" or "closed", nothing more comes in or goes out. The initialize result is
      kept as the host gave it. */
@@ -106,6 +115,79 @@ function createApp(info) {
     waiting.reject(failure(message.error.code, message.error.message));
   }
   function emit(kind, value) { handlers[kind].slice().forEach(function (fn) { fn(value); }); }
+
+  /* Only a stamped result delivered by the host can join this mount to the channel. Keep peers' current subjects so
+     moving between screens can update the gates immediately, before the click handler sends its context. */
+  var channel = null, key = null, subject = null, peers = new Map(), superseded = false, electionClosed = false;
+  function validStamp(value) {
+    if (!isObject(value) || typeof value.builtAt !== "string" || value.builtAt.length !== 24 ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value.builtAt) || !Number.isSafeInteger(value.seq) || value.seq < 1) return false;
+    var ms = Date.parse(value.builtAt);
+    return Number.isFinite(ms) && new Date(ms).toISOString() === value.builtAt;
+  }
+  function validSubject(value) {
+    return typeof value === "string" && value.length > 0 && value.length <= 200 && !/[^a-z0-9:|_-]/i.test(value);
+  }
+  function recompute() {
+    var older = false;
+    peers.forEach(function (peer) { if (peer.subject === subject && younger(peer, key)) older = true; });
+    if (older === superseded) return;
+    superseded = older;
+    emit("superseded", older);
+  }
+  function announce(type) {
+    if (channel && subject) channel.postMessage(Object.assign({ type: type, subject: subject }, key));
+  }
+  function receivePeer(event) {
+    var peer = event.data;
+    if (!isObject(peer) || typeof peer.instance !== "string" || peer.instance.length !== 16 ||
+        !/^[a-f0-9]{16}$/.test(peer.instance) || peer.instance === key.instance) return;
+    if (peer.type === "bye" && Object.keys(peer).length === 2) peers.delete(peer.instance);
+    else {
+      if ((peer.type !== "hello" && peer.type !== "born") || !validStamp(peer) || !validSubject(peer.subject) ||
+          (has(peer, "tie") && (typeof peer.tie !== "string" || peer.tie.length > 128)) ||
+          Object.keys(peer).length !== (has(peer, "tie") ? 6 : 5)) return;
+      peers.set(peer.instance, peer);
+      if (peer.type === "hello") announce("born");
+    }
+    recompute();
+  }
+  function mountKey(result) {
+    if (key || electionClosed || !options || !options.channel) return;
+    var model = isObject(result._meta) && result._meta[options.metaKey];
+    if (!validStamp(model)) return;
+    try {
+      var bytes = crypto.getRandomValues(new Uint8Array(8));
+      var instance = Array.from(bytes, function (byte) { return byte.toString(16).padStart(2, "0"); }).join("");
+      key = { instance: instance, builtAt: model.builtAt, seq: model.seq };
+      var id = context && context.toolInfo && context.toolInfo.id;
+      if (validId(id) && String(id).length <= 128) key.tie = String(id);
+      channel = new BroadcastChannel(options.channel);
+      channel.onmessage = receivePeer;
+    } catch (e) { leaveElection(); } // the host may disable channels in its sandbox
+  }
+  function elect(next) {
+    if (!channel) return;
+    next = validSubject(next) ? next : null;
+    if (next === subject) return;
+    if (!next && channel && subject) channel.postMessage({ type: "bye", instance: key.instance });
+    subject = next;
+    announce("hello");
+    recompute();
+  }
+  function leaveElection() {
+    electionClosed = true;
+    window.removeEventListener("pagehide", leaveElection);
+    if (channel) {
+      if (subject) channel.postMessage({ type: "bye", instance: key.instance });
+      channel.close();
+      channel = null;
+    }
+    subject = null;
+    peers.clear();
+    recompute();
+  }
+  window.addEventListener("pagehide", leaveElection);
 
   /* The theme: the host's, else the system's. data-theme and the colour scheme go on <html> together, so the host's
      light-dark() colours resolve for the theme the page shows. */
@@ -213,6 +295,7 @@ function createApp(info) {
      finished, else an internal error. */
   function teardown(id) {
     phase = "closed";
+    leaveElection();
     window.removeEventListener("message", receive);
     GESTURES.forEach(function (type) { window.removeEventListener(type, act, true); });
     if (systemLight && systemLight.removeEventListener) systemLight.removeEventListener("change", restyle);
@@ -238,10 +321,14 @@ function createApp(info) {
   function hostNotification(message) {
     if (message.params !== undefined && !isObject(message.params)) return;
     var params = message.params || {};
-    if (message.method === "ui/notifications/tool-result") emit("result", params);
+    if (message.method === "ui/notifications/tool-result") {
+      mountKey(params);
+      emit("result", params);
+    }
     else if (message.method === "ui/notifications/tool-input") emit("input", isObject(params.arguments) ? params.arguments : {});
     else if (message.method === "ui/notifications/tool-cancelled") {
       if (params.reason !== undefined && typeof params.reason !== "string") return;
+      leaveElection();
       emit("cancelled", { reason: params.reason ? params.reason.slice(0, 200) : "" });
     }
     else if (message.method === "ui/notifications/host-context-changed") merge(params);
@@ -314,6 +401,8 @@ function createApp(info) {
   }
   /* Why a host-bound request may not go, or null when it may. */
   function refusal(method, toModel) {
+    if (superseded && (toModel || method === "ui/request-display-mode" || method === "ui/download-file"))
+      return failure("superseded", "Another copy is active.");
     if (toModel && !acted) return failure("no-gesture", "Nothing reaches the model before the user acts.");
     if (!allowed(method)) return failure("unsupported", "The host does not offer " + method + ".");
     return null;
@@ -321,6 +410,8 @@ function createApp(info) {
 
   return {
     ready: ready,
+    elect: elect,
+    onSuperseded: function (fn) { handlers.superseded.push(fn); fn(superseded); },
     onResult: function (fn) { handlers.result.push(fn); },
     onInput: function (fn) { handlers.input.push(fn); },
     onContext: function (fn) { handlers.context.push(fn); if (context) fn(context); },
@@ -353,4 +444,4 @@ function createApp(info) {
   };
 }
 /* DOM-free helpers, open to the development host's table cases; later phases add to it. */
-createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha };
+createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger };

@@ -110,6 +110,7 @@
   #status:empty { margin: 0; }
   #status.plain { color: var(--text); }
   #status.quiet { color: var(--muted); }
+  #app.superseded { opacity: 0.65; }
   .cant { color: var(--muted); }
   p.cant { margin-bottom: 10px; }
 
@@ -144,7 +145,8 @@
 (function () {
   "use strict";
   var TOOL = "device_diagnostics_faq", META_KEY = "unifi-network/view";
-  var app = createApp({ name: "unifi-device-diagnostics", version: "1" });
+  var CHANNEL = "unifi-network/views/v1";
+  var app = createApp({ name: "unifi-device-diagnostics", version: "1" }, { metaKey: META_KEY, channel: CHANNEL });
   var root = document.getElementById("app"), statusLine = document.getElementById("status");
   var state = { model: null, devicesModel: null, selectedPort: null, allPorts: false };
 
@@ -175,7 +177,13 @@
      nothing to say, so that a change to it is read out: what went wrong with a call, and the sentences that stand in
      for a screen or join it (cancelled, no host, still waiting). tone: none for a problem, "plain" for a sentence that
      is not one, "quiet" for a note. more: text shown after it, muted. */
+  var superseded = false;
   function setStatus(text, tone, more) {
+    if (superseded) {
+      text = "Another copy of this is open later in the conversation; this one is read-only.";
+      tone = "plain";
+      more = null;
+    }
     var said = text ? String(text).slice(0, 400) : "";
     statusLine.textContent = said;
     statusLine.className = said && tone ? tone : "";
@@ -185,6 +193,14 @@
   var redrawPanel = null;
   /* The port buttons on screen, as { port, button }; none when no device with ports shows. */
   var portButtons = [];
+  app.onSuperseded(function (older) {
+    superseded = older;
+    root.classList.toggle("superseded", older);
+    setStatus("");
+    var refresh = document.getElementById("refresh");
+    if (refresh) refresh.disabled = older || refreshing;
+    root.querySelectorAll(".buttons button").forEach(function (button) { button.disabled = older; });
+  });
   function replace(nodes) {
     redrawPanel = null;
     portButtons = [];
@@ -229,13 +245,15 @@
   function focusHeld() {
     var node = document.activeElement;
     if (!node || !root.contains(node)) return null;
+    if (node.tagName === "H1") return { heading: true };
     var entry = portButtons.filter(function (e) { return e.button === node; })[0];
     return entry ? { port: entry.port.index } : node.classList.contains("more") ? { more: true } : { words: node.textContent };
   }
   function refocus(held) {
     if (!held) return;
     var more = root.querySelector(".more"), node;
-    if (held.more) node = more || (portButtons[0] && portButtons[0].button);
+    if (held.heading) node = root.querySelector("h1");
+    else if (held.more) node = more || (portButtons[0] && portButtons[0].button);
     else if (held.words !== undefined) node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
     else {
       var entry = portButtons.filter(function (e) { return e.port.index === held.port; })[0];
@@ -307,7 +325,9 @@
       var model = modelOf(result);
       if (model && model.view === "device" && model.device) {
         if (state.model && state.model.view !== "device") state.devicesModel = state.model;
+        var held = announce ? null : focusHeld();
         show(model, announce);
+        refocus(held);
       }
       else setStatus((model && model.message) || textOf(result) || "The answer had nothing to show.");
       return true;
@@ -401,7 +421,9 @@
       bar.appendChild(back);
     }
     var title = el("div", "grow");
-    title.appendChild(el("h1", "", d.name || "(unnamed)"));
+    var heading = el("h1", "", d.name || "(unnamed)");
+    heading.tabIndex = -1;
+    title.appendChild(heading);
     var facts = el("p", "muted");
     facts.appendChild(document.createTextNode((d.model || "?") + " · "));
     facts.appendChild(el("span", d.online ? "" : "bad", d.state));
@@ -427,16 +449,22 @@
     var refresh = el("button", "action", "Refresh");
     refresh.type = "button";
     refresh.id = "refresh";
-    refresh.disabled = refreshing;
+    refresh.disabled = refreshing || superseded;
     refresh.addEventListener("click", function () {
       // The console keeps an answer for 10 seconds, so a sooner refresh would only show the same one. A call that got
       // no answer (refused, or out of time) left nothing kept, so Refresh comes back at once.
+      if (refreshing || superseded) return;
+      var restore = document.activeElement === refresh;
+      if (restore) (root.querySelector(".port[aria-pressed=true]") || heading).focus({ preventScroll: true });
+      var started = navigation;
       refreshing = true;
       refresh.disabled = true;
       function unlock() {
         refreshing = false;
         var current = document.getElementById("refresh");
-        if (current) current.disabled = false;
+        if (current) current.disabled = superseded;
+        if (restore && started === navigation && current && !current.disabled && document.activeElement === root.querySelector("h1"))
+          current.focus({ preventScroll: true });
       }
       open(d.mac, null, navigation, false).then(function (answered) {
         if (!answered) return unlock();
@@ -530,12 +558,14 @@
     if (app.canMessage() && list(port.flags).length > 0 && isMac(device.mac)) { // the question names the device by its MAC
       var why = el("button", "action", "Ask Claude why");
       why.type = "button";
+      why.disabled = superseded;
       why.addEventListener("click", function () { say(whyMessage(device, port)); });
       buttons.appendChild(why);
     }
     if (app.canMessage() && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
       var trace = el("button", "action", "Trace its path");
       trace.type = "button";
+      trace.disabled = superseded;
       trace.addEventListener("click", function () { say("Trace the network path of the client with MAC " + connected[0].mac + "."); });
       buttons.appendChild(trace);
     }
@@ -670,12 +700,17 @@
   }
   function show(model, announce) {
     state.model = model;
+    var mac = model.view === "device" && model.device && model.device.mac;
+    var site = model.siteId;
+    var tiles = model.view === "devices" && typeof site === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(site);
+    app.elect(isMac(mac) ? "device:" + mac.toLowerCase().replace(/-/g, ":") : tiles ? "devices:" + site.toLowerCase() : null);
     setStatus("");
     draw(model, announce);
   }
 
   function showText(text) {
     state.model = null;
+    app.elect(null);
     setStatus("");
     replace([el("pre", "", text || "The answer had no text.")]);
   }

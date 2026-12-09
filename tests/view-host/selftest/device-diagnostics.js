@@ -79,7 +79,7 @@
     return t.until(function () { return t.text("h1") === "Core Switch"; }, "the Core Switch header").then(function () {
       var calls = t.fromView("tools/call");
       t.equal(calls.length, 1, "tools/call count");
-      t.equal(calls[0].params, { name: "device_diagnostics_faq", arguments: { device: CORE } }, "tools/call params");
+      t.equal(calls[0].params, { name: "device_diagnostics_faq", arguments: { device: CORE, siteId: t.sample.devices.siteId } }, "tools/call params");
       t.equal(t.fromView("ui/message").length, 0, "ui/message count");
       t.tap(t.button("Back"));
       return t.until(function () { return t.$$(".tile").length === 7 && t.fromView("ui/update-model-context").length === 2; }, "the tiles again");
@@ -304,12 +304,14 @@
       return t.sleep(200);
     }).then(function () {
       t.equal(t.fromView().filter(notSize).length, before, "hovering sends nothing");
-      t.tap(t.$("#refresh"));
+      t.$("#refresh").focus();
+      t.key(t.$("#refresh"));
       t.check(t.$("#refresh").disabled, "Refresh is disabled at once");
       return t.until(function () { call = t.fromView("tools/call")[0]; return call && t.answerTo(call.id); }, "the refreshed device");
     }).then(function () { return t.sleep(150); }).then(function () {
       t.equal(call.params.arguments, { device: CORE }, "tools/call arguments");
       t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 still selected");
+      t.check(t.doc().activeElement === t.port(5), "keyboard focus follows the selected port across Refresh");
       t.equal(contexts(t).length, 1, "Refresh tells the model nothing");
       t.check(t.$("#refresh").disabled, "Refresh is still disabled after the answer");
       return t.sleep(9000); // real time: the tab must be in the foreground
@@ -379,7 +381,9 @@
       sizesBefore = sizes.length;
       t.check(sizesBefore > 0, "the skeleton reported its height");
       t.host.sendResult();
-      return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result");
+      return t.until(function () {
+        return t.text("h1") === "Core Switch" && t.fromView("ui/notifications/size-changed").length > sizesBefore;
+      }, "the result and its resize notification");
     }).then(function () { return t.sleep(300); }).then(function () {
       t.equal(app.getAttribute("aria-busy"), null, "#app is no longer busy");
       t.equal(t.$(".skeleton"), null, "the skeleton is gone");
@@ -2232,6 +2236,149 @@
   S.byHand("H16 the view blends into the chat in both themes under the host's colours", "needs eyes: tick 'host colours' on the host page and switch the theme");
   S.byHand("H17 the port list reads well on a phone", "needs eyes: tick 'phone: 320 px, touch' with the big sample, then Show all");
   S.byHand("H17 a screen reader reads the status line when it changes", "needs a screen reader: cancel a call, and hold a result for 60 s");
+
+  S.scenario("H10 Refresh on a portless device restores keyboard focus when the lock expires", { sample: "portless", flags: ALL, clock: FAST }, async function (t) {
+    var refresh = t.$("#refresh");
+    refresh.focus();
+    t.key(refresh);
+    await t.until(function () { return refresh !== t.$("#refresh"); }, "the fresh header");
+    await t.until(function () { return t.doc().activeElement === t.$("#refresh"); }, "focus on the enabled Refresh");
+  });
+
+  /* --- P3c: elections between mounted copies ------------------------------------------------------------------- */
+
+  var BANNER = "Another copy of this is open later in the conversation; this one is read-only.";
+  var CHANNEL = "unifi-network/views/v1";
+  function dimmed(doc) { return doc.getElementById("app").classList.contains("superseded"); }
+  function later(model) { return Object.assign({}, model, { builtAt: new Date(Date.parse(model.builtAt) + 1).toISOString(), seq: model.seq + 1 }); }
+  function channelProbe() {
+    var channel = new BroadcastChannel(CHANNEL), messages = [];
+    channel.onmessage = function (event) { messages.push(event.data); };
+    return { channel: channel, messages: messages };
+  }
+
+  S.scenario("H19 older tiles drill into Core, yield to a later copy, and Back restores the tiles", { sample: "devices", flags: ALL }, async function (t) {
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.button("Ask Claude why") && contexts(t).length === 1; }, "the drill-in and its context");
+    // The tools/call just finished, with a newer stamp than either stored result. Only the mounting result may rank.
+    var copy = await t.copy(later(t.sample.results.core));
+    await t.until(function () { return dimmed(t.doc()); }, "the older Core to dim", 1000);
+    t.check(!dimmed(copy.doc), "the later copy stays live");
+    t.check(liveRegion(t) && said(t) === BANNER, "the live region shows the read-only banner");
+    t.check(Number(getComputedStyle(t.$("#app")).opacity) < 1, "the older content is visibly dimmed");
+    var ask = t.button("Ask Claude why");
+    t.check(ask.disabled && t.button("Trace its path").disabled && t.$("#refresh").disabled, "Ask, Trace and Refresh disabled");
+    t.tap(ask);
+    // Bypass the disabled button to exercise the bridge gate with an open gesture latch.
+    ask.disabled = false;
+    t.tap(ask);
+    t.tap(t.port(5));
+    await t.sleep(100);
+    t.equal(t.fromView("ui/message").length, 0, "neither click sends a message");
+    t.equal(contexts(t).length, 1, "port selection sends no context while superseded");
+    t.equal(t.port(5).getAttribute("aria-pressed"), "true", "local port selection still works");
+    t.check(t.button("Ask Claude why").disabled, "the redrawn panel is also disabled");
+    t.tap(t.button("Back"));
+    await t.until(function () { return contexts(t).length === 2; }, "Back on live tiles to send its context");
+    t.check(!dimmed(t.doc()) && said(t) === "" && !tileNamed(t, "Core Switch").disabled, "tiles live again");
+  });
+
+  S.scenario("H19b different devices stay live", { sample: "core", flags: ALL }, async function (t) {
+    var copy = await t.copy(later(t.sample.results.big));
+    await t.sleep(150);
+    t.check(!dimmed(t.doc()) && !dimmed(copy.doc), "different device subjects are independent");
+    t.check(!t.$("#refresh").disabled && !copy.doc.getElementById("refresh").disabled, "both can refresh");
+  });
+
+  S.scenario("H19c reverse replay, equal milliseconds, numeric host id reused", { sample: "big", flags: ALL, context: { toolInfo: { id: 7 } } }, async function (t) {
+    var newer = t.sample.results.big;
+    var older = Object.assign({}, newer, { seq: newer.seq - 1 });
+    var replay = await t.copy(older);
+    await t.until(function () { return dimmed(replay.doc); }, "the older copy to yield", 1000);
+    t.check(!dimmed(t.doc()), "the newest key wins despite an older key mounting last");
+  });
+
+  S.scenario("H19d historical result without seq stays live and never announces", { sample: "core", flags: ALL }, async function (t) {
+    var probe = channelProbe(), old = later(t.sample.results.core);
+    delete old.seq;
+    try {
+      var historical = await t.copy(old);
+      await t.copy(later(t.sample.results.core));
+      await t.until(function () { return dimmed(t.doc()); }, "the two stamped copies to elect");
+      t.check(!dimmed(historical.doc) && !historical.doc.getElementById("refresh").disabled, "historical copy stays live");
+      t.equal(new Set(probe.messages.map(function (m) { return m.instance; })).size, 2, "only the two stamped mounts announced");
+    } finally { probe.channel.close(); }
+  });
+
+  ["teardown", "cancel", "pagehide"].forEach(function (exit) {
+    S.scenario("H19e " + exit + " sends bye and restores the surviving copy", { sample: "core", flags: ALL }, async function (t) {
+      var probe = channelProbe(), next = later(t.sample.results.core);
+      try {
+        var copy = await t.copy(next);
+        await t.until(function () { return dimmed(t.doc()) && probe.messages.some(function (m) { return m.type === "hello" && m.seq === next.seq; }); }, "the newer announcement");
+        var winner = probe.messages.find(function (m) { return m.type === "hello" && m.seq === next.seq; });
+        t.check(/^[0-9a-f]{16}$/.test(winner.instance), "a 16-hex mount id");
+        if (exit === "teardown") copy.host.request("ui/resource-teardown", {});
+        else if (exit === "cancel") copy.host.cancel();
+        else copy.doc.defaultView.dispatchEvent(new Event("pagehide"));
+        await t.until(function () {
+          return !dimmed(t.doc()) && probe.messages.some(function (m) { return m.type === "bye" && m.instance === winner.instance; });
+        }, "the departing winner's bye and recovery");
+        t.check(!t.$("#refresh").disabled && !t.button("Ask Claude why").disabled && said(t) === "", "controls live again");
+      } finally { probe.channel.close(); }
+    });
+  });
+
+  S.scenario("H19 same-site tiles elect, other sites stay live", { sample: "devices", flags: ALL }, async function (t) {
+    var tiles = later(t.sample.devices);
+    var other = await t.copy(Object.assign({}, tiles, { siteId: "22222222-2222-2222-2222-222222222222" }));
+    var same = await t.copy(tiles);
+    await t.until(function () { return dimmed(t.doc()); }, "the older site's tiles to yield");
+    t.check(!dimmed(other.doc) && !dimmed(same.doc), "each site's newest tiles stay live");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.$("h1") && !dimmed(t.doc()); }, "the superseded tiles can open a live device");
+  });
+
+  S.scenario("H19 malformed announcements and departures have no effect", { sample: "core", flags: ALL }, async function (t) {
+    var probe = channelProbe();
+    var valid = Object.assign({ type: "born", subject: "device:" + CORE, instance: "ffffffffffffffff" },
+      { builtAt: later(t.sample.results.core).builtAt, seq: 42 });
+    try {
+      [null, [], { type: "other" }, { instance: 10 }, { subject: 7 }, { subject: "x".repeat(201) },
+        { seq: "42" }, { builtAt: "January 1 3000" }, { tie: {} }, { extra: true }].forEach(function (change) {
+        probe.channel.postMessage(change === null || Array.isArray(change) ? change : Object.assign({}, valid, change));
+      });
+      await t.sleep(100);
+      t.check(!dimmed(t.doc()), "every malformed announcement was ignored");
+      probe.channel.postMessage(valid);
+      await t.until(function () { return dimmed(t.doc()); }, "a valid announcement to win");
+      probe.channel.postMessage({ type: "bye", instance: valid.instance, extra: true });
+      await t.sleep(100);
+      t.check(dimmed(t.doc()), "malformed bye ignored");
+      probe.channel.postMessage({ type: "bye", instance: valid.instance });
+      await t.until(function () { return !dimmed(t.doc()); }, "a valid bye to restore the view");
+    } finally { probe.channel.close(); }
+  });
+
+  S.scenario("H19 a sandbox that refuses the channel leaves both copies live", { sample: "core", flags: ALL,
+    patch: [["new BroadcastChannel(options.channel)", "(function () { throw new Error('channels disabled'); })()"]] }, async function (t) {
+    var copy = await t.copy(later(t.sample.results.core));
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return t.fromView("ui/message").length === 1; }, "the live page to send its question");
+    t.check(!dimmed(t.doc()) && !dimmed(copy.doc), "no election and no disabled copy");
+  });
+
+  var first = { builtAt: "2026-12-08T10:00:00.001Z", seq: 1, instance: "0000000000000001" };
+  function changed(fields) { return Object.assign({}, first, fields); }
+  S.table("younger", [
+    [[changed({ builtAt: "2026-12-08T10:00:00.002Z" }), first], true],
+    [[changed({ builtAt: "2026-12-08T10:00:00.000Z", seq: 9 }), first], false],
+    [[changed({ seq: 2 }), first], true],
+    [[changed({ tie: "b" }), changed({ tie: "a" })], true],
+    [[first, changed({ tie: "a" })], false],
+    [[changed({ instance: "0000000000000002" }), first], true],
+    [[first, first], false],
+  ]);
 
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
 
