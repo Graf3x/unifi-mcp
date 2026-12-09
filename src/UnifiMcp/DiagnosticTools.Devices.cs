@@ -17,7 +17,8 @@ public sealed partial class DiagnosticTools
                  + "With a device (name, IP or MAC): its CPU, memory, temperatures, fan, PoE budget, uplink and storage, plus every active port with what is connected to it, speed, duplex, PoE draw, "
                  + "errors, drops, link-down count and STP state, with bad ports flagged. Use for 'is this switch dropping packets' or 'which port is flapping'.")]
     [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.DeviceDiagnosticsUri + "\"}")]
-    // An entry point: Claude can open the view with no arguments, from outside a conversation. Every input is optional.
+    // An entry point: Claude can open the view from Claude's Artifacts page, in a new conversation, with no arguments.
+    // Every input is optional.
     [McpMeta("openai/ui", JsonValue = "{\"entrypoints\":[{\"type\":\"global\"}]}")]
     public Task<CallToolResult> DeviceDiagnostics(
         [Description("Device name (partial match), IP address or MAC address; when no name matches, a model or type such as 'udm' or 'USW'. Omit for a summary of every device.")] string? device = null,

@@ -71,7 +71,7 @@ function createApp(info, options) {
   /* Methods the host answered -32601 ("Method not found"): off for the rest of the page's life, on any host. */
   var off = {};
   /* The backstop for the user-action rule: nothing reaches the model before the user has pressed, typed or clicked.
-     Only the user's own input counts (isTrusted), never an event a script made. A click counts on its own: an
+     Only the user's own input counts (own, below), never an event a script made. A click counts on its own: an
      assistive technology's default action or voice control may fire one with no press or key before it. The rule
      itself is the page's: it calls sendMessage and updateContext only from its own click and key handlers. */
   var acted = false;
@@ -402,7 +402,10 @@ function createApp(info, options) {
   }
   window.addEventListener("message", receive);
 
-  function act(event) { if (event.isTrusted) acted = true; }
+  /* Whether an event is the user's own input (isTrusted): a press, a key or a click the browser made, never one a
+     script made, whatever the user did before it. */
+  function own(event) { return isObject(event) && event.isTrusted === true; }
+  function act(event) { if (own(event)) acted = true; }
   GESTURES.forEach(function (type) { window.addEventListener(type, act, true); });
 
   /* A refused, unanswered or malformed handshake fails the page: it says so (onFailed) and sends nothing more. */
@@ -453,7 +456,10 @@ function createApp(info, options) {
     return Array.isArray(offered) && offered.indexOf(mode) >= 0;
   }
   /* Why a request that acts for the user (it reaches the model, or moves the view) may not go, or null when it may:
-     never from a copy a newer one superseded, and never before the user has acted. */
+     never from a copy a newer one superseded, and never before the user has acted. Every request of that kind goes
+     through here, whatever its capability. P6c's downloadFile (ui/download-file, which hands the user a file) must too:
+     refusal() below asks this only for what reaches the model, so a download gated by refusal(method, false) alone would
+     go from a superseded copy (D2, D7). */
   function untimely() {
     if (superseded) return failure("superseded", "Another copy is active.");
     if (!acted) return failure("no-gesture", "Nothing reaches the model, and nothing moves the view, before the user acts.");
@@ -505,9 +511,11 @@ function createApp(info, options) {
        context (onContext), which the host changes when it moves the view, not this answer.
        A host takes the request only straight from the user's press or key (Claude wants a recent one, and focus in the
        view). So the page calls this in its click handler, before anything asynchronous, and the request is posted
-       before this returns: nothing here waits. */
-    requestDisplayMode: function (mode) {
-      var refused = untimely() || (canDisplay(mode) ? null : unsupported("ui/request-display-mode"));
+       before this returns: nothing here waits. event is the click being handled, and it must be the user's own: a
+       press somewhere else earlier does not let a script's click move the view. */
+    requestDisplayMode: function (mode, event) {
+      var refused = untimely() || (own(event) ? null : failure("no-gesture", "Only the user's own click or key moves the view.")) ||
+        (canDisplay(mode) ? null : unsupported("ui/request-display-mode"));
       if (refused) return Promise.reject(refused);
       return request("ui/request-display-mode", { mode: mode }).then(function (result) {
         if (!isObject(result) || typeof result.mode !== "string") throw failure("invalid", "The host's answer to ui/request-display-mode names no mode.");

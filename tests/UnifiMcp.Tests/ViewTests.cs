@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -29,6 +30,7 @@ public class ViewTests
     // P4: device_diagnostics_faq also opens from Claude's Artifacts page (a global entry point, under the key Claude reads
     // from the OpenAI extensions). Claude lists it only while the tool still names its view and the model may call it,
     // so the whole _meta is pinned: the view, the entry point, and nothing else (no visibility, no flat legacy key).
+    // It is compared as JSON, not as text: the order of the keys and the spacing are the serializer's, not the contract.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -37,10 +39,15 @@ public class ViewTests
         await using var h = await Harness.StartAsync(writes: writes);
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         var tool = tools.Single(t => t.Name == "device_diagnostics_faq");
-        Assert.Equal("[{\"type\":\"global\"}]", tool.Meta?["openai/ui"]?["entrypoints"]?.ToJsonString());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""[{ "type": "global" }]"""), tool.Meta?["openai/ui"]?["entrypoints"]), tool.Meta?.ToJsonString());
         Assert.Equal(Uri, tool.Meta!["ui"]?["resourceUri"]?.GetValue<string>());
         Assert.Null(tool.Meta["ui"]!["visibility"]);
-        Assert.Equal("{\"ui\":{\"resourceUri\":\"" + Uri + "\"},\"openai/ui\":{\"entrypoints\":[{\"type\":\"global\"}]}}", tool.Meta.ToJsonString());
+        var whole = new JsonObject
+        {
+            ["openai/ui"] = new JsonObject { ["entrypoints"] = new JsonArray(new JsonObject { ["type"] = "global" }) },
+            ["ui"] = new JsonObject { ["resourceUri"] = Uri },
+        };
+        Assert.True(JsonNode.DeepEquals(whole, tool.Meta), tool.Meta.ToJsonString());
         // No other tool is an entry point: each one would be a tile of its own on the Artifacts page.
         Assert.Equal(["device_diagnostics_faq"], tools.Where(t => t.Meta?["openai/ui"] is not null).Select(t => t.Name));
     }
@@ -374,7 +381,8 @@ public class ViewTests
     [InlineData("isObject(c.message) && isObject(c.message.text)")]
     [InlineData("var COMPAT = {")] [InlineData("\"no-gesture\"")] [InlineData("if (message.error.code === -32601) off[waiting.method] = true;")]
     [InlineData("var MESSAGE_LIMIT = 8000;")]
-    [InlineData("var GESTURES = [\"pointerdown\", \"keydown\", \"click\"];")] [InlineData("function act(event) { if (event.isTrusted) acted = true; }")]
+    [InlineData("var GESTURES = [\"pointerdown\", \"keydown\", \"click\"];")] [InlineData("function act(event) { if (own(event)) acted = true; }")]
+    [InlineData("function own(event) { return isObject(event) && event.isTrusted === true; }")]
     [InlineData("\"ui/initialize\": 15000, \"tools/call\": 60000, \"ui/message\": 60000, \"ui/update-model-context\": 10000,")]
     [InlineData("\"ui/request-display-mode\": 10000, \"ui/download-file\": 600000,")]
     public void The_bridge_keeps_protocol_hygiene(string expected) =>
@@ -382,8 +390,11 @@ public class ViewTests
 
     // P4 in the bridge, pinned as text. The handshake declares the display modes the page names. A mode may be asked for
     // only when the page named it and the host's context lists it now (D10: COMPAT lets no host off this one), never
-    // from a superseded copy and never before the user has acted. What the host says of the height is kept apart: a
-    // fixed height fills the frame, a cap is only a cap, and both count only full screen.
+    // from a superseded copy, never before the user has acted, and only from the user's own click, which the page hands
+    // over: an earlier press somewhere else does not let a script's click move the view. An answer that names no mode
+    // is refused. What the host says of the height is kept apart: a fixed height fills the frame, a cap is only a cap,
+    // and both count only full screen. Whatever acts for the user goes through untimely(), and the bridge says so where
+    // P6c will add downloadFile (D2, D7).
     [Theory]
     [InlineData("var modes = options && Array.isArray(options.displayModes) ? options.displayModes.slice() : null;")]
     [InlineData("appCapabilities: modes ? { availableDisplayModes: modes } : {}")]
@@ -391,7 +402,11 @@ public class ViewTests
     [InlineData("var offered = context && context.availableDisplayModes;")]
     [InlineData("return Array.isArray(offered) && offered.indexOf(mode) >= 0;")]
     [InlineData("if (superseded) return failure(\"superseded\", \"Another copy is active.\");")]
-    [InlineData("var refused = untimely() || (canDisplay(mode) ? null : unsupported(\"ui/request-display-mode\"));")]
+    [InlineData("requestDisplayMode: function (mode, event) {")]
+    [InlineData("var refused = untimely() || (own(event) ? null : failure(\"no-gesture\", \"Only the user's own click or key moves the view.\")) ||")]
+    [InlineData("(canDisplay(mode) ? null : unsupported(\"ui/request-display-mode\"));")]
+    [InlineData("if (!isObject(result) || typeof result.mode !== \"string\") throw failure(\"invalid\", \"The host's answer to ui/request-display-mode names no mode.\");")]
+    [InlineData("P6c's downloadFile (ui/download-file, which hands the user a file) must too")]
     [InlineData("return request(\"ui/request-display-mode\", { mode: mode }).then(function (result) {")]
     [InlineData("root.dataset.display = full ? \"fullscreen\" : \"inline\";")]
     [InlineData("if (full && stated(box.height)) root.dataset.fill = \"1\";")]
@@ -402,8 +417,13 @@ public class ViewTests
 
     // P4 in the device page, pinned as text: the modes it declares; full screen is the host's word only; two columns only
     // full screen and from 720 px of width; a cap on the height counts only in the conversation and is never a height to
-    // fill; a fixed height fills the frame, full screen only; and a locked control does nothing.
+    // fill; a fixed height fills the frame, full screen only; and a locked control does nothing. A fitted card is fitted
+    // again when the host's context changes or the notice comes or goes, and never on a resize, which may be the host
+    // following the page's own height (P4 review).
     [Theory]
+    [InlineData("window.addEventListener(\"resize\", relayout);")]
+    [InlineData("if (!waiting && state.model && cap() !== null && document.body.offsetHeight !== drawnHeight) drawnKey = null;")]
+    [InlineData("if (!electing) refit(); // the notice takes height from a fitted card, or gives it back")]
     [InlineData("function fullscreen() { return !!hostContext && hostContext.displayMode === \"fullscreen\"; }")]
     [InlineData("function canFull() { return app.canDisplay(\"fullscreen\") && !fullscreen(); }")]
     [InlineData("var WIDE = 720;")]
@@ -426,7 +446,7 @@ public class ViewTests
         var page = ViewResources.Embedded(DevicePage);
         Assert.DoesNotContain("requestDisplayMode(\"inline\")", page);
         Assert.Equal(1, Count(page, "requestDisplayMode("));
-        Assert.Contains("app.requestDisplayMode(\"fullscreen\").then(function (answer) {", page);
+        Assert.Contains("app.requestDisplayMode(\"fullscreen\", event).then(function (answer) {", page);
         Assert.DoesNotContain("ui/request-display-mode", page);
         var bridge = ViewResources.Embedded(ViewResources.BridgeName);
         Assert.Equal(1, Count(bridge, "request(\"ui/request-display-mode\""));

@@ -22,13 +22,14 @@
    says so (t.host.display(mode), the host's own button); t.settings.full = { width, height } is the size it gives a
    full-screen view, else the window's.
 
-   Scripted input: the bridge's gesture latch takes only the user's own input (isTrusted), and every event a script
-   makes is untrusted. So that a scenario can act as the user, the runner patches each frame's copy of the bridge to
-   take an event the self-test marked as well (MARKED below): t.tap, t.key and t.activate mark the events they
-   dispatch, and a bare click() is never marked. A scenario with { trusted: true } runs the bridge as served, where no
-   scripted event counts. Real-input scenarios (S.real) also run it as served: they run only with ?input=real, and each
-   waits for input from outside the page (a person, or a browser driver's click or key press, which are trusted),
-   saying what to do in #prompt and in window.SELFTEST.prompt. A normal run lists them as manual.
+   Scripted input: the bridge takes only the user's own input (isTrusted), for its gesture latch and for a click that
+   asks for another display mode, and every event a script makes is untrusted. So that a scenario can act as the user,
+   the runner patches each frame's copy of the bridge to take an event the self-test marked as well (MARKED below):
+   t.tap, t.key and t.activate mark the events they dispatch, and a bare click() is never marked. A scenario with
+   { trusted: true } runs the bridge as served, where no scripted event counts. Real-input scenarios (S.real) also run
+   it as served: they run only with ?input=real, and each waits for input from outside the page (a person, or a
+   browser driver's click or key press, which are trusted), saying what to do in #prompt and in
+   window.SELFTEST.prompt. A normal run lists them as manual.
 
    Results: a table (scenario, theme, result, detail) and a summary line, also left in window.SELFTEST for a headless
    runner ({ done, passed, failed, manual, rows, prompt }). */
@@ -104,9 +105,9 @@
     if (typeof scale !== "number" || !(scale > 0)) throw new Error("A scenario's clock must be a positive number.");
     return "(function(s){var later=window.setTimeout;window.setTimeout=function(f,ms){return later.call(window,f,(ms||0)*s);};})(" + scale + ");";
   }
-  /* The gesture latch as served, and as the runner's frames have it (see the header). */
-  var TRUSTED_ONLY = "function act(event) { if (event.isTrusted) acted = true; }";
-  var MARKED = "function act(event) { if (event.isTrusted || event.selftestUser === true) acted = true; }";
+  /* What the bridge takes for the user's own input as served, and as the runner's frames have it (see the header). */
+  var TRUSTED_ONLY = "function own(event) { return isObject(event) && event.isTrusted === true; }";
+  var MARKED = "function own(event) { return isObject(event) && (event.isTrusted === true || event.selftestUser === true); }";
   function instrument(html, options) {
     if (options.coarse) html = ViewHost.coarse(html);
     var patches = (options.trusted ? [] : [[TRUSTED_ONLY, MARKED]]).concat(options.patch || []);
@@ -123,6 +124,14 @@
 
   function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
   function marked(event) { event.selftestUser = true; return event; }
+  /* node.click(), with the click it makes marked as the user's for the handlers on its way down to the node and on the
+     node. The mark goes on at the window, after the bridge's own listener there has seen the click unmarked: so the
+     gesture latch still opens only on the press or the key that came before it. */
+  function userClick(node) {
+    var view = node.ownerDocument.defaultView;
+    view.addEventListener("click", marked, true);
+    try { node.click(); } finally { view.removeEventListener("click", marked, true); }
+  }
 
   function runScenario(s, theme, html) {
     var frame = document.createElement("iframe");
@@ -178,17 +187,17 @@
       },
       /* Whether the host has sent the call's result yet. */
       resultSent: function () { return host.log.some(function (e) { return e.direction === "out" && e.message.method === "ui/notifications/tool-result"; }); },
-      /* The user's press, then the click: the pointerdown is marked as the user's (the header), the click is a bare
-         click(). key() does the same with a key, and activate() is a click with no press or key before it, as an
-         assistive technology's default action fires: a marked mousedown, mouseup and click. Under { trusted: true }
-         none of them counts. */
+      /* The user's press, then the click it makes: the pointerdown is marked as the user's (the header), and so is the
+         click, for the page's handlers (userClick above). key() does the same with a key, and activate() is a click
+         with no press or key before it, as an assistive technology's default action fires: a marked mousedown, mouseup
+         and click. Under { trusted: true } none of them counts. */
       tap: function (node) {
         node.dispatchEvent(marked(new frame.contentWindow.PointerEvent("pointerdown", { bubbles: true, cancelable: true })));
-        node.click();
+        userClick(node);
       },
       key: function (node) {
         node.dispatchEvent(marked(new frame.contentWindow.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
-        node.click();
+        userClick(node);
       },
       activate: function (node) {
         ["mousedown", "mouseup", "click"].forEach(function (type) {

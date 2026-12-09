@@ -1,6 +1,7 @@
 /* Self-test scenarios for the device diagnostics view (the faceplate plan's H1-H11, where they can be scripted, and the
    MCP Apps plan's H12-H18 from P3a and H16-H17c from P3b, with what P3b's review added to them, H19 from P3c, and
-   H20-H24b from P4: display modes and the entry point), loaded by selftest.js for ?selftest=1&view=device-diagnostics.
+   H20-H24b from P4: display modes and the entry point, with what P4's review added), loaded by selftest.js for
+   ?selftest=1&view=device-diagnostics.
 
    The host declares nothing by default (D10), so a scenario that clicks through to the console, asks Claude or tells
    the model names what the host offers (ALL, or caps({...}) for less). Clicks that may reach the model go through
@@ -942,7 +943,8 @@
     });
   });
 
-  // The bridge as served: a script's press, key or click is not the user's. Without "if (event.isTrusted)" this fails.
+  // The bridge as served: a script's press, key or click is not the user's. Without the isTrusted check in the bridge's
+  // own() this fails.
   S.scenario("synthetic input does not count as the user's: no message, no context", { sample: "hostile", flags: ALL, trusted: true }, function (t) {
     t.tap(t.button("Ask Claude why"));
     t.key(t.button("Trace its path"));
@@ -2266,7 +2268,7 @@
 
   function banner(name) { return "A newer copy of " + name + " is further down the conversation. This one no longer refreshes or asks Claude."; }
   var CHANNEL = "unifi-network/views/v1";
-  function dimmed(doc) { return doc.getElementById("app").classList.contains("superseded"); }
+  function yielded(doc) { return doc.getElementById("app").classList.contains("superseded"); }
   function later(model) { return Object.assign({}, model, { builtAt: new Date(Date.parse(model.builtAt) + 1).toISOString(), seq: model.seq + 1 }); }
   function channelProbe() {
     var channel = new BroadcastChannel(CHANNEL), messages = [];
@@ -2281,8 +2283,8 @@
     ask.focus();
     // The tools/call just finished, with a newer stamp than either stored result. Only the mounting result may rank.
     var copy = await t.copy(later(t.sample.results.core));
-    await t.until(function () { return dimmed(t.doc()); }, "the older Core to dim", 1000);
-    t.check(!dimmed(copy.doc), "the later copy stays live");
+    await t.until(function () { return yielded(t.doc()); }, "the older Core to yield", 1000);
+    t.check(!yielded(copy.doc), "the later copy stays live");
     var notice = t.$("#notice");
     t.check(!notice.hidden && notice.nextElementSibling === t.$("#app"), "the notice is visible above the content");
     t.equal(notice.textContent, banner("Core Switch"), "the notice identifies this device");
@@ -2315,13 +2317,13 @@
     t.check(locked(t.button("Ask Claude why")), "the redrawn panel is also disabled");
     t.tap(t.button("Back"));
     await t.until(function () { return contexts(t).length === 2; }, "Back on live tiles to send its context");
-    t.check(!dimmed(t.doc()) && said(t) === "" && !tileNamed(t, "Core Switch").disabled, "tiles live again");
+    t.check(!yielded(t.doc()) && said(t) === "" && !tileNamed(t, "Core Switch").disabled, "tiles live again");
   });
 
   S.scenario("H19b different devices stay live", { sample: "core", flags: ALL }, async function (t) {
     var copy = await t.copy(later(t.sample.results.big));
     await t.sleep(150);
-    t.check(!dimmed(t.doc()) && !dimmed(copy.doc), "different device subjects are independent");
+    t.check(!yielded(t.doc()) && !yielded(copy.doc), "different device subjects are independent");
     t.check(!locked(t.$("#refresh")) && !locked(copy.doc.getElementById("refresh")), "both can refresh");
   });
 
@@ -2329,8 +2331,8 @@
     var newer = t.sample.results.big;
     var older = Object.assign({}, newer, { seq: newer.seq - 1 });
     var replay = await t.copy(older);
-    await t.until(function () { return dimmed(replay.doc); }, "the older copy to yield", 1000);
-    t.check(!dimmed(t.doc()), "the newest key wins despite an older key mounting last");
+    await t.until(function () { return yielded(replay.doc); }, "the older copy to yield", 1000);
+    t.check(!yielded(t.doc()), "the newest key wins despite an older key mounting last");
   });
 
   S.scenario("H19 twins of one transcript result both stay live", { sample: "core", flags: ALL, context: { toolInfo: { id: "toolu_same" } } }, async function (t) {
@@ -2339,7 +2341,7 @@
       var twin = await t.copy(t.sample.results.core);
       await t.until(function () { return probe.messages.some(function (m) { return m.type === "born"; }); }, "the mounts to exchange keys");
       await t.sleep(100);
-      t.check(!dimmed(t.doc()) && !dimmed(twin.doc), "both twins stay live after the exchange");
+      t.check(!yielded(t.doc()) && !yielded(twin.doc), "both twins stay live after the exchange");
     } finally { probe.channel.close(); }
   });
 
@@ -2349,7 +2351,7 @@
     t.host.send(resultOf(model));
     await t.until(function () { return t.text("h1") === model.device.name; }, "the device name to change");
     await t.copy(later(model));
-    await t.until(function () { return dimmed(t.doc()); }, "the older copy to yield");
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield");
     t.equal(t.text("#notice"), banner(model.device.name), "the literal device name in the notice");
     t.equal(t.$$("#notice *").length, 0, "the name creates no markup");
     t.equal([contexts(t), t.fromView("ui/message")], [[], []], "announcing the notice sends nothing to Claude");
@@ -2361,8 +2363,8 @@
     try {
       var historical = await t.copy(old);
       await t.copy(later(t.sample.results.core));
-      await t.until(function () { return dimmed(t.doc()); }, "the two stamped copies to elect");
-      t.check(!dimmed(historical.doc) && !locked(historical.doc.getElementById("refresh")), "historical copy stays live");
+      await t.until(function () { return yielded(t.doc()); }, "the two stamped copies to elect");
+      t.check(!yielded(historical.doc) && !locked(historical.doc.getElementById("refresh")), "historical copy stays live");
       t.equal(new Set(probe.messages.map(function (m) { return m.instance; })).size, 2, "only the two stamped mounts announced");
     } finally { probe.channel.close(); }
   });
@@ -2372,14 +2374,14 @@
       var probe = channelProbe(), next = later(t.sample.results.core);
       try {
         var copy = await t.copy(next);
-        await t.until(function () { return dimmed(t.doc()) && probe.messages.some(function (m) { return m.type === "hello" && m.seq === next.seq; }); }, "the newer announcement");
+        await t.until(function () { return yielded(t.doc()) && probe.messages.some(function (m) { return m.type === "hello" && m.seq === next.seq; }); }, "the newer announcement");
         var winner = probe.messages.find(function (m) { return m.type === "hello" && m.seq === next.seq; });
         t.check(/^[0-9a-f]{16}$/.test(winner.instance), "a 16-hex mount id");
         if (exit === "teardown") copy.host.request("ui/resource-teardown", {});
         else if (exit === "cancel") copy.host.cancel();
         else copy.doc.defaultView.dispatchEvent(new Event("pagehide"));
         await t.until(function () {
-          return !dimmed(t.doc()) && probe.messages.some(function (m) { return m.type === "bye" && m.instance === winner.instance; });
+          return !yielded(t.doc()) && probe.messages.some(function (m) { return m.type === "bye" && m.instance === winner.instance; });
         }, "the departing winner's bye and recovery");
         t.check(!locked(t.$("#refresh")) && !locked(t.button("Ask Claude why")) && said(t) === "", "controls live again");
       } finally { probe.channel.close(); }
@@ -2392,7 +2394,7 @@
       await t.copy(later(t.sample.results.core));
       await t.until(function () { return probe.messages.some(function (m) { return m.type === "born" && m.subject.startsWith("devices:"); }); }, "the tiles to hear the newer device");
       t.tap(tileNamed(t, "Core Switch"));
-      await t.until(function () { return dimmed(t.doc()) && t.text("h1") === "Core Switch"; }, "the older copy to arrive superseded");
+      await t.until(function () { return yielded(t.doc()) && t.text("h1") === "Core Switch"; }, "the older copy to arrive superseded");
       t.equal(t.text("#notice"), banner("Core Switch"), "the notice identifies the destination");
       [t.$("#refresh"), t.button("Ask Claude why"), t.button("Trace its path")].forEach(function (b) {
         t.check(locked(b) && b.getAttribute("aria-describedby") === "notice", b.textContent + " drawn locked");
@@ -2408,9 +2410,9 @@
   S.scenario("H19 newer tiles announce a device on drill-in and the site on Back", { sample: "devices", flags: ALL }, async function (t) {
     var older = await t.copy(Object.assign({}, t.sample.results.core, { builtAt: "2020-01-01T00:00:00.000Z" }));
     t.tap(tileNamed(t, "Core Switch"));
-    await t.until(function () { return dimmed(older.doc); }, "the older device to yield to the drill-in");
+    await t.until(function () { return yielded(older.doc); }, "the older device to yield to the drill-in");
     t.tap(t.button("Back"));
-    await t.until(function () { return !dimmed(older.doc); }, "the older device to revive after Back");
+    await t.until(function () { return !yielded(older.doc); }, "the older device to revive after Back");
   });
 
   S.scenario("H19 a second host result changes the screen and keeps the mount's original rank", { sample: "devices", flags: ALL }, async function (t) {
@@ -2418,40 +2420,40 @@
     t.host.send(resultOf(later(next)));
     await t.until(function () { return t.text("h1") === "Core Switch"; }, "the second host result");
     await t.copy(next);
-    await t.until(function () { return dimmed(t.doc()); }, "the original mount key to yield");
+    await t.until(function () { return yielded(t.doc()); }, "the original mount key to yield");
   });
 
   ["message", "text"].forEach(function (screen) {
     S.scenario("H19 a host " + screen + " result leaves the subject with bye", { sample: "core", flags: ALL }, async function (t) {
       var copy = await t.copy(later(t.sample.results.core));
-      await t.until(function () { return dimmed(t.doc()); }, "the newer copy to win");
+      await t.until(function () { return yielded(t.doc()); }, "the newer copy to win");
       var result = resultOf(t.sample.message);
       if (screen === "text") delete result.params._meta;
       copy.host.send(result);
-      await t.until(function () { return !dimmed(t.doc()); }, "the earlier copy to revive");
-      t.check(!dimmed(copy.doc) && copy.doc.getElementById("notice").hidden, "the replacement screen stays live");
+      await t.until(function () { return !yielded(t.doc()); }, "the earlier copy to revive");
+      t.check(!yielded(copy.doc) && copy.doc.getElementById("notice").hidden, "the replacement screen stays live");
     });
   });
 
   S.scenario("H19 persisted pagehide leaves and pageshow rejoins with the same subject", { sample: "core", flags: ALL }, async function (t) {
     var copy = await t.copy(later(t.sample.results.core));
-    await t.until(function () { return dimmed(t.doc()); }, "the newer copy to win");
+    await t.until(function () { return yielded(t.doc()); }, "the newer copy to win");
     function transition(doc, type) {
       var win = doc.defaultView;
       win.dispatchEvent(new win.PageTransitionEvent(type, { persisted: true }));
     }
     transition(copy.doc, "pagehide");
-    await t.until(function () { return !dimmed(t.doc()); }, "the surviving copy to revive");
+    await t.until(function () { return !yielded(t.doc()); }, "the surviving copy to revive");
     transition(t.doc(), "pagehide");
     transition(copy.doc, "pageshow");
     transition(t.doc(), "pageshow");
-    await t.until(function () { return dimmed(t.doc()); }, "the restored peers to elect again");
-    t.check(!dimmed(copy.doc), "the newer copy stays live");
+    await t.until(function () { return yielded(t.doc()); }, "the restored peers to elect again");
+    t.check(!yielded(copy.doc), "the newer copy stays live");
     copy.host.cancel();
-    await t.until(function () { return !dimmed(t.doc()); }, "the cancelled copy to leave");
+    await t.until(function () { return !yielded(t.doc()); }, "the cancelled copy to leave");
     transition(copy.doc, "pageshow");
     await t.sleep(100);
-    t.check(!dimmed(t.doc()), "pageshow cannot revive a cancelled election");
+    t.check(!yielded(t.doc()), "pageshow cannot revive a cancelled election");
   });
 
   S.scenario("H19 superseded during Refresh: the redrawn button stays locked after the timer", { sample: "core", flags: ALL, clock: 0.05 }, async function (t) {
@@ -2460,14 +2462,14 @@
     t.tap(refresh);
     await t.until(function () { return t.fromView("tools/call").length === 1; }, "the held Refresh");
     var copy = await t.copy(later(t.sample.results.core));
-    await t.until(function () { return dimmed(t.doc()); }, "the older copy to yield");
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield");
     t.host.release();
     await t.until(function () { return refresh !== t.$("#refresh"); }, "the fresh header");
     await t.sleep(650); // 10 seconds at this clock scale is half a second
     t.check(locked(t.$("#refresh")), "unlock kept the superseded Refresh locked");
     t.tap(t.$("#refresh"));
     copy.host.cancel();
-    await t.until(function () { return !dimmed(t.doc()); }, "the older copy to revive");
+    await t.until(function () { return !yielded(t.doc()); }, "the older copy to revive");
     t.equal(t.fromView("tools/call").length, 1, "the locked Refresh ignored activation");
     t.check(!locked(t.$("#refresh")), "the timer had expired before revival");
   });
@@ -2476,8 +2478,8 @@
     var tiles = later(t.sample.devices);
     var other = await t.copy(Object.assign({}, tiles, { siteId: "22222222-2222-2222-2222-222222222222" }));
     var same = await t.copy(tiles);
-    await t.until(function () { return dimmed(t.doc()); }, "the older site's tiles to yield");
-    t.check(!dimmed(other.doc) && !dimmed(same.doc), "each site's newest tiles stay live");
+    await t.until(function () { return yielded(t.doc()); }, "the older site's tiles to yield");
+    t.check(!yielded(other.doc) && !yielded(same.doc), "each site's newest tiles stay live");
     t.equal(t.text("#notice"), banner("this site's device list"), "the notice names the list");
     t.flags.down = true;
     t.tap(tileNamed(t, "Core Switch"));
@@ -2489,7 +2491,7 @@
     t.check(!t.$("#notice").hidden, "the notice stays visible with the error");
     t.flags.refuse = false;
     t.tap(tileNamed(t, "Core Switch"));
-    await t.until(function () { return t.$("h1") && !dimmed(t.doc()); }, "the superseded tiles can open a live device");
+    await t.until(function () { return t.$("h1") && !yielded(t.doc()); }, "the superseded tiles can open a live device");
   });
 
   S.scenario("H19 malformed announcements and departures have no effect", { sample: "core", flags: ALL }, async function (t) {
@@ -2502,18 +2504,18 @@
         probe.channel.postMessage(change === null || Array.isArray(change) ? change : Object.assign({}, valid, change));
       });
       await t.sleep(100);
-      t.check(!dimmed(t.doc()), "every malformed announcement was ignored");
+      t.check(!yielded(t.doc()), "every malformed announcement was ignored");
       // February 30 parses as March 2. An invalid hello must receive no born, even if its date ranks older.
       probe.channel.postMessage(Object.assign({}, valid, { type: "hello", builtAt: "2026-02-30T10:00:00.000Z" }));
       probe.channel.postMessage(valid);
-      await t.until(function () { return dimmed(t.doc()); }, "a valid announcement to win");
+      await t.until(function () { return yielded(t.doc()); }, "a valid announcement to win");
       await t.sleep(100);
       t.check(!probe.messages.some(function (m) { return m.type === "born"; }), "no reply to a normalized invalid date");
       probe.channel.postMessage({ type: "bye", instance: valid.instance, extra: true });
       await t.sleep(100);
-      t.check(dimmed(t.doc()), "malformed bye ignored");
+      t.check(yielded(t.doc()), "malformed bye ignored");
       probe.channel.postMessage({ type: "bye", instance: valid.instance });
-      await t.until(function () { return !dimmed(t.doc()); }, "a valid bye to restore the view");
+      await t.until(function () { return !yielded(t.doc()); }, "a valid bye to restore the view");
     } finally { probe.channel.close(); }
   });
 
@@ -2522,7 +2524,7 @@
     var copy = await t.copy(later(t.sample.results.core));
     t.tap(t.button("Ask Claude why"));
     await t.until(function () { return t.fromView("ui/message").length === 1; }, "the live page to send its question");
-    t.check(!dimmed(t.doc()) && !dimmed(copy.doc), "no election and no disabled copy");
+    t.check(!yielded(t.doc()) && !yielded(copy.doc), "no election and no disabled copy");
   });
 
   var first = { builtAt: "2026-12-08T10:00:00.001Z", seq: 1, instance: "0000000000000001" };
@@ -2540,8 +2542,13 @@
 
   /* --- P4: display modes and the entry point (H20-H24b) ------------------------------------------------------------ */
 
-  var STAYED = "The host kept this view where it is.";
-  var CUT = "The host may cut this card off below. The text of this reply has everything.";
+  var STAYED = "The host kept this view where it is.", UNMOVED = "The host did not open the full view.";
+  var CUT = "The host may cut this card off below.";
+  var CUT_FULL = CUT + " Full screen shows all of it.", CUT_PORT = CUT + " Ask Claude about one port to see it.", CUT_DEVICE = CUT + " Ask Claude about one device to see it.";
+  /* The sentence of the note a card carries when it passes the cap, null when it has none. */
+  function cutText(t) { return t.text(".cut p"); }
+  function footWords(t) { var foot = t.$(".foot"); return foot && !foot.hidden ? Array.prototype.map.call(foot.childNodes, function (n) { return n.textContent; }) : null; }
+  function selected(t) { return t.$("button.port[aria-pressed=\"true\"]"); }
   function modes(over) { return caps(Object.assign({ inline: true, fullscreen: true }, over || {})); }
   function modeRequests(t) { return t.fromView("ui/request-display-mode"); }
   function display(t) { return html(t).getAttribute("data-display"); }
@@ -2610,8 +2617,8 @@
     t.check(beside(t), "two columns: the details beside the faceplate");
     t.equal(getComputedStyle(t.$(".columns .panel")).position, "sticky", "the details stay in sight");
     t.equal(fullButtons(t), [], "no full-screen control while full screen");
-    t.check(t.doc().activeElement === t.$("#refresh"), "focus stays in the view, on the first control");
     t.equal(pressed(t), selected, "the selected port is kept");
+    t.check(t.doc().activeElement === t.$("button.port[aria-pressed=\"true\"]"), "focus stays in the view, on the selected port");
     t.equal([contexts(t).length, said(t)], [told, ""], "nothing is told to the model, and nothing is said");
     noSideways(t, "full screen at 900 px");
     // The host's own close: back in the conversation, the control returns, and the frame follows the view again.
@@ -2736,7 +2743,14 @@
     t.equal(t.$$("button.port").length, 52, "the faceplate is whole");
     t.tap(t.port(9)); // the user's own pick stays open, and the card says it may be cut
     await t.until(function () { return t.text(".panel h2") === "Port 9"; }, "port 9");
-    t.check(bodyHeight(t) > natural - 20 && t.text(".cut") === CUT && t.$(".cut").previousElementSibling === t.$(".bar"), "over the cap by the user's own doing: the note, under the header");
+    t.check(bodyHeight(t) > natural - 20 && cutText(t) === CUT_FULL && t.$(".cut").previousElementSibling === t.$(".bar"), "over the cap by the user's own doing: the note, under the header");
+    t.check(t.$(".cut button") === null && t.button("Full screen").parentNode === t.$(".bar"), "the header's Full screen is above the cut already: the note needs no control");
+    // Drawn again under another cap: the faceplate fits on its own, so it stays, with the user's port open under it.
+    var face = t.$(".face");
+    t.host.contextChanged({ containerDimensions: { width: 760, maxHeight: natural - 21 } });
+    await t.until(function () { return t.$(".face") !== face; }, "the screen drawn again for the new cap");
+    t.check(t.$(".face") && !t.$(".rows") && t.text(".panel h2") === "Port 9" && cutText(t) === CUT_FULL, "the faceplate stays, with port 9 open and the note");
+    t.equal(t.$$("button.port").length, 52, "and it is whole");
     t.host.contextChanged({ containerDimensions: { width: 760 } });
     await t.until(function () { return t.$(".cut") === null; }, "the note to go with the cap");
     t.equal(t.text(".panel h2"), "Port 9", "the user's pick is kept");
@@ -2757,7 +2771,7 @@
     t.button("Full screen").focus();
     t.host.contextChanged({ availableDisplayModes: [] });
     await t.until(function () { return fullButtons(t).length === 0; }, "the control to go with the offer");
-    t.check(t.doc().activeElement === t.button("Back"), "focus moves to the first control, not out of the view");
+    t.check(t.doc().activeElement === selected(t) && selected(t) === t.port(2), "focus moves to the selected port: not out of the view, and not to Back");
     t.equal(modeRequests(t).length, 0, "no request, ever");
   });
 
@@ -2780,6 +2794,75 @@
     t.check(t.button("Full screen") === button && t.doc().activeElement === button && !locked(button), "the control stays as it was, with the keyboard on it");
     t.tap(t.port(15));
     t.equal(said(t), "", "the line goes with the next thing the user does");
+    // A second press clears the line at once, before the host has answered; the answer writes it again.
+    t.tap(button);
+    await t.until(function () { return said(t) === STAYED; }, "the line again");
+    t.tap(button);
+    t.equal(said(t), "", "the next press clears the earlier line before its own answer comes");
+    await t.until(function () { return said(t) === STAYED && modeRequests(t).length === 3; }, "the third answer");
+    // The host moves the view itself (its own expand button): the line would now be false, so it goes.
+    t.settings.full = { width: 900, height: 500 };
+    t.host.display("fullscreen");
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the host's own full screen");
+    t.equal(said(t), "", "the line goes when the host moves the view after all");
+    t.host.display("inline");
+    await t.until(function () { return t.button("Full screen"); }, "inline again");
+    t.equal(said(t), "", "and does not come back");
+  });
+
+  // Only an answer that names the mode the view is in says the host kept it. Each other way a request can end has its
+  // own outcome, and none of them writes a line once the view is full screen or the user has moved on.
+  S.scenario("H22 what the answer says: another mode says nothing; an error, or an answer with no mode, says the full view did not open; a late answer says nothing", { sample: "devices", flags: modes({ modenever: true }) }, async function (t) {
+    function reply(body) { var asked = modeRequests(t); t.host.send(Object.assign({ jsonrpc: "2.0", id: asked[asked.length - 1].id }, body)); }
+    async function ask(body) {
+      var before = modeRequests(t).length;
+      t.tap(t.button("Full screen"));
+      await t.until(function () { return modeRequests(t).length === before + 1; }, "the request");
+      reply(body);
+      await t.sleep(120);
+    }
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    await ask({ result: { mode: "pip" } });
+    t.equal(said(t), "", "an answer that names a mode the view is not in: nothing is said");
+    await ask({ result: { mode: "inline" } });
+    t.equal([said(t), t.$("#status").className], [STAYED, "quiet"], "an answer that names the mode the view is in: the host kept it there");
+    await ask({ result: {} });
+    t.equal([said(t), t.$("#status").className], [UNMOVED, "quiet"], "an answer that names no mode is no answer: the full view did not open");
+    await ask({ result: { mode: 7 } });
+    t.equal(said(t), UNMOVED, "nor is a mode that is no string");
+    t.tap(t.port(5));
+    await ask({ error: { code: -32000, message: "Not now." } });
+    t.equal([said(t), t.$("#status").className, fullButtons(t)], [UNMOVED, "quiet", ["Full screen"]], "a refusal by error: the full view did not open, and the control stays");
+    // The host says it moved the view, and its context follows: nothing is said at any point.
+    t.tap(t.port(15));
+    t.tap(t.button("Full screen"));
+    reply({ result: { mode: "fullscreen" } });
+    await t.sleep(120);
+    t.equal([said(t), display(t)], ["", "inline"], "granted, the context not yet changed: nothing said, and the layout waits for the context");
+    t.host.display("fullscreen");
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen");
+    t.equal(said(t), "", "nothing said full screen");
+    t.host.display("inline");
+    await t.until(function () { return t.button("Full screen"); }, "inline again");
+    // The user moves on before the answer: it belongs to a screen that is gone.
+    t.tap(t.button("Full screen"));
+    t.tap(t.button("Back"));
+    await t.until(function () { return t.$$(".tile").length === 7; }, "the tiles");
+    reply({ result: { mode: "inline" } });
+    await t.sleep(120);
+    t.equal(said(t), "", "an answer for the screen the user left says nothing");
+  });
+
+  // The host opens the full view itself while the request is still unanswered: when the wait ends there is nothing to
+  // report. Without the check that the view is still not full screen, the line says the view did not open while it is.
+  S.scenario("H22 the request runs out after the host opened the full view itself: nothing is said", { sample: "core", flags: modes({ modenever: true }), clock: FAST }, async function (t) {
+    t.settings.full = { width: 900, height: 500 };
+    t.tap(t.button("Full screen"));
+    t.host.display("fullscreen");
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the host's own full screen");
+    await t.sleep(400); // the bridge's 10 s are 0.1 s on this clock
+    t.equal([said(t), modeRequests(t).length], ["", 1], "nothing is said once the wait is over");
   });
 
   S.scenario("H22 a host that lists the mode but does not serve the request (-32601): the controls go, and nothing is said", { sample: "core", flags: ALL, context: { availableDisplayModes: ["inline", "fullscreen"] } }, async function (t) {
@@ -2789,13 +2872,13 @@
     await t.until(function () { return fullButtons(t).length === 0; }, "the control to go");
     t.equal(t.answerTo(modeRequests(t)[0].id).error.code, -32601, "Method not found");
     t.equal([display(t), said(t), modeRequests(t).length], ["inline", "", 1], "inline, silent, asked once");
-    t.check(t.doc().activeElement === t.$("#refresh"), "focus moves to the first control");
+    t.check(t.doc().activeElement === selected(t) && selected(t) === t.port(2), "focus moves to the selected port");
   });
 
   S.scenario("H22 a host that never answers: the wait ends at the bridge's 10 s, the layout stays, a quiet line", { sample: "core", flags: modes({ modenever: true }), clock: FAST }, async function (t) {
     t.tap(t.button("Full screen"));
     await t.until(function () { return said(t) !== ""; }, "the line");
-    t.equal([said(t), t.$("#status").className, display(t), fullButtons(t)], [STAYED, "quiet", "inline", ["Full screen"]], "the view stays, and the control with it");
+    t.equal([said(t), t.$("#status").className, display(t), fullButtons(t)], [UNMOVED, "quiet", "inline", ["Full screen"]], "the view stays, and the control with it; no answer is not the host saying it kept the view");
   });
 
   S.scenario("H23 side panel: full screen at 400 px is one column, the whole list, and nothing overflows", { sample: "big", width: 760, flags: modes({ sidepanel: true }) }, async function (t) {
@@ -2845,17 +2928,23 @@
     t.equal(tooSmall(t.$$(".foot button")), [], "both actions are at least 44 x 44");
     noSideways(t, "the capped card");
     await t.until(function () { return t.frame.style.height === bodyHeight(t) + "px"; }, "the frame to take the page's height");
-    // The user's own pick opens, and stays open.
+    // The user's own pick opens, and stays open. The card now passes the cap, and the foot with it: the way to the full
+    // view moves up into the note, above everything the host may cut off.
     t.tap(t.port(31));
     await t.until(function () { return t.text(".panel h2") === "Port 31"; }, "port 31");
-    t.check((bodyHeight(t) > 600) === (t.$(".cut") !== null), "the note shows exactly when the card passes the cap (" + bodyHeight(t) + ")");
-    // Show all opens the list in place; the host cuts the frame, and the card says where everything is.
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_FULL && t.$(".cut").previousElementSibling === t.$(".bar"), "over the cap by the user's own pick: the note, under the header (" + bodyHeight(t) + ")");
+    var open = t.button("Open full view");
+    t.equal(fullButtons(t), ["Open full view"], "still one control for full screen");
+    t.check(open.parentNode === t.$(".cut") && open.getBoundingClientRect().bottom <= 600, "it is in the note, above the cut (" + Math.round(open.getBoundingClientRect().bottom) + ")");
+    t.equal([footWords(t), tooSmall([open])], [["Show all 52 ports"], []], "the foot keeps Show all, and the control is still 44 x 44");
+    // Show all opens the list in place; the host cuts the frame, and the header's control is above the cut already.
     t.tap(t.button("Show all 52 ports"));
     await t.until(function () { return rowPorts(t).length === 52; }, "every row");
-    t.check(bodyHeight(t) > 600 && t.text(".cut") === CUT, "taller than the cap: the note");
-    t.check(t.$(".cut").getBoundingClientRect().bottom < 600, "the note is above the cut");
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_FULL, "taller than the cap: the note");
+    t.check(t.$(".cut").getBoundingClientRect().bottom < 600 && t.$(".cut button") === null, "the note is above the cut, with no control of its own");
     await t.until(function () { return t.frame.style.height === "600px"; }, "the host to cut the frame at its cap");
     t.equal([t.$(".foot"), fullButtons(t)], [null, ["Full screen"]], "the foot is gone, and the header carries the control");
+    t.check(t.button("Full screen").getBoundingClientRect().bottom <= 600, "above the cut");
     t.equal(t.text(".panel h2"), "Port 31", "the pick is kept");
     // Full screen: the whole list, no cap, no note.
     t.tap(t.button("Full screen"));
@@ -2876,19 +2965,61 @@
     t.equal(names, all.map(function (d) { return d.name; }).filter(function (name) { return names.indexOf(name) >= 0; }), "in the server's order");
     t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 7 devices", "Open full view"], "the two actions at the foot");
     t.equal(t.$(".cut"), null, "nothing is cut");
+    // Where focus goes from Show all is checked with real input (the end of this file): a frame takes a script's
+    // focus() without the user's own press only by the browser's leave.
     t.key(t.button("Show all 7 devices"));
     await t.until(function () { return t.$$(".tile").length === 7; }, "every tile");
-    t.check(t.doc().activeElement === t.$$(".tile")[0], "focus moves to the first tile");
-    t.equal([t.$(".more"), fullButtons(t)], [null, ["Open full view"]], "Show all is gone; Open full view stays");
-    t.check(bodyHeight(t) > 600 && t.text(".cut") === CUT && t.$(".cut") === t.$("#app").firstElementChild, "taller than the cap: the note, first");
+    t.equal([t.$(".more"), fullButtons(t)], [null, ["Open full view"]], "Show all is gone; one control for full screen stays");
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_FULL && t.$(".cut") === t.$("#app").firstElementChild, "taller than the cap: the note, first");
+    var open = t.button("Open full view");
+    t.check(open.parentNode === t.$(".cut") && open.getBoundingClientRect().bottom <= 600, "Open full view is in the note, above the cut (" + Math.round(open.getBoundingClientRect().bottom) + ")");
+    t.check(t.$(".foot").hidden && getComputedStyle(t.$(".foot")).display === "none", "the foot has nothing left in it, and does not show");
+    t.equal(tooSmall([open]), [], "the control is at least 44 x 44");
     t.equal([t.fromView("tools/call").length, modeRequests(t).length, contexts(t).length], [0, 0, 0], "nothing called, asked or told");
+    t.tap(open);
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen, from the note");
+    t.equal([t.$$(".tile").length, t.$(".cut"), fullButtons(t), modeRequests(t).length], [7, null, [], 1], "every tile, no note, no control, one request");
   });
 
-  S.scenario("H24b inline max 600 without display modes: the card still fits, with Show all alone", { sample: "big", width: 320, flags: caps({ max600: true }) }, function (t) {
+  // A host with a cap and no full screen. What the user opens may be cut off, and nothing the card can point to shows
+  // it whole: the note says what to ask Claude, and "Show less" closes what was opened.
+  S.scenario("H24b inline max 600 without display modes: the card still fits, with Show all alone; opened past the cap it says what to ask, and Show less folds it back", { sample: "big", width: 320, flags: caps({ max600: true }) }, async function (t) {
     t.check(bodyHeight(t) <= 600, "the page is no taller than the cap (" + bodyHeight(t) + ")");
     t.equal(rowPorts(t), [9, 31], "the flagged ports");
-    t.equal(Array.prototype.map.call(t.$(".foot").childNodes, function (n) { return n.textContent; }), ["Show all 52 ports"], "the foot");
-    return Promise.resolve();
+    t.equal([footWords(t), t.$(".cut"), t.$(".less")], [["Show all 52 ports"], null, null], "the foot, and no note");
+    t.tap(t.button("Show all 52 ports"));
+    await t.until(function () { return rowPorts(t).length === 52; }, "every row");
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_PORT && t.$(".cut").previousElementSibling === t.$(".bar"), "taller than the cap: the note says what to ask Claude, and nothing of the reply's text");
+    var less = t.button("Show less");
+    t.check(less && less.parentNode === t.$(".cut") && less.getBoundingClientRect().bottom <= 600, "Show less is in the note, above the cut");
+    t.equal([fullButtons(t), tooSmall([less])], [[], []], "no control for a full screen the host does not have; Show less is 44 x 44");
+    less.focus();
+    t.tap(less);
+    await t.until(function () { return rowPorts(t).length === 2; }, "the short list again");
+    t.check(bodyHeight(t) <= 600 && t.$(".cut") === null && t.$(".less") === null, "the card fits again, without the note (" + bodyHeight(t) + ")");
+    t.check(t.doc().activeElement === t.$(".more"), "focus moves to Show all");
+    // A port's details alone, opened by the user, are folded back the same way.
+    t.tap(t.port(31));
+    await t.until(function () { return t.text(".panel h2") === "Port 31" && contexts(t).length === 1; }, "port 31, and its context");
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_PORT && t.button("Show less"), "the user's pick passes the cap: the note and Show less");
+    t.tap(t.button("Show less"));
+    await t.until(function () { return t.$(".panel") === null; }, "the details to close");
+    t.check(bodyHeight(t) <= 600 && t.$(".cut") === null, "the card fits again");
+    await t.sleep(100);
+    t.equal([contexts(t).length, t.fromView("tools/call").length, t.fromView("ui/message").length], [1, 0, 0], "only the port the user picked was told to the model; Show less tells and asks nothing");
+  });
+
+  S.scenario("H24b the tiles without display modes: Show all passes the cap, the note says what to ask and Show less brings the short card back", { sample: "devices", width: 320, flags: caps({ max600: true }) }, async function (t) {
+    var short = t.$$(".tile").length;
+    t.equal(footWords(t), ["Show all 7 devices"], "the foot");
+    t.tap(t.button("Show all 7 devices"));
+    await t.until(function () { return t.$$(".tile").length === 7; }, "every tile");
+    t.check(bodyHeight(t) > 600 && cutText(t) === CUT_DEVICE && t.$(".cut") === t.$("#app").firstElementChild, "the note, first, says what to ask Claude");
+    t.equal([t.$(".foot"), fullButtons(t)], [null, []], "no foot and no full-screen control");
+    t.tap(t.button("Show less"));
+    await t.until(function () { return t.$$(".tile").length === short; }, "the short card again");
+    t.check(bodyHeight(t) <= 600 && t.$(".cut") === null && t.button("Show all 7 devices"), "it fits, with Show all back");
+    t.equal([contexts(t).length, t.fromView("tools/call").length], [0, 0], "nothing told or called");
   });
 
   S.scenario("H24b a cap too low for five rows: the short list loses rows, never the last one", { sample: "core", width: 320, flags: modes(), context: { containerDimensions: { width: 320, maxHeight: 260 } } }, async function (t) {
@@ -2897,6 +3028,7 @@
     t.check(rows.length === 1 || bodyHeight(t) <= 260, "rows go until the card fits or one is left (" + rows.length + " rows, " + bodyHeight(t) + " px)");
     t.check((bodyHeight(t) > 260) === (t.$(".cut") !== null), "the note shows exactly when the card still passes the cap");
     t.check(t.button("Open full view") && t.$(".more"), "both actions stay");
+    t.check(t.$(".cut") === null || (t.button("Open full view").parentNode === t.$(".cut") && t.$(".less") === null), "a card with nothing left to leave out has Open full view in its note, and no Show less");
     t.host.contextChanged({ containerDimensions: { width: 320 } });
     await t.until(function () { return rowPorts(t).length > rows.length || rowPorts(t).length === 5; }, "the rows to come back without the cap");
     t.check(t.$(".panel") !== null && t.$(".cut") === null, "and the page's own pick with them");
@@ -2904,7 +3036,7 @@
 
   S.scenario("H19 a superseded copy keeps working full screen: its Full screen is locked inline, and the host can still move it", { sample: "core", flags: modes() }, async function (t) {
     var copy = await t.copy(later(t.sample.results.core));
-    await t.until(function () { return dimmed(t.doc()); }, "the older copy to dim", 1000);
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield", 1000);
     var button = t.button("Full screen"), notice = t.$("#notice");
     t.check(button && !button.disabled && locked(button) && button.getAttribute("aria-describedby") === notice.id, "Full screen stays focusable and explains its lock");
     button.focus();
@@ -2920,7 +3052,7 @@
     await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the older copy, full screen");
     t.check(beside(t) && fill(t) === "1" && bodyHeight(t) === 420, "laid out in two columns, filling the frame");
     t.check(!notice.hidden && notice.getBoundingClientRect().top >= 0 && notice.getBoundingClientRect().bottom <= t.$("#app").getBoundingClientRect().top + 1, "the notice stays in sight above the screen");
-    t.check(dimmed(t.doc()) && locked(t.$("#refresh")) && locked(t.button("Ask Claude why")), "still superseded, its controls still locked");
+    t.check(yielded(t.doc()) && locked(t.$("#refresh")) && locked(t.button("Ask Claude why")), "still superseded, its controls still locked");
     t.check(t.doc().activeElement && t.$("#app").contains(t.doc().activeElement), "focus stays in the view");
     t.host.display("inline");
     await t.until(function () { return t.button("Full screen"); }, "the control again, inline");
@@ -2939,6 +3071,319 @@
     await t.until(function () { return !t.$(".columns"); }, "inline");
     t.check(t.doc().activeElement === t.button("Ask Claude why"), "Ask Claude why keeps it");
     t.equal([contexts(t).length, modeRequests(t).length], [0, 0], "nothing told or asked");
+  });
+
+  /* --- P4's review: each finding with the check that fails without its fix ----------------------------------------- */
+
+  // A card fitted to the cap is fitted again when something outside its layout takes height from it, and gets its
+  // tiles back with the height. Without the page's refit the card passes the cap and its foot is cut off, with no note.
+  S.scenario("H24b a fitted card is fitted again when the safe area takes height at the top and the bottom, and when it gives it back", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var fitted = t.$$(".tile").length;
+    t.check(fitted > 1 && fitted < 7 && bodyHeight(t) <= 600, "fitted to begin with (" + fitted + " tiles, " + bodyHeight(t) + " px)");
+    t.host.contextChanged({ safeAreaInsets: { top: 60, right: 0, bottom: 60, left: 0 } });
+    await t.until(function () { return t.$$(".tile").length < fitted; }, "fewer tiles under the safe area");
+    t.check(bodyHeight(t) <= 600 && t.$(".cut") === null, "the card fits again, and says nothing (" + bodyHeight(t) + ")");
+    t.check(t.$(".foot").getBoundingClientRect().bottom <= 600, "its foot is above the cut (" + Math.round(t.$(".foot").getBoundingClientRect().bottom) + ")");
+    t.equal(footWords(t), ["Show all 7 devices", "Open full view"], "with both actions");
+    t.host.contextChanged({ safeAreaInsets: null });
+    await t.until(function () { return t.$$(".tile").length === fitted; }, "the tiles back with the height");
+    t.check(bodyHeight(t) <= 600, "and it still fits");
+    t.equal([contexts(t).length, t.fromView("tools/call").length, modeRequests(t).length], [0, 0, 0], "none of it tells, calls or asks anything");
+  });
+
+  S.scenario("H24b a fitted card is fitted again when the notice of a newer copy takes height, and when that copy goes", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var fitted = t.$$(".tile").length;
+    var copy = await t.copy(later(t.sample.devices));
+    await t.until(function () { return yielded(t.doc()) && t.$$(".tile").length < fitted; }, "the older card to yield, and to give tiles up for its notice");
+    t.check(!t.$("#notice").hidden && bodyHeight(t) <= 600 && t.$(".cut") === null, "it fits with the notice above it (" + bodyHeight(t) + ")");
+    t.check(t.$(".foot").getBoundingClientRect().bottom <= 600, "its foot is above the cut");
+    copy.host.cancel();
+    await t.until(function () { return !yielded(t.doc()) && t.$$(".tile").length === fitted; }, "the tiles back when the notice goes");
+    t.check(bodyHeight(t) <= 600, "and it still fits");
+  });
+
+  // The host resizes the frame to each height the page reports. That echo must not draw a fitted card again, and
+  // neither must a context that says again what it said: only a height the page did not have when it was drawn does,
+  // and only when the context changes. Here a status line makes the page taller and the host follows: the tiles on
+  // screen stay the same nodes. With the resize handler fitting the card too, they are drawn again.
+  S.scenario("H24b a resize that only follows the page's own height draws nothing again; the next change of context fits the card", { sample: "devices", width: 320, flags: modes({ max600: true, moderefuse: true }) }, async function (t) {
+    var tiles = t.$$(".tile"), before = bodyHeight(t), resizes = 0;
+    function same() { var now = t.$$(".tile"); return now.length === tiles.length && now.every(function (node, i) { return node === tiles[i]; }); }
+    await t.until(function () { return t.frame.style.height === before + "px"; }, "the frame to take the page's height");
+    t.frame.contentWindow.addEventListener("resize", function () { resizes++; });
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: 600 } });
+    t.host.themeChanged(t.theme);
+    await t.sleep(150);
+    t.check(same(), "a context that says the same again draws nothing");
+    t.tap(t.button("Open full view"));
+    await t.until(function () { return said(t) === STAYED && resizes > 0; }, "the host's refusal, and its resize to the taller page");
+    await t.sleep(150);
+    t.check(bodyHeight(t) > before, "the status line made the page taller (" + before + " to " + bodyHeight(t) + ")");
+    t.check(same(), "the resize that followed drew nothing again");
+    // The context changes while the page is taller than it was drawn: now the card is fitted, status line and all.
+    t.host.contextChanged({ safeAreaInsets: { top: 1, right: 0, bottom: 0, left: 0 } });
+    await t.until(function () { return !same(); }, "the card to be fitted when the context changes");
+    t.check(bodyHeight(t) <= 600 && said(t) === STAYED, "it fits with its status line (" + bodyHeight(t) + ")");
+  });
+
+  // The width counts under a cap even when the layout stays the same: fewer columns hold fewer tiles. No width is
+  // stated here, so the window's is used and only the resize says it changed. Without the width in the page's
+  // frameKey the narrower card keeps its tiles and passes the cap.
+  S.scenario("H24b a capped card is fitted again when only the window's width changes: fewer columns, fewer tiles, and back", { sample: "devices", width: 700, flags: modes(), context: { containerDimensions: { maxHeight: 330 } } }, async function (t) {
+    var wide = t.$$(".tile").length;
+    t.check(wide > 2 && bodyHeight(t) <= 330, "fitted at 700 px (" + wide + " tiles, " + bodyHeight(t) + " px)");
+    t.frame.style.width = "500px";
+    await t.until(function () { return t.$$(".tile").length < wide; }, "fewer tiles at 500 px");
+    t.check(bodyHeight(t) <= 330 && t.$(".cut") === null, "the narrower card fits (" + t.$$(".tile").length + " tiles, " + bodyHeight(t) + " px)");
+    t.frame.style.width = "700px";
+    await t.until(function () { return t.$$(".tile").length === wide; }, "the tiles back at 700 px");
+    t.check(bodyHeight(t) <= 330, "and it fits");
+  });
+
+  // A faceplate of finger-sized ports can pass the cap with no port open at all: 48 ports and their four fibre ports
+  // need 719 px at 480 px wide and 699 px at 520. Closing the page's own pick is then not enough, so the flagged ports
+  // stand in, as they do below 480 px. Without that step the card opens taller than the cap.
+  [480, 520].forEach(function (width) {
+    S.scenario("H24b inline max 600 at " + width + " px, the host says touch: the big faceplate is too tall even closed, so the flagged ports stand in; Show all brings it back, and full screen has it whole", touch({ sample: "big", width: width, flags: modes({ max600: true }) }), async function (t) {
+      t.equal(html(t).getAttribute("data-touch"), "1", "the host's word on touch is on <html>");
+      t.check(bodyHeight(t) <= 600 && html(t).scrollHeight <= 600, "the card is no taller than the cap (" + bodyHeight(t) + ")");
+      t.equal([!!t.$(".face"), !!t.$(".legend"), rowPorts(t)], [false, false, [9, 31]], "the flagged ports, as a list, stand in for the faceplate");
+      t.equal([t.$(".panel"), pressed(t), t.$(".cut")], [null, null, null], "no port is open, and nothing is cut");
+      t.equal([footWords(t), fullButtons(t)], [["Show all 52 ports", "Open full view"], ["Open full view"]], "the two actions at the foot");
+      t.equal(tooSmall(t.$$(".rows > button.port").concat(t.$$(".foot button"))), [], "rows and actions are at least 44 x 44");
+      noSideways(t, "the short list at " + width + " px");
+      // Without the cap the faceplate is back, with the page's own pick; under it again, the list.
+      t.host.contextChanged({ containerDimensions: { width: width } });
+      await t.until(function () { return t.$(".face"); }, "the faceplate when nothing caps the height");
+      t.equal([t.$$("button.port").length, t.text(".panel h2")], [52, "Port 31"], "whole, with the first fault open");
+      t.check(bodyHeight(t) > 600, "which is why it could not stay (" + bodyHeight(t) + ")");
+      t.host.contextChanged({ containerDimensions: { width: width, maxHeight: 600 } });
+      await t.until(function () { return t.$(".rows") && !t.$(".face"); }, "the short list under the cap again");
+      // Show all is the user's own doing: the faceplate, with the note and the header's control above the cut.
+      t.tap(t.button("Show all 52 ports"));
+      await t.until(function () { return t.$$(".face button.port").length === 52; }, "the faceplate from Show all");
+      t.check(bodyHeight(t) > 600 && cutText(t) === CUT_FULL && t.$(".rows") === null && t.$(".foot") === null, "taller than the cap: the note, and no foot");
+      t.check(fullButtons(t).join() === "Full screen" && t.button("Full screen").getBoundingClientRect().bottom <= 600, "Full screen is in the header, above the cut");
+      t.tap(t.button("Full screen"));
+      await t.until(function () { return display(t) === "fullscreen"; }, "full screen");
+      t.equal([t.$$(".face button.port").length, t.$(".cut"), t.$(".rows")], [52, null, null], "the whole faceplate full screen, and no note");
+    });
+  });
+
+  // How many tiles a long list keeps is searched for. The answer must still be the one a tile-by-tile count gives: as
+  // many as fit and no fewer, the quiet ones left out first, from the end, in the server's order.
+  S.scenario("H24b 200 devices under the cap: as many tiles as fit and no fewer, the quiet ones left out first, in the server's order", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var devices = [];
+    for (var i = 0; i < 200; i++) {
+      devices.push({ name: "Device " + ("00" + i).slice(-3), mac: "aa:00:00:00:01:" + ("0" + i.toString(16)).slice(-2), model: "US24", type: "usw", state: i % 7 === 3 ? "offline" : "online", online: i % 7 !== 3,
+        uptimeSeconds: 172800, cpuPct: 3, memoryPct: 55, temperatureC: 61, firmware: "7.4.1", issues: [] });
+    }
+    var model = clone(t.sample.devices);
+    model.devices = devices;
+    t.host.send(resultOf(model));
+    await t.until(function () { return t.text(".more") === "Show all 200 devices"; }, "the short card");
+    var names = t.$$(".tile .name").map(function (n) { return n.textContent; });
+    function quiet(d) { return d.online; }
+    var order = devices.filter(quiet).reverse().concat(devices.filter(function (d) { return !quiet(d); }).reverse()).map(function (d) { return d.name; });
+    var gone = order.slice(0, 200 - names.length);
+    t.equal(names, devices.map(function (d) { return d.name; }).filter(function (name) { return gone.indexOf(name) < 0; }), "the tiles that stay: all but the first of the ones that may go, in the server's order");
+    t.check(names.length >= 2 && names.every(function (name, i) { return name === devices[3 + 7 * i].name; }), "which here are the first devices that are not online (" + names.join(", ") + ")");
+    var tile = t.$$(".tile")[0].getBoundingClientRect().height;
+    t.check(bodyHeight(t) <= 600 && 600 - bodyHeight(t) < tile + 8, "the card fits, and one more tile would not (" + bodyHeight(t) + " px, a tile is " + Math.round(tile) + ")");
+    t.equal(t.$$(".tiles > *").length, names.length, "the tiles left out are gone from the page, not only hidden");
+    t.tap(t.button("Show all 200 devices"));
+    await t.until(function () { return t.$$(".tile").length === 200; }, "every tile");
+    t.equal(t.$$(".tile .name").map(function (n) { return n.textContent; }), devices.map(function (d) { return d.name; }), "all 200, in the server's order");
+  });
+
+  // A press on a port opens the bridge's latch for the rest of the page's life. A click a script then makes on Full
+  // screen is still not the user's: the bridge is handed the click itself, and asks the host for nothing. Without
+  // that check on the click, the earlier press lets it through.
+  S.scenario("H20 a script's click on Full screen after the user's own press elsewhere asks for nothing", { sample: "core", flags: modes() }, async function (t) {
+    t.tap(t.port(15));
+    await t.until(function () { return contexts(t).length === 1; }, "the port's context: the latch is open");
+    var button = t.button("Full screen");
+    button.click();
+    button.dispatchEvent(new t.frame.contentWindow.MouseEvent("click", { bubbles: true, cancelable: true }));
+    await t.sleep(200);
+    t.equal([modeRequests(t).length, display(t), said(t)], [0, "inline", ""], "no request, no move, and nothing said");
+    t.tap(button);
+    await t.until(function () { return display(t) === "fullscreen"; }, "the user's own click to open the full view");
+    t.equal(modeRequests(t).length, 1, "one request");
+  });
+
+  // Once the view is full screen its Full screen control is gone, and the keyboard needs another place. On a device
+  // opened from a tile the first button is Back: a second Enter there would leave the device the user just expanded.
+  S.scenario("H20 after Full screen on a device opened from a tile, focus is on the selected port, never on Back; a device with no ports gives it to Refresh", { sample: "devices", flags: modes() }, async function (t) {
+    t.settings.full = { width: 900, height: 500 };
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    var button = t.button("Full screen");
+    button.focus();
+    t.key(button);
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the full view");
+    t.check(t.button("Back") && t.doc().activeElement !== t.button("Back"), "Back is there, and focus is not on it");
+    t.check(t.doc().activeElement === selected(t) && selected(t) === t.port(2), "focus is on the selected port");
+    t.host.display("inline");
+    await t.until(function () { return t.button("Full screen"); }, "inline again");
+    t.tap(t.port(15)); // the user's own selection is the one focus goes to
+    button = t.button("Full screen");
+    button.focus();
+    t.key(button);
+    await t.until(function () { return display(t) === "fullscreen" && t.$(".columns"); }, "the full view again");
+    t.check(t.doc().activeElement === t.port(15) && t.port(15).getAttribute("aria-pressed") === "true", "focus is on port 15, which the user selected");
+    t.host.display("inline");
+    await t.until(function () { return t.button("Full screen"); }, "inline again");
+    t.tap(t.button("Back"));
+    await t.until(function () { return tileNamed(t, "Hall AP"); }, "the tiles");
+    t.tap(tileNamed(t, "Hall AP"));
+    await t.until(function () { return t.text("h1") === "Hall AP"; }, "Hall AP, which has no ports");
+    button = t.button("Full screen");
+    button.focus();
+    t.key(button);
+    await t.until(function () { return display(t) === "fullscreen" && fullButtons(t).length === 0; }, "the full view of Hall AP");
+    t.check(t.button("Back") && t.doc().activeElement === t.$("#refresh"), "no port to go to: focus is on Refresh, not on Back");
+  });
+
+  // Focus on a tile belongs to its device, not to the tile's words or its place: two tiles can read the same. And a
+  // tile that is left out when the card is fitted again hands focus to Show all, which brings it back; it must never
+  // drop to the page. Without the tile's identity, focus lands on the first twin, or nowhere.
+  S.scenario("H17 focus on a tile follows its device through a redraw, and goes to Show all when fitting leaves the tile out", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    var model = clone(t.sample.devices);
+    var twin = { name: "Twin AP", model: "U6M", type: "uap", state: "offline", online: false, firmware: "8.8.14", issues: [] };
+    model.devices = [Object.assign({ mac: "aa:00:00:00:00:21" }, twin), Object.assign({ mac: "aa:00:00:00:00:22" }, twin)].concat(model.devices);
+    t.host.send(resultOf(model));
+    await t.until(function () { return t.text(".more") === "Show all 9 devices"; }, "the short card with the twins");
+    var tiles = t.$$("button.tile");
+    t.check(tiles.length >= 3 && tiles[0].textContent === tiles[1].textContent, "two tiles read the same (" + tiles.length + " tiles)");
+    tiles[1].focus();
+    t.host.contextChanged({ safeAreaInsets: { top: 6, right: 0, bottom: 0, left: 0 } }); // a little height gone: drawn again
+    await t.until(function () { return t.$$("button.tile")[1] !== tiles[1]; }, "the card drawn again");
+    t.check(t.doc().activeElement === t.$$("button.tile")[1], "focus is on the second twin's new tile, not the first's (" + (t.doc().activeElement.className || t.doc().activeElement.tagName) + ")");
+    tiles = t.$$("button.tile");
+    var last = tiles[tiles.length - 1];
+    last.focus();
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: 300 } });
+    await t.until(function () { return t.$$("button.tile").length < tiles.length; }, "fewer tiles under a lower cap");
+    t.check(t.$$("button.tile").every(function (b) { return b.textContent !== last.textContent; }), "the tile that had focus was left out");
+    t.check(t.doc().activeElement === t.$(".more"), "focus is on Show all, which brings it back (" + t.doc().activeElement.tagName + ")");
+    t.equal([contexts(t).length, t.fromView("tools/call").length], [0, 0], "nothing told or called");
+  });
+
+  // Back forgets that a port was the user's own choice. Without that, the next device's first fault counts as picked
+  // by the user, stays open under the cap, and the card passes it.
+  S.scenario("H24b Back forgets that the user picked a port: the next device opens with the page's own pick closed to fit", { sample: "devices", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    t.tap(t.port(5));
+    t.equal(t.text(".panel h2"), "Port 5 · Printer", "the user picks port 5");
+    t.tap(t.button("Back"));
+    await t.until(function () { return tileNamed(t, "Rack Switch"); }, "the tiles");
+    t.tap(tileNamed(t, "Rack Switch"));
+    await t.until(function () { return t.text("h1") === "Rack Switch"; }, "Rack Switch");
+    t.equal([rowPorts(t), t.$(".panel"), pressed(t), t.$(".cut")], [[9, 31], null, null, null], "the flagged ports, none open, nothing cut");
+    t.check(bodyHeight(t) <= 600, "the card fits (" + bodyHeight(t) + ")");
+  });
+
+  // The control at the foot moves up into the note only while the card passes the cap, and it is the same control:
+  // back at the foot when the card fits again, with the keyboard still on it if it was.
+  S.scenario("H24b Open full view moves into the note while the user's pick passes the cap, and back to the foot when the card fits again", { sample: "core", width: 320, flags: modes() }, async function (t) {
+    t.tap(t.port(2));
+    var tall = bodyHeight(t);
+    t.tap(t.port(15));
+    var short = bodyHeight(t);
+    t.check(tall > short + 10, "port 2's details are taller than port 15's (" + tall + ", " + short + ")");
+    var most = Math.round((tall + short) / 2);
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: most } });
+    await t.sleep(150);
+    t.equal([t.text(".panel h2"), t.$(".cut"), footWords(t)], ["Port 15 · Shed", null, ["Show all 26 ports", "Open full view"]], "port 15 fits under the cap: no note, both actions at the foot");
+    var open = t.button("Open full view");
+    t.tap(t.port(2));
+    t.check(bodyHeight(t) > most && cutText(t) === CUT_FULL && open.parentNode === t.$(".cut") && open.isConnected, "port 2 passes it: the control is in the note");
+    t.check(open.getBoundingClientRect().bottom <= most, "above the cut (" + Math.round(open.getBoundingClientRect().bottom) + " of " + most + ")");
+    t.equal([footWords(t), fullButtons(t)], [["Show all 26 ports"], ["Open full view"]], "the foot keeps Show all; one control for full screen");
+    // The card is as tall as the user's pick made it, and the page knows: a context that says the same again finds
+    // nothing to fit, and draws nothing.
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: most } });
+    await t.sleep(150);
+    t.check(open.isConnected && open.parentNode === t.$(".cut") && t.text(".panel h2") === "Port 2 · NAS", "the same context again draws nothing: the control in the note is the same node");
+    t.tap(t.port(15));
+    t.check(t.$(".cut") === null && open.parentNode === t.$(".foot"), "port 15 fits again: the note is gone and the same control is back at the foot");
+    t.equal(footWords(t), ["Show all 26 ports", "Open full view"], "after Show all");
+    open.focus();
+    t.tap(t.port(2)); // a scripted click moves no focus, as a pointer's click does not in every browser
+    t.check(open.parentNode === t.$(".cut") && t.doc().activeElement === open, "the keyboard stays on the control as it moves");
+    t.key(open);
+    await t.until(function () { return display(t) === "fullscreen"; }, "full screen from the note");
+    t.equal([t.$(".cut"), fullButtons(t), modeRequests(t).length], [null, [], 1], "no note, no control, one request");
+  });
+
+  // A locked control does nothing at all: with the page's own guard gone, the click would still clear a sentence that
+  // was on the status line (the bridge refuses the request either way). The notice's hidden announcement joins a
+  // sentence already on the line with a space, so a screen reader does not run the two together.
+  S.scenario("H19 a locked Full screen changes nothing: a sentence on the status line stays, with the announcement a space after it", { sample: "core", flags: modes({ refuse: true }) }, async function (t) {
+    t.tap(t.$("#refresh"));
+    await t.until(function () { return /^Could not refresh/.test(said(t)); }, "a refused Refresh");
+    var error = said(t);
+    await t.copy(later(t.sample.results.core));
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield");
+    t.equal(said(t), error + " " + banner("Core Switch"), "the announcement follows the error, a space apart");
+    t.equal(t.$("#status .sr-only").textContent, " " + banner("Core Switch"), "the space is part of the announcement");
+    var button = t.button("Full screen");
+    t.check(locked(button), "Full screen is locked");
+    t.tap(button);
+    t.key(button);
+    t.activate(button);
+    await t.sleep(100);
+    t.equal([said(t), modeRequests(t).length], [error + " " + banner("Core Switch"), 0], "the clicks changed nothing and asked nothing");
+  });
+
+  // A notice is said once. Each screen that is shown looks at the notice again (show), and a second result for the same
+  // device finds the same words there: nothing may then be written to the live region, or a screen reader says them
+  // again. Every change under the status line is counted, as it happens. Without the page's look at the words already
+  // in the notice, the second result writes the announcement again.
+  S.scenario("H19 each notice is announced once: a second result for the same device, and a port the user picks, write nothing to the live region", { sample: "devices", flags: ALL }, async function (t) {
+    await t.copy(later(t.sample.devices));
+    await t.until(function () { return yielded(t.doc()); }, "the older tiles to yield");
+    t.equal([t.text("#notice"), said(t)], [banner("this site's device list"), banner("this site's device list")], "the notice names the list, and is announced");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch" && !yielded(t.doc()); }, "a live device, opened from the superseded tiles");
+    await t.copy(later(t.sample.results.core));
+    await t.until(function () { return yielded(t.doc()); }, "the device to yield to a newer copy of it");
+    t.equal([t.text("#notice"), said(t)], [banner("Core Switch"), banner("Core Switch")], "the notice names the device, and is announced");
+    var written = 0, bar = t.$(".bar");
+    var changes = new MutationObserver(function (records) { written += records.length; });
+    function writes() { written += changes.takeRecords().length; return written; }
+    changes.observe(t.$("#status"), { subtree: true, childList: true, characterData: true });
+    t.host.send(resultOf(t.sample.results.core)); // the same device again: the same notice, word for word
+    await t.until(function () { return t.$(".bar") !== bar; }, "the second result drawn");
+    await t.sleep(50);
+    t.check(yielded(t.doc()) && t.text("#notice") === banner("Core Switch"), "still superseded, with the same notice");
+    t.equal(writes(), 0, "the same notice is not announced again");
+    t.tap(t.port(5));
+    await t.sleep(50);
+    t.equal([t.text(".panel h2"), writes(), said(t)], ["Port 5 · Printer", 0, banner("Core Switch")], "nor by a port the user picks");
+    changes.disconnect();
+  });
+
+  // The notice names what is on screen. A superseded device that goes Back onto tiles which a newer copy has superseded
+  // too stays superseded throughout: the bridge has nothing new to say, so only the page's own look at the notice in
+  // show() changes its words. Without it the tiles keep the device's notice.
+  S.scenario("H19 Back from a superseded device onto superseded tiles: the notice follows the screen and changes to the list's, announced once", { sample: "devices", flags: ALL }, async function (t) {
+    await t.copy(later(t.sample.devices));
+    await t.until(function () { return yielded(t.doc()); }, "the older tiles to yield");
+    t.tap(tileNamed(t, "Core Switch"));
+    await t.until(function () { return t.text("h1") === "Core Switch" && !yielded(t.doc()); }, "a live device, opened from the superseded tiles");
+    await t.copy(later(t.sample.results.core));
+    await t.until(function () { return yielded(t.doc()) && t.text("#notice") === banner("Core Switch"); }, "the device to yield to a newer copy of it");
+    var told = contexts(t).length;
+    t.tap(t.button("Back"));
+    await t.until(function () { return t.$$(".tile").length === 7; }, "the tiles");
+    t.check(yielded(t.doc()) && !t.$("#notice").hidden, "the tiles are superseded too: the copy never stopped yielding");
+    t.equal([t.text("#notice"), said(t)], [banner("this site's device list"), banner("this site's device list")], "the notice follows the screen, and the new one is announced");
+    t.equal(t.$$("#status .sr-only").length, 1, "once: one announcement in the live region");
+    await t.sleep(100);
+    t.equal(contexts(t).length, told, "Back from a superseded copy tells the model nothing");
   });
 
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
@@ -2990,29 +3435,59 @@
     });
 
   /* Full screen from the user's own click and key: the bridge as served takes them, the request goes out while the
-     click is still being handled (a key press on a button arrives as its click), and the host grants it. */
+     click is still being handled (a key press on a button arrives as its click), and the host grants it.
+     First the user really clicks a port, which opens the bridge's latch for good (its context goes out). A script's
+     click on Full screen after that still asks for nothing: only the click being handled counts, and it must be the
+     user's own. */
   function realFullScreen(t, what) {
     t.settings.full = { width: 900, height: 500 };
-    var button = t.button("Full screen");
-    button.focus();
-    t.tap(button); // scripted first: the bridge as served refuses it
-    return t.sleep(300).then(function () {
-      t.equal(modeRequests(t).length, 0, "a scripted click asks for nothing");
-      t.check(t.doc().activeElement === button, "Full screen has focus");
-      var watch = probe(t);
-      t.prompt(what);
-      return t.until(function () { return display(t) === "fullscreen"; }, "the user's own input", 180000).then(function () {
-        watch.stop();
-        t.prompt(null);
-        t.equal(watch.modes(), [{ method: "ui/request-display-mode", during: "click", trusted: true }], "one request, posted while the user's click is handled");
-        t.check(beside(t) && fullButtons(t).length === 0 && fill(t) === "1", "two columns, filling the frame, without the control");
-      }, function (error) { watch.stop(); throw error; });
+    t.prompt("click port 15 in the frame");
+    return t.until(function () { return contexts(t).length === 1; }, "a real click on port 15", 180000).then(function () {
+      t.prompt(null);
+      t.check(/port 15 /.test(contexts(t)[0]) && t.port(15).getAttribute("aria-pressed") === "true", "the user's own click on port 15 opened the latch: its context went out");
+      var button = t.button("Full screen");
+      button.focus();
+      button.click(); // scripted, each way a script can: the bridge as served refuses them all
+      t.tap(button);
+      t.key(button);
+      t.activate(button);
+      return t.sleep(300).then(function () {
+        t.equal([modeRequests(t).length, display(t), said(t)], [0, "inline", ""], "scripted clicks after the user's own click elsewhere ask for nothing, and say nothing");
+        t.check(t.doc().activeElement === button, "Full screen has focus");
+        var watch = probe(t);
+        t.prompt(what);
+        return t.until(function () { return display(t) === "fullscreen"; }, "the user's own input", 180000).then(function () {
+          watch.stop();
+          t.prompt(null);
+          t.equal(watch.modes(), [{ method: "ui/request-display-mode", during: "click", trusted: true }], "one request, posted while the user's click is handled");
+          t.check(beside(t) && fullButtons(t).length === 0 && fill(t) === "1", "two columns, filling the frame, without the control");
+          t.check(t.doc().activeElement === t.port(15), "focus is on port 15, which the user selected, not on a control that is gone");
+        }, function (error) { watch.stop(); throw error; });
+      });
     });
   }
-  S.real("real input: a click on Full screen asks inside the click, and the view goes full screen", { sample: "core", flags: modes() },
-    "click \"Full screen\" in the frame", function (t) { return realFullScreen(t, "click the \"Full screen\" button in the frame"); });
-  S.real("real input: Enter on Full screen asks inside its click, and the view goes full screen", { sample: "core", flags: modes() },
-    "press Enter while Full screen has focus", function (t) { return realFullScreen(t, "press Enter (Full screen has focus)"); });
+  S.real("real input: a click on Full screen asks inside the click, and the view goes full screen; a script's click after a real click elsewhere asks for nothing", { sample: "core", flags: modes() },
+    "click port 15, then \"Full screen\", in the frame", function (t) { return realFullScreen(t, "click the \"Full screen\" button in the frame"); });
+  S.real("real input: Enter on Full screen asks inside its click, and the view goes full screen; a script's click after a real click elsewhere asks for nothing", { sample: "core", flags: modes() },
+    "click port 15, then press Enter while Full screen has focus", function (t) { return realFullScreen(t, "press Enter (Full screen has focus)"); });
+
+  /* Where the keyboard goes when Show all opens the tiles. A frame takes focus from a script only by the browser's
+     leave when the user has not acted in it, so this is checked with the user's own key: the page moves focus from the
+     button that is gone to the first tile, and the next key acts there. */
+  S.real("real input: Enter on Show all opens every tile and moves focus to the first one", { sample: "devices", width: 320, flags: modes({ max600: true }) },
+    "press Enter while Show all has focus", function (t) {
+      var short = t.$$(".tile").length, more = t.button("Show all 7 devices");
+      t.check(short < 7 && more, "the short card, with Show all (" + short + " tiles)");
+      more.focus();
+      t.check(t.doc().activeElement === more, "Show all has focus");
+      t.prompt("press Enter (Show all has focus)");
+      return t.until(function () { return t.$$(".tile").length === 7; }, "a real key press", 180000).then(function () {
+        t.prompt(null);
+        t.check(t.$(".more") === null && t.doc().activeElement === t.$$("button.tile")[0], "Show all is gone, and focus is on the first tile (" + (t.doc().activeElement.className || t.doc().activeElement.tagName) + ")");
+        t.check(t.doc().hasFocus(), "the view still has the keyboard");
+        t.equal([contexts(t).length, t.fromView("tools/call").length, modeRequests(t).length], [0, 0, 0], "nothing told, called or asked");
+      });
+    });
 
   /* --- the bridge's pure functions --------------------------------------------------------------------------------- */
 

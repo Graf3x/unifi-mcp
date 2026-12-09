@@ -50,7 +50,7 @@ P2 checks each row of the plan's Protocol reference against [R] and [T], and rec
    - answer unknown host requests correctly.
 2. **Supersession, scoped per device.**
    - A BroadcastChannel election keyed by a server-minted `builtAt` (ms) and a per-process `seq`.
-   - Older copies of the same device grey out and stop sending `ui/message` and `update-model-context`. Different
+   - Older copies of the same device show a notice and stop sending `ui/message` and `update-model-context`. Different
      devices stay live.
    - Never set `ui.domain`.
 3. **Display modes.**
@@ -358,7 +358,7 @@ written agreement, quoted here with its date.*
 |---|---|---|---|---|---|
 | `hostInfo.name`, `hostCapabilities` (keys only, with `message`/`updateModelContext` modalities) and `availableDisplayModes` | | | | n/a | n/a |
 | Writes listed and run, form shown (P1 visibility) | | | | | |
-| Supersession: the older copy of the same switch greys out | | | | n/a | n/a |
+| Supersession: the older copy of the same switch shows its notice and locks its controls | | | | n/a | n/a |
 | Theme blends in light and dark | | | | n/a | n/a |
 | Full screen, and the side panel | | | | n/a | n/a |
 | Artifacts tile and opening with no arguments | | | n/a | n/a | n/a |
@@ -379,7 +379,7 @@ written agreement, quoted here with its date.*
 
 | Id | Risk | Why accepted | Revisit when |
 |---|---|---|---|
-| R1 | A newer copy that unmounts without `pagehide` leaves an older copy greyed | The user scrolls to the newer copy; there is no safe timer-free alternative | A host reports teardown reliably |
+| R1 | A newer copy that unmounts without `pagehide` leaves an older copy superseded (notice up, controls locked) | The user scrolls to the newer copy; there is no safe timer-free alternative | A host reports teardown reliably |
 | R1a | A host sharing one origin across conversations can supersede the same subject across chats on the fixed channel | Claude scopes the origin to the conversation and connector | A supported host shares an origin across conversations |
 | R2 | The entry point may not show (it needs a remote connector, organisation access, the unified experience and a tools refresh) | This is outside the server's control; the view works without it | Never: this is a documentation matter |
 | R3 | A host that ignores the CSV BOM shows one stray character in the first header | It is harmless, and the BOM is needed for names in non-Latin scripts | A host is reported to break on it |

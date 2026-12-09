@@ -58,15 +58,20 @@ public class ToolContractTests
     // request from the user, so with no arguments: nothing in its schema is required. Claude shows its title beside the
     // connector's name (60 characters or fewer, without Claude's name or Anthropic's), and a name with two underscores
     // or two dots in a row, or a dot next to an underscore, is listed but cannot be opened. Claude lists the app only
-    // for a tool that names its view and that the model may call.
+    // for a tool that names its view and that the model may call. The mark is read as JSON (an array with the entry
+    // { "type": "global" }), not as the serializer's text, and no tool carries the key in any other shape.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Entry_point_tools_open_with_no_arguments(bool writes)
     {
         await using var h = await Harness.StartAsync(writes: writes);
-        var entries = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).Where(t => t.Meta?["openai/ui"]?["entrypoints"] is not null).ToList();
+        var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
+        var global = System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "global" }""");
+        var entries = tools.Where(t => t.Meta?["openai/ui"]?["entrypoints"] is System.Text.Json.Nodes.JsonArray points
+            && points.Count > 0 && points.All(p => System.Text.Json.Nodes.JsonNode.DeepEquals(p, global))).ToList();
         Assert.NotEmpty(entries);
+        Assert.Equal(entries.Select(t => t.Name), tools.Where(t => t.Meta?["openai/ui"] is not null).Select(t => t.Name));
         foreach (var t in entries)
         {
             Assert.False(t.InputSchema.TryGetProperty("required", out var required) && required.GetArrayLength() > 0, $"{t.Name} requires an argument");
