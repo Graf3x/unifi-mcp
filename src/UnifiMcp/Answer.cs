@@ -79,7 +79,7 @@ internal sealed class Answer
         var textOnly = TextResult(bodyText, fatal, notes);
         var caps = new ViewCaps();
         var payload = view is null ? (answer.View is { } fixedModel ? new ViewPayload(fixedModel) : null) : view(caps);
-        if (payload is null) return textOnly;
+        if (payload is null) return TextResult(bodyText, fatal, notes, reserve: 0);
 
         byte[]? previous = null;
         string? previousNarrowing = null;
@@ -102,7 +102,7 @@ internal sealed class Answer
 
         const string why = "The view's data was too large to send. Ask about one device, client or network to see it.";
         return onFatal?.Invoke(why) is { } small && Fit(SerializeView(small), why) is { } fallback
-            ? fallback : TextResult(bodyText, fatal, notes, why);
+            ? fallback : TextResult(bodyText, fatal, notes, why, reserve: 0);
 
         CallToolResult? Fit(byte[] json, string? reason)
         {
@@ -118,7 +118,12 @@ internal sealed class Answer
 
     private static byte[] SerializeView(object model) => JsonSerializer.SerializeToUtf8Bytes(model, model.GetType(), ViewJson);
 
-    private static CallToolResult TextResult(string body, bool fatal, IEnumerable<string> notes, string? viewReason = null)
+    /// <summary>
+    /// The text block, halved until its response fits the budget less <paramref name="reserve"/> (room kept for a view;
+    /// none when the text goes alone). When even an empty text does not fit, the envelope itself is too large to carry
+    /// a bounded reply, and the shortest text is sent rather than trying forever.
+    /// </summary>
+    private static CallToolResult TextResult(string body, bool fatal, IEnumerable<string> notes, string? viewReason = null, int reserve = ViewFloor)
     {
         var reasons = string.Join(" ", notes);
         var text = viewReason is null ? body : $"{viewReason}\n\n{body}";
@@ -127,9 +132,22 @@ internal sealed class Answer
         while (true)
         {
             var result = new CallToolResult { IsError = fatal, Content = [new TextContentBlock { Text = ToolText.Cap(text, limit) }] };
-            if (WireLength(result) <= ResultBudget - ViewFloor) return result;
+            if (WireLength(result) <= ResultBudget - reserve || limit == 0) return result;
             limit = Math.Min(limit, text.Length) / 2;
         }
+    }
+
+    /// <summary>Measures the code run inside it as a call with this envelope, for tests of an envelope no client sends.</summary>
+    internal static IDisposable MeasuredAs(RequestId id, JsonNode serverInfo)
+    {
+        var before = Call.Value;
+        Call.Value = new Envelope(id, serverInfo);
+        return new Restore(() => Call.Value = before);
+    }
+
+    private sealed class Restore(Action undo) : IDisposable
+    {
+        public void Dispose() => undo();
     }
 
     /// <summary>

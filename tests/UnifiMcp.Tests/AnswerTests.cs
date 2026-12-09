@@ -16,6 +16,19 @@ public class AnswerTests
 
     private static int WireLength(CallToolResult r) => JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length;
 
+    // An envelope larger than the budget cannot carry any reply in it; the answer still ends, with the shortest text.
+    [Fact]
+    public async Task An_envelope_too_large_for_any_reply_still_ends_with_the_shortest_text()
+    {
+        using var _ = Answer.MeasuredAs(new RequestId(new string('x', Answer.ResultBudget + 10)), System.Text.Json.Nodes.JsonValue.Create("server"));
+        var run = Task.Run(() => Answer.RunAsync(a => { a.Line(new string('y', 5_000)); return Task.CompletedTask; },
+            _ => new ViewPayload(new SampleView("device")), _ => new SampleView("message")));
+        Assert.Same(run, await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10))));
+        var r = await run;
+        Assert.Null(r.Meta);
+        Assert.DoesNotContain("yyyy", Text(r));
+    }
+
     [Fact]
     public async Task A_view_over_budget_shrinks_before_it_falls_back()
     {
