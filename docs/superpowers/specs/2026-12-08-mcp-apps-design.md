@@ -242,7 +242,8 @@ Each decision states what was chosen and why. The plan holds the implementation 
 **D11. The site and follow-ups.**
 
 - Every view model carries the resolved site UUID and the exact query that built it.
-- Follow-ups change only the keys they need, and prompts name the site by UUID.
+- Follow-ups change only the keys they need, and prompts name the site by UUID. A card saved before the site UUID was
+  carried has none, and its prompts keep their original wording without a site.
 
 **D12. Inline and fullscreen.**
 

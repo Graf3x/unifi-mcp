@@ -132,8 +132,10 @@
      cap ("most", --most-height): the page is as tall as its content, up to the cap. Either way the screen then scrolls
      inside #app, with the notice above it and the status line below it staying in sight. With neither, and always in
      the conversation, none of this applies: the page is as tall as its content, and the host is told that height.
+     Inline, the page never scrolls itself: the host sizes the frame, and a scrollbar would narrow the page and refit it
+     past the cap. Full screen with no stated height, the document scrolls natively.
      #app's padding keeps a focus ring at its edge from being cut off by the scrolling box. */
-  html:not([data-fill]) { overflow: hidden; }
+  html:not([data-fill]):not([data-display="fullscreen"]) { overflow: hidden; }
   html[data-fill="1"], html[data-fill="1"] body { height: 100%; }
   html[data-fill="most"] body { max-height: var(--most-height); }
   html[data-fill] body { display: flex; flex-direction: column; overflow: hidden; }

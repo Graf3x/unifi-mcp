@@ -680,6 +680,7 @@ public class DiagnosticTests
     [InlineData("abc")]
     [InlineData(2.5)]
     [InlineData(1e12)]
+    [InlineData(" 2")]
     public async Task Invalid_port_arguments_explain_the_expected_integer(object port)
     {
         await using var h = await StartAsync();
@@ -710,9 +711,9 @@ public class DiagnosticTests
         await using var h = await StartAsync();
         var name = new string('界', 64) + "尾";
         const string mac = "aa:00:00:00:00:03";
-        var ports = Enumerable.Range(1, 48).Select(i => new { port_idx = i, up = true, full_duplex = true, name = i == 1 ? "Port 1" : name });
+        var ports = Enumerable.Range(1, 52).Select(i => new { port_idx = i, up = true, full_duplex = true, name = i == 1 ? "Port 1" : name });
         h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(JsonSerializer.Serialize(new { name, mac, state = 1, port_table = ports })));
-        var clients = Enumerable.Range(0, 240).Select(i => JsonSerializer.Serialize(new
+        var clients = Enumerable.Range(0, 260).Select(i => JsonSerializer.Serialize(new
         {
             name = name + i, mac = $"cc:00:00:00:00:{i:x2}", is_wired = true, sw_mac = mac, sw_port = 1 + i / 5,
         })).ToArray();
@@ -721,7 +722,7 @@ public class DiagnosticTests
         var v = ViewOf(r);
         Assert.Equal("device", v.GetProperty("view").GetString());
         var rows = v.GetProperty("device").GetProperty("ports");
-        Assert.Equal(48, rows.GetArrayLength());
+        Assert.Equal(52, rows.GetArrayLength());
         Assert.All(rows.EnumerateArray(), p =>
         {
             Assert.Equal(5, p.GetProperty("connectedCount").GetInt32());
@@ -732,7 +733,9 @@ public class DiagnosticTests
         Assert.Contains("| 2 | " + name + " |", text);
         Assert.Contains(name + "4", text);
         Assert.DoesNotContain("Port 1 · Port 1", text);
-        Assert.Equal(64, rows[1].GetProperty("name").GetString()!.Length);
+        Assert.DoesNotContain("1 connected names", text);
+        Assert.Contains("this text has them in full", text);
+        Assert.InRange(rows[1].GetProperty("name").GetString()!.Length, 16, 64);
         Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
     }
 

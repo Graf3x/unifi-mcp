@@ -18,7 +18,7 @@ public sealed partial class DiagnosticTools
         {
             if (request.Params is { Name: "device_diagnostics_faq", Arguments: { } args } && args.TryGetValue("port", out var value)
                 && value.ValueKind != JsonValueKind.Null && !(value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out _))
-                && !(value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
+                && !(value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _)))
                 return ValueTask.FromResult(ToolText.Error("Port must be a whole number from the device's Ports table, for example 5."));
             return next(request, ct);
         };
@@ -116,8 +116,7 @@ public sealed partial class DiagnosticTools
             if (port.HasValue && selected is null) a.Line($"Port {port} is not on {d.Name}.");
             DetailText(a, d, selected);
             var mostConnected = d.Ports.Select(p => p.Connected.Count).DefaultIfEmpty().Max();
-            build = caps => new ViewPayload(Screen("device") with { Device = ForView(d, caps), Port = selected?.Index },
-                mostConnected > caps.ConnectedPerPort ? $"The view lists up to {caps.ConnectedPerPort} connected names per port." : null,
+            build = caps => new ViewPayload(Screen("device") with { Device = ForView(d, caps), Port = selected?.Index }, DeviceNarrowing(d, caps, mostConnected),
                 caps with { ConnectedPerPort = Math.Min(mostConnected, caps.ConnectedPerPort) });
         }, view: caps => build?.Invoke(caps), onFatal: message => Screen("message") with { Message = ViewText.Clip(message, ViewText.Note) });
     }
@@ -187,6 +186,17 @@ public sealed partial class DiagnosticTools
     private static string ConnectedCell(PortView port) =>
         string.Join(", ", port.Connected.Select(c => c.Name)) + (port.ConnectedCount > port.Connected.Count ? $" +{port.ConnectedCount - port.Connected.Count} more" : "");
 
+    /// <summary>What the device view left out to fit, for the text; null when it holds everything.</summary>
+    internal static string? DeviceNarrowing(DeviceDetail d, ViewCaps caps, int mostConnected)
+    {
+        var parts = new List<string>();
+        if (mostConnected > caps.ConnectedPerPort)
+            parts.Add($"The view lists up to {caps.ConnectedPerPort} connected {(caps.ConnectedPerPort == 1 ? "name" : "names")} per port.");
+        if (caps.PortNames < ViewText.Name && d.Ports.Any(p => p.Name.Length > caps.PortNames || p.Connected.Any(c => c.Name.Length > caps.PortNames)))
+            parts.Add($"It cuts port and connected names to {caps.PortNames} characters; this text has them in full.");
+        return parts.Count == 0 ? null : string.Join(" ", parts);
+    }
+
     private static DeviceDetail ForView(DeviceDetail d, ViewCaps caps) => d with
     {
         Name = ViewText.Clip(d.Name, ViewText.Name),
@@ -195,8 +205,8 @@ public sealed partial class DiagnosticTools
         Storage = d.Storage.Select(s => s with { Name = ViewText.Clip(s.Name, ViewText.Name) }).ToArray(),
         Ports = d.Ports.Select(p => p with
         {
-            Name = ViewText.Clip(p.Name, ViewText.Name), Note = ViewText.Clip(p.Note, ViewText.Note),
-            Connected = p.Connected.Take(caps.ConnectedPerPort).Select(c => c with { Name = ViewText.Clip(c.Name, ViewText.Name) }).ToArray(),
+            Name = ViewText.Clip(p.Name, caps.PortNames), Note = ViewText.Clip(p.Note, ViewText.Note),
+            Connected = p.Connected.Take(caps.ConnectedPerPort).Select(c => c with { Name = ViewText.Clip(c.Name, caps.PortNames) }).ToArray(),
         }).ToArray(),
     };
 }

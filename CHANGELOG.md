@@ -25,7 +25,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
-  retaining every port and its connection count. The view clips names to 64 characters and notes to 300.
+  retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the
+  text keeps them in full. The view clips names to 64 characters and notes to 300. A `device` or `siteId` over 200
+  characters, or a `port` that is not a whole number, gets a one-line refusal.
 - Opening or refreshing a device keeps its site. Questions sent to Claude include the resolved site UUID.
   Questions from older saved cards without a site keep their original wording.
 - Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an

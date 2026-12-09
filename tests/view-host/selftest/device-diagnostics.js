@@ -3424,6 +3424,30 @@
     t.equal(t.fromView("tools/call")[0].params.arguments, { device: CORE, siteId: t.sample.devices.siteId }, "Refresh without a selection drops the stale port");
   });
 
+  S.scenario("H29 missing port at 320 px: the port list leads with the panel that names it", { sample: "missingPort", width: 320, flags: ALL }, function (t) {
+    t.equal(pressed(t), null, "no automatic fault pick");
+    t.check(t.$(".rows") !== null && t.$(".rows").firstElementChild === t.$(".panel"), "the panel heads the port list");
+    t.check(t.text(".panel").includes("Port 97 is not on this device."), "the missing port is named");
+    t.equal(contexts(t), [], "no invented selection");
+  });
+
+  S.scenario("H29 missing port on a device with no ports says so", { sample: "missingPortNoPorts", flags: ALL }, function (t) {
+    t.equal(t.text("h1"), "Hall AP", "the device");
+    t.check(t.text(".panel").includes("Port 3 is not on this device."), "the missing port is named");
+    t.equal(contexts(t), [], "nothing sent");
+  });
+
+  S.scenario("H29 full screen with no stated height scrolls the document; inline it never does", { sample: "big", width: 480, flags: modes() }, async function (t) {
+    function overflow() { return t.doc().defaultView.getComputedStyle(t.doc().documentElement).overflowY; }
+    t.equal(overflow(), "hidden", "inline: the host sizes the frame");
+    t.host.contextChanged({ displayMode: "fullscreen" });
+    await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "full screen");
+    t.equal(t.doc().documentElement.dataset.fill, undefined, "no stated height");
+    t.check(overflow() !== "hidden", "the document can scroll");
+    t.host.contextChanged({ displayMode: "inline" });
+    await t.until(function () { return overflow() === "hidden"; }, "inline again");
+  });
+
   S.scenario("H29 invalid site hides both questions", { sample: "hostileSite", flags: ALL }, function (t) {
     t.equal([t.button("Ask Claude why"), t.button("Trace its path")], [null, null], "no question can send the supplied site");
     t.equal([contexts(t), t.fromView("ui/message")], [[], []], "nothing sent");

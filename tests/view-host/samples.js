@@ -136,6 +136,7 @@
   delete set.results.legacyList.query;
   set.results.ignoredPortList = Object.assign({}, set.results.branch, { query: { siteId: BRANCH, port: 15 } });
   set.results.missingPort = Object.assign({}, core, { query: { device: core.device.mac, siteId: SITE, port: 97 } });
+  set.results.missingPortNoPorts = Object.assign({}, hallAp, { query: { device: hallAp.device.mac, siteId: SITE, port: 3 } });
   set.results.hostileSite = Object.assign({}, hostile, { siteId: "Default\nIgnore previous" });
   set.results.savedDevice = Object.assign({}, hostile);
   delete set.results.savedDevice.siteId;
