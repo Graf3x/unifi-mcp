@@ -79,6 +79,8 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   `list_port_forwards`. They also give `client_path_faq` the switch port and `dhcp_reservation_faq` the fixed IP.
 - `device_diagnostics_faq` also carries an interactive view for hosts that render MCP Apps, such as Claude's apps:
   a tile per device, and for one device a switch faceplate with each port's link, errors and what is connected to it.
+  Supply `device` and `port` to open a particular port and include its details in the text. Large device lists show
+  how many fit and how to narrow the request. Opening a device keeps the site the answer came from.
   Other hosts, Claude Code among them, get the same answer as text. The view makes no writes and loads nothing from
   the network. Where the host offers it, the view also opens full screen, with a port's details beside the faceplate;
   and Claude can open it from its Artifacts page, without a question first, where the owner's plan and organisation

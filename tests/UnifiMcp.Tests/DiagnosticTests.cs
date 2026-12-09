@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -580,12 +581,112 @@ public class DiagnosticTests
     [Theory]
     [InlineData("core", "device")]
     [InlineData("toaster", "message")]
-    public async Task Device_and_message_views_keep_the_supplied_site_name(string device, string screen)
+    public async Task Device_view_carries_the_resolved_site_id(string device, string screen)
     {
         await using var h = await StartAsync();
         var view = await ViewAsync(h, new() { ["siteId"] = "Default", ["device"] = device });
         Assert.Equal(screen, view.GetProperty("view").GetString());
-        Assert.Equal("Default", view.GetProperty("siteId").GetString());
+        Assert.Equal(Harness.SiteId, view.GetProperty("siteId").GetString());
+    }
+
+    [Fact]
+    public async Task Device_tiles_over_the_cap_carry_the_total()
+    {
+        await using var h = await StartAsync();
+        var devices = Enumerable.Range(0, 400).Select(i => JsonSerializer.Serialize(new
+        {
+            name = $"Switch {i:D3} " + new string('<', 64), model = "US24", type = "usw", state = 1,
+            mac = $"aa:00:00:00:{i / 256:x2}:{i % 256:x2}",
+        })).ToArray();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(devices));
+        foreach (var candidates in new[] { false, true })
+        {
+            var r = await h.CallRawAsync("device_diagnostics_faq", candidates ? new() { ["device"] = "Switch" } : null);
+            Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, 120_000);
+            var v = ViewOf(r);
+            Assert.Equal(candidates ? "message" : "devices", v.GetProperty("view").GetString());
+            Assert.Equal(400, v.GetProperty("total").GetInt32());
+            var rows = v.GetProperty(candidates ? "candidates" : "devices");
+            if (candidates) Assert.Equal(20, rows.GetArrayLength());
+            else Assert.InRange(rows.GetArrayLength(), 10, 149); // escaped names require a rebuild below the starting 150
+            Assert.All(rows.EnumerateArray(), row => Assert.EndsWith("…", Assert.IsType<string>(row.GetProperty("name").GetString())));
+            Assert.Equal(64, rows[0].GetProperty("name").GetString()!.Length);
+            var note = v.GetProperty("note").GetString();
+            Assert.Contains($"Showing {rows.GetArrayLength()} of 400", note);
+            Assert.Contains(note!, ((TextContentBlock)r.Content[0]).Text);
+        }
+    }
+
+    [Theory]
+    [InlineData("core", 2)]
+    [InlineData("core", 300)]
+    [InlineData("toaster", null)]
+    [InlineData(null, 7)]
+    public async Task Device_view_query_echoes_the_call(string? device, int? port)
+    {
+        await using var h = await StartAsync();
+        var args = new Dictionary<string, object?> { ["siteId"] = "Default" };
+        if (device != null) args["device"] = device;
+        if (port != null) args["port"] = port;
+        var query = (await ViewAsync(h, args)).GetProperty("query");
+        args["siteId"] = Harness.SiteId;
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(args), query));
+    }
+
+    [Fact]
+    public async Task Device_diagnostics_with_a_port_opens_on_it()
+    {
+        await using var h = await StartAsync();
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = "core", ["port"] = 2 });
+        Assert.Equal(2, ViewOf(r).GetProperty("port").GetInt32());
+        var text = ((TextContentBlock)r.Content[0]).Text;
+        var panel = text.Split("## Port 2")[1].Split("## Ports:")[0];
+        foreach (var fact in new[] { "NAS", "100 Mb", "half", "1532", "12", "14", "cable" })
+            Assert.Contains(fact, panel);
+    }
+
+    [Theory]
+    [InlineData("core", "Port 97 is not on Core Switch.")]
+    [InlineData(null, "ignored")]
+    public async Task Device_diagnostics_explains_an_unavailable_port(string? device, string explanation)
+    {
+        await using var h = await StartAsync();
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = device, ["port"] = 97 });
+        Assert.False(ViewOf(r).TryGetProperty("port", out _));
+        Assert.Contains(explanation, ((TextContentBlock)r.Content[0]).Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Device_drill_in_keeps_a_non_default_site(bool candidates)
+    {
+        await using var h = await StartAsync();
+        const string branch = "22222222-2222-2222-2222-222222222222";
+        h.Unifi.Route("GET", "/v1/sites", FakeUnifi.Page(
+            $$"""{"id":"{{Harness.SiteId}}","internalReference":"default","name":"Default"}""",
+            $$"""{"id":"{{branch}}","internalReference":"branch","name":"Branch office"}"""));
+        const string classic = "/proxy/network/api/s/branch";
+        h.Unifi.Route("GET", $"{classic}/stat/device", Ok(Switch.Replace("Core Switch", "Branch Switch"), Ap.Replace("Hall AP", "Branch AP")));
+        h.Unifi.Route("GET", $"{classic}/stat/sta", Ok());
+        h.Unifi.Route("GET", $"/v1/sites/{branch}/devices", FakeUnifi.Page(OfficialSwitch));
+        h.Unifi.Route("GET", $"/v1/sites/{branch}/devices/{OfficialId}", OfficialDetail.Replace("SFPPLUS", "SFP28"));
+        var args = new Dictionary<string, object?> { ["siteId"] = "Branch office" };
+        if (candidates) args["device"] = "Branch";
+        var list = await ViewAsync(h, args);
+        var query = list.GetProperty("query");
+        Assert.Equal(branch, list.GetProperty("siteId").GetString());
+        Assert.Equal(branch, query.GetProperty("siteId").GetString());
+        var row = list.GetProperty(candidates ? "candidates" : "devices").EnumerateArray().Single(d => d.GetProperty("name").GetString() == "Branch Switch");
+        args = query.Deserialize<Dictionary<string, object?>>()!;
+        args["device"] = row.GetProperty("mac").GetString();
+        args["port"] = 5;
+        var drilled = await ViewAsync(h, args);
+        Assert.Equal(branch, drilled.GetProperty("siteId").GetString());
+        Assert.Equal("Branch Switch", drilled.GetProperty("device").GetProperty("name").GetString());
+        Assert.Equal(5, drilled.GetProperty("port").GetInt32());
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(args), drilled.GetProperty("query")));
+        Assert.Equal("SFP28", drilled.GetProperty("device").GetProperty("ports")[4].GetProperty("connector").GetString());
     }
 
     [Fact]
@@ -624,6 +725,12 @@ public class DiagnosticTests
         var v = await ViewAsync(h, isError: true);
         Assert.Equal("message", v.GetProperty("view").GetString());
         Assert.Contains("500", v.GetProperty("message").GetString());
+        Assert.Equal(Harness.SiteId, v.GetProperty("query").GetProperty("siteId").GetString());
+
+        var unresolved = await ViewAsync(h, new() { ["siteId"] = "Missing office", ["port"] = 3 }, isError: true);
+        Assert.Equal("Missing office", unresolved.GetProperty("siteId").GetString());
+        Assert.Equal(3, unresolved.GetProperty("query").GetProperty("port").GetInt32());
+        Assert.Equal("Missing office", unresolved.GetProperty("query").GetProperty("siteId").GetString());
     }
 
     [Fact]

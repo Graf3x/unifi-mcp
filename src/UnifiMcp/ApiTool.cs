@@ -208,7 +208,7 @@ public static class ToolText
         Content = [new TextContentBlock { Text = Cap(text) }],
     };
 
-    internal static string Cap(string text) => text.Length <= Limit
+    internal static string Cap(string text, int limit = Limit) => text.Length <= limit
         ? text
-        : text[..Limit] + "\n\n[truncated: the answer was too long. Narrow it: filter, limit and offset on list tools, or a network, client, device or shorter window on the others.]";
+        : ViewText.Prefix(text, limit) + "\n\n[truncated: the answer was too long. Narrow it: filter, limit and offset on list tools, or a network, client, device or shorter window on the others.]";
 }

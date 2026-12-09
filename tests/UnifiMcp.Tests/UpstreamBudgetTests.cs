@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp.Tests;
@@ -390,9 +391,11 @@ public sealed class UpstreamBudgetTests : IDisposable
 
         var meta = result.Meta?[ViewResources.ViewMetaKey];
         Assert.NotNull(meta);
-        Assert.True(Encoding.UTF8.GetByteCount(meta.ToJsonString()) <= Answer.ViewLimit, $"{meta.ToJsonString().Length} characters");
-        Assert.Equal("message", (string?)meta["view"]);
-        Assert.Contains("one device", (string?)meta["message"]);
+        Assert.InRange(JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
+        Assert.Equal("devices", (string?)meta["view"]);
+        Assert.Equal(3_000, (int?)meta["total"]);
+        Assert.Equal(150, meta["devices"]!.AsArray().Count);
+        Assert.Contains("one device", (string?)meta["note"]);
         Assert.True(Text(result).Length <= ToolText.Limit + 2_000, $"{Text(result).Length} characters");
         Assert.Contains("one device", Text(result));
     }

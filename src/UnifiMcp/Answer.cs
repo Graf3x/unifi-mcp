@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp;
@@ -21,8 +22,9 @@ internal sealed class Answer
 {
     private static readonly JsonSerializerOptions ViewJson = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    /// <summary>The most a view's data may take in <c>_meta</c>, as UTF-8 JSON (256 KiB).</summary>
-    public const int ViewLimit = 256 * 1024;
+    public const int ResultBudget = 120_000; // characters of the SDK-serialized result
+    public const int ViewLimit = 80 * 1024; // UTF-8 bytes for the view alone
+    public const int ViewFloor = 8_000; // room reserved before sizing any view
 
     private readonly StringBuilder _text = new();
 
@@ -38,9 +40,11 @@ internal sealed class Answer
     /// <remarks>
     /// Every read the body makes is charged to one <see cref="UpstreamBudget"/>. When a read was cut short the text starts
     /// with a "Partial answer" line that says why and how to narrow the question, ahead of the cap so it is never cut off.
-    /// A view larger than <see cref="ViewLimit"/> is replaced by <paramref name="onFatal"/>'s, given why, or left out.
     /// </remarks>
-    public static async Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<string, object>? onFatal = null)
+    public static Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<string, object>? onFatal = null) =>
+        RunAsync(body, view: null, onFatal);
+
+    public static async Task<CallToolResult> RunAsync(Func<Answer, Task> body, Func<ViewCaps, object?>? view, Func<string, object>? onFatal = null)
     {
         var answer = new Answer();
         var budget = UpstreamBudget.Open();
@@ -54,33 +58,69 @@ internal sealed class Answer
             fatal = true;
             answer.Line(e.Message);
             answer.View = onFatal?.Invoke(e.Message);
+            view = null;
         }
 
-        var meta = ViewMeta(answer.View, onFatal, budget);
+        var bodyText = answer.ToString();
         var notes = budget.Notes;
-        var text = answer._text.ToString();
-        if (notes.Count > 0) text = $"**Partial answer:** {string.Join(" ", notes)}\n\n{text}";
-        return new CallToolResult
+        var textOnly = TextResult(bodyText, fatal, notes, out var textSize);
+        var caps = new ViewCaps();
+        var model = view is null ? answer.View : view(caps);
+        if (model is null) return textOnly;
+
+        string? shrinkNote = null;
+        while (model is not null)
         {
-            IsError = fatal,
-            Content = [new TextContentBlock { Text = ToolText.Cap(text) }],
-            Meta = meta is null ? null : new JsonObject { [ViewResources.ViewMetaKey] = meta },
-        };
-    }
+            if (Fit(model, shrinkNote) is { } result) return result;
+            var next = caps.Halved();
+            if (view is null || caps == next) break;
+            caps = next;
+            shrinkNote = "The view was shortened to fit. Ask about one device, client or network to see more.";
+            model = view(caps);
+        }
 
-    /// <summary>The view's data for <c>_meta</c>, held to <see cref="ViewLimit"/>: past it the fallback view, given why, or none.</summary>
-    private static JsonNode? ViewMeta(object? view, Func<string, object>? fallback, UpstreamBudget budget)
-    {
-        if (view is null) return null;
-        var json = JsonSerializer.SerializeToUtf8Bytes(view, view.GetType(), ViewJson);
-        if (json.Length <= ViewLimit) return JsonNode.Parse(json);
-
-        var why = $"The view's data was too large to send ({json.Length / 1024} KB, at most {ViewLimit / 1024} KB). Ask about one device, client or network to see it.";
+        const string why = "The view's data was too large to send. Ask about one device, client or network to see it.";
         budget.Note(why);
-        if (fallback?.Invoke(why) is not { } small) return null;
-        var smaller = JsonSerializer.SerializeToUtf8Bytes(small, small.GetType(), ViewJson);
-        return smaller.Length <= ViewLimit ? JsonNode.Parse(smaller) : null;
+        return onFatal?.Invoke(why) is { } small && Fit(small, why) is { } fallback
+            ? fallback : TextResult(bodyText, fatal, notes.Prepend(why), out _);
+
+        CallToolResult? Fit(object candidate, string? reason)
+        {
+            var json = JsonSerializer.SerializeToUtf8Bytes(candidate, candidate.GetType(), ViewJson);
+            if (json.Length > ViewLimit) return null;
+
+            var node = JsonNode.Parse(json);
+            if (node is JsonObject obj && obj["note"] is JsonValue note && note.TryGetValue<string>(out var narrowing))
+                reason = narrowing;
+            var size = textSize;
+            var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes.Prepend(reason), out size);
+            if (json.Length > ResultBudget - size - 1_000) return null;
+
+            var result = new CallToolResult
+            {
+                IsError = fatal, Content = text.Content, Meta = new JsonObject { [ViewResources.ViewMetaKey] = node },
+            };
+            if (WireLength(result) > ResultBudget) return null;
+            if (reason is not null) budget.Note(reason);
+            return result;
+        }
     }
+
+    private static CallToolResult TextResult(string body, bool fatal, IEnumerable<string> notes, out int size)
+    {
+        var reasons = string.Join(" ", notes);
+        var text = reasons.Length == 0 ? body : $"**Partial answer:** {reasons}\n\n{body}";
+        var limit = ToolText.Limit;
+        while (true)
+        {
+            var result = new CallToolResult { IsError = fatal, Content = [new TextContentBlock { Text = ToolText.Cap(text, limit) }] };
+            size = WireLength(result);
+            if (size <= ResultBudget - ViewFloor) return result;
+            limit = Math.Min(limit, text.Length) / 2;
+        }
+    }
+
+    private static int WireLength(CallToolResult result) => JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions).Length;
 
     public Answer Write(string text)
     {

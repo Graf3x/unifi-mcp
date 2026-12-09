@@ -10,7 +10,7 @@
   "use strict";
   function stamp(msAgo) { return new Date(Date.now() - (msAgo || 0)).toISOString(); }
   var BUILT = stamp(0), seq = 0;
-  var SITE = "11111111-1111-1111-1111-111111111111";
+  var SITE = "11111111-1111-1111-1111-111111111111", BRANCH = "22222222-2222-2222-2222-222222222222";
   function at(model, msAgo) {
     var copy = {};
     Object.keys(model).forEach(function (k) { copy[k] = model[k]; });
@@ -35,7 +35,7 @@
     var d = { name: "Device", mac: "aa:00:00:00:00:00", model: "US24", type: "usw", state: "online", online: true, ip: "192.168.1.2", firmware: "7.4.1",
               uptimeSeconds: 172800, cpuPct: 3, memoryPct: 55, temperatureC: 61, overheating: false, ports: ports || [] };
     Object.keys(over).forEach(function (k) { d[k] = over[k]; });
-    return { view: "device", builtAt: BUILT, seq: ++seq, device: d };
+    return { view: "device", siteId: SITE, query: { device: d.mac, siteId: SITE }, builtAt: BUILT, seq: ++seq, device: d };
   }
 
   var corePorts = [];
@@ -113,14 +113,42 @@
   };
   [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { set.byMac[m.device.mac] = m; });
   set.results = { devices: set.devices, message: set.message, messageOnly: set.messageOnly, hostileMacs: set.hostileMacs };
+  set.devices.query = set.hostileMacs.query = { siteId: SITE };
+  set.message.siteId = set.messageOnly.siteId = set.down.siteId = SITE;
+  set.message.query = { device: "switch", siteId: SITE };
+  set.messageOnly.query = { device: "toaster", siteId: SITE };
+  set.down.query = { siteId: SITE };
+  set.results.core15 = Object.assign({}, core, { port: 15, query: { device: core.device.mac, port: 15, siteId: SITE } });
+  var branchCore = device({ name: "Branch Switch", mac: core.device.mac }, corePorts);
+  var branchAp = device({ name: "Branch AP", type: "uap", mac: hallAp.device.mac, ip: "192.168.1.20" }, []);
+  var branchByMac = {};
+  [branchCore, branchAp].forEach(function (m) {
+    m.siteId = BRANCH;
+    m.query = { device: m.device.mac, siteId: BRANCH };
+    branchByMac[m.device.mac] = m;
+  });
+  set.results.branch = Object.assign({}, set.devices, { siteId: BRANCH, query: { siteId: BRANCH }, devices: [tile(branchCore), tile(branchAp)] });
+  set.results.branchCandidates = Object.assign({}, set.message, { siteId: BRANCH, query: { siteId: BRANCH, device: "Branch", port: 15 },
+    message: "'Branch' matches 2 devices; use the IP or MAC.", candidates: [branchCore, branchAp].map(function (m) {
+      return { name: m.device.name, mac: m.device.mac, ip: m.device.ip };
+    }) });
   set.badMac = BAD_MAC;
   set.at = at;
   Object.keys(set.named).forEach(function (k) { set.results[k] = set.named[k]; });
-  set.input = function (model) { return model.view === "device" ? { device: model.device.mac } : {}; };
+  set.input = function (model) {
+    var args = Object.assign({}, model.query);
+    if (args.siteId === SITE) delete args.siteId; // opened on the default site
+    return args;
+  };
   /* The app-visible tools the host answers for this view, by name; it refuses a call to any other. */
   set.tools = {
     device_diagnostics_faq: function (args, flags) {
-      return at(flags.down ? set.down : set.byMac[args.device] || { view: "message", message: "No device matches '" + args.device + "'." }, 0);
+      var source = (args.siteId === BRANCH ? branchByMac : set.byMac)[args.device];
+      var result = at(flags.down ? set.down : source || { view: "message", message: "No device matches '" + args.device + "'." }, 0);
+      result.siteId = args.siteId || SITE;
+      result.query = Object.assign({}, args, { siteId: result.siteId });
+      if (result.device && result.device.ports.some(function (p) { return p.index === args.port; })) result.port = args.port;
+      return result;
     },
   };
 

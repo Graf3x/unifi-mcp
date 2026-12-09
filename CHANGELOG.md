@@ -7,6 +7,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `device_diagnostics_faq` accepts an optional `port` with `device` to open that port and include its details in the text.
 - When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
   device diagnostics view shows a notice and stops refreshing and talking to Claude. Copies of different devices stay
   live.
@@ -22,6 +23,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Device diagnostics keeps text and view data within one 120,000-character result budget. Large lists show a total
+  and how to narrow the request. Drill-ins, refreshes and questions keep the resolved site UUID.
 - Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an
   interactive view.
 - The views' host bridge is one shared file, spliced into each view when it is served.

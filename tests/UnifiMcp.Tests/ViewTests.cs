@@ -221,6 +221,10 @@ public class ViewTests
 
     private const string DevicePage = "views/device-diagnostics.html";
 
+    [Fact]
+    public void Device_follow_ups_start_with_the_echoed_query() =>
+        Assert.Contains("Object.assign({}, model.query", ViewResources.Page(DevicePage));
+
     public static TheoryData<string> Views() => new(ViewResources.Views.Select(v => v.LogicalName));
 
     // What a view must never hold: anything that loads from the network, and any way to write markup. The pages are
@@ -360,7 +364,7 @@ public class ViewTests
         var html = ViewResources.Embedded(DevicePage);
         Assert.Equal(2, Count(html, "if (token !== navigation) return ")); // the answer and the refusal
         Assert.Contains("open(mac, button, ++navigation, true)", html); // a tile
-        Assert.Contains("open(d.mac, null, navigation, false)", html);  // Refresh
+        Assert.Contains("open(d.mac, null, navigation, false, state.picked ? state.selectedPort : null)", html); // Refresh
         Assert.Equal(5, Count(html, "navigation++") + Count(html, "++navigation")); // tile, Back, host result, cancel, teardown
         Assert.Contains("app.onCancelled(function (cancel) {\n    navigation++;", html.ReplaceLineEndings("\n"));
         Assert.Contains("app.onTeardown(function () {\n    navigation++;", html.ReplaceLineEndings("\n"));

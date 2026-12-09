@@ -81,7 +81,7 @@
     return t.until(function () { return t.text("h1") === "Core Switch"; }, "the Core Switch header").then(function () {
       var calls = t.fromView("tools/call");
       t.equal(calls.length, 1, "tools/call count");
-      t.equal(calls[0].params, { name: "device_diagnostics_faq", arguments: { device: CORE, siteId: t.sample.devices.siteId } }, "tools/call params");
+      t.equal(calls[0].params, { name: "device_diagnostics_faq", arguments: { siteId: t.sample.devices.siteId, device: CORE } }, "tools/call params");
       t.equal(t.fromView("ui/message").length, 0, "ui/message count");
       t.tap(t.button("Back"));
       return t.until(function () { return t.$$(".tile").length === 7 && t.fromView("ui/update-model-context").length === 2; }, "the tiles again");
@@ -280,8 +280,8 @@
     t.tap(t.button("Ask Claude why"));
     return t.until(function () { return t.fromView("ui/message").length === 2; }, "two ui/message").then(function () {
       var sent = t.fromView("ui/message").map(function (m) { return m.params; });
-      t.equal(sent[0], { role: "user", content: [{ type: "text", text: "Trace the network path of the client with MAC cc:00:00:00:00:09." }] }, "trace message");
-      t.equal(sent[1].content[0].text, "Why is port 1 (\"a|b\") on Lab Switch (aa:00:00:00:00:07) flagged slow link? It is linked at 100 Mb full duplex, port maximum 1000 Mb, with 0 receive errors, 0 send errors, 0 drops and 0 link downs since the device restarted. What is the likely cause?", "why message");
+      t.equal(sent[0], { role: "user", content: [{ type: "text", text: "Trace the network path of the client with MAC cc:00:00:00:00:09 on site " + t.sample.devices.siteId + "." }] }, "trace message");
+      t.equal(sent[1].content[0].text, "Why is port 1 (\"a|b\") on Lab Switch (aa:00:00:00:00:07) on site " + t.sample.devices.siteId + " flagged slow link? It is linked at 100 Mb full duplex, port maximum 1000 Mb, with 0 receive errors, 0 send errors, 0 drops and 0 link downs since the device restarted. What is the likely cause?", "why message");
       t.check(sent.every(function (m) { return !/img|onerror/.test(m.content[0].text); }), "no client name in a message");
       t.port(2).click();
       t.equal(dd(t, "Connected"), "\"; alert(1); //", "another hostile name as text");
@@ -311,7 +311,7 @@
       t.check(locked(t.$("#refresh")), "Refresh is disabled at once");
       return t.until(function () { call = t.fromView("tools/call")[0]; return call && t.answerTo(call.id); }, "the refreshed device");
     }).then(function () { return t.sleep(150); }).then(function () {
-      t.equal(call.params.arguments, { device: CORE }, "tools/call arguments");
+      t.equal(call.params.arguments, { device: CORE, siteId: t.sample.devices.siteId, port: 5 }, "tools/call arguments");
       t.equal(t.port(5).getAttribute("aria-pressed"), "true", "port 5 still selected");
       t.check(t.doc().activeElement === t.$("#refresh"), "focus stays on Refresh across its redraw");
       t.equal(contexts(t).length, 1, "Refresh tells the model nothing");
@@ -378,10 +378,11 @@
     t.equal(getComputedStyle(t.$(".sk-port")).animationName, reduce ? "pulse" : "none", "the pulse follows prefers-reduced-motion");
     t.equal(said(t), "", "no still-waiting note yet");
     t.equal(t.fromView("tools/call").length + t.fromView("ui/update-model-context").length, 0, "nothing sent while waiting");
-    return t.sleep(300).then(function () {
+    return t.until(function () {
       var sizes = t.fromView("ui/notifications/size-changed");
-      sizesBefore = sizes.length;
-      t.check(sizesBefore > 0, "the skeleton reported its height");
+      return sizes.length > 0 && sizes[sizes.length - 1].params.height === bodyHeight(t);
+    }, "the skeleton's own height notification").then(function () {
+      sizesBefore = t.fromView("ui/notifications/size-changed").length;
       t.host.sendResult();
       return t.until(function () {
         return t.text("h1") === "Core Switch" && t.fromView("ui/notifications/size-changed").length > sizesBefore;
@@ -984,7 +985,7 @@
     t.tap(t.port(2));
     return t.until(function () { return t.fromView("ui/message").length === 1 && contexts(t).length === 1; }, "the trace and the context").then(function () {
       t.equal(contexts(t), ["The user is looking at Odd Switch in the device diagnostics view, port 2 (\"Port 2\"; up)."], "the context, without the MAC");
-      t.equal(t.fromView("ui/message")[0].params.content[0].text, "Trace the network path of the client with MAC cc:00:00:00:00:0b.", "the trace");
+      t.equal(t.fromView("ui/message")[0].params.content[0].text, "Trace the network path of the client with MAC cc:00:00:00:00:0b on site " + t.sample.devices.siteId + ".", "the trace");
       var out = JSON.stringify(t.fromView().filter(notSize));
       t.check(out.indexOf("Ignore") < 0 && out.indexOf("aa:bb") < 0, "the bad MAC went nowhere");
     });
@@ -1167,7 +1168,7 @@
   // ">=" refuses the first.
   S.scenario("a ui/message of exactly 8,000 characters is sent; one of 8,001 is not", { sample: "hostile", flags: ALL, patch: [
     ["say(whyMessage(device, port));", "say(new Array(8001).join(\"x\"));"],
-    ["say(\"Trace the network path of the client with MAC \" + connected[0].mac + \".\");", "say(new Array(8002).join(\"x\"));"],
+    ["say(\"Trace the network path of the client with MAC \" + connected[0].mac + \" on site \" + state.model.siteId + \".\");", "say(new Array(8002).join(\"x\"));"],
   ] }, function (t) {
     t.tap(t.button("Trace its path")); // 8,001
     return t.sleep(300).then(function () {
@@ -2621,6 +2622,11 @@
     t.check(t.doc().activeElement === t.$("button.port[aria-pressed=\"true\"]"), "focus stays in the view, on the selected port");
     t.equal([contexts(t).length, said(t)], [told, ""], "nothing is told to the model, and nothing is said");
     noSideways(t, "full screen at 900 px");
+    // Wait for the full-screen ResizeObserver delivery before simulating a user closing it. Otherwise both
+    // transitions can happen in one browser frame and the observer only sees its original inline height.
+    await t.until(function () {
+      return t.fromView("ui/notifications/size-changed").some(function (m) { return m.params.height === 500; });
+    }, "the view to report the full-screen height");
     // The host's own close: back in the conversation, the control returns, and the frame follows the view again.
     t.host.display("inline");
     await t.until(function () { return display(t) === "inline" && t.button("Full screen") && !t.$(".columns"); }, "the conversation again");
@@ -3384,6 +3390,23 @@
     t.equal(t.$$("#status .sr-only").length, 1, "once: one announcement in the live region");
     await t.sleep(100);
     t.equal(contexts(t).length, told, "Back from a superseded copy tells the model nothing");
+  });
+
+  S.scenario("H29 a requested port opens silently, including on a short card", { sample: "core15", width: 320, flags: modes({ max600: true }) }, async function (t) {
+    t.equal(t.port(15).getAttribute("aria-pressed"), "true", "the requested port is selected");
+    t.check(t.text(".panel h2").includes("Shed"), "details for port 15");
+    await t.sleep(100);
+    t.equal(contexts(t), [], "nothing sent on mount");
+  });
+
+  ["branch", "branchCandidates"].forEach(function (sample) {
+    S.scenario("H29b drill into " + sample + " on the second site", { sample: sample, flags: ALL }, async function (t) {
+      t.tap(tileNamed(t, "Branch Switch"));
+      await t.until(function () { return t.text("h1") === "Branch Switch"; }, "the branch device");
+      var args = t.fromView("tools/call")[0].params.arguments;
+      t.equal(args, Object.assign({}, t.sample.results[sample].query, { device: CORE }), "the echoed query with the chosen MAC");
+      if (sample === "branchCandidates") t.equal(t.port(15).getAttribute("aria-pressed"), "true", "the requested port survives disambiguation");
+    });
   });
 
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */

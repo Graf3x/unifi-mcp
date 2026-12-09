@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp.Tests;
@@ -12,6 +13,97 @@ public class AnswerTests
     private static string Text(CallToolResult r) => ((TextContentBlock)Assert.Single(r.Content)).Text;
 
     private static async Task<string> TextOf(Func<Answer, Task> body) => Text(await Answer.RunAsync(body));
+
+    private static int WireLength(CallToolResult r) => JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length;
+
+    [Fact]
+    public async Task A_view_over_budget_shrinks_before_it_falls_back()
+    {
+        var capsTried = new List<int>();
+        var result = await Answer.RunAsync(_ => Task.CompletedTask, view: caps =>
+        {
+            capsTried.Add(caps.DeviceTiles);
+            return new { view = "devices", rows = Enumerable.Repeat(new string('d', 2048), caps.DeviceTiles),
+                total = 400, note = $"Showing {caps.DeviceTiles} of 400; ask about one device." };
+        }, onFatal: why => new SampleView("message", Message: why));
+
+        Assert.Equal([150, 75, 37], capsTried);
+        var v = result.Meta![ViewResources.ViewMetaKey]!;
+        Assert.Equal("devices", (string?)v["view"]);
+        Assert.Equal(37, v["rows"]!.AsArray().Count);
+        Assert.Equal(400, (int?)v["total"]);
+        Assert.Contains("one device", (string?)v["note"]);
+        Assert.Contains("one device", Text(result));
+        Assert.InRange(WireLength(result), 1, 120_000);
+    }
+
+    [Fact]
+    public async Task A_view_that_cannot_shrink_falls_back_to_the_message()
+    {
+        var capsTried = new List<int>();
+        var r = await Answer.RunAsync(_ => Task.CompletedTask, view: caps =>
+        {
+            capsTried.Add(caps.DeviceTiles);
+            return new SampleView("devices", Detail: new string('x', 100_000));
+        }, onFatal: why => new SampleView("message", Message: why));
+        Assert.Equal(10, capsTried.Last());
+        Assert.Equal("message", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
+        Assert.InRange(WireLength(r), 1, 120_000);
+    }
+
+    [Theory]
+    [InlineData(78_000, true)]
+    [InlineData(80_000, false)]
+    public async Task The_budget_counts_the_text(int viewSize, bool fits)
+    {
+        var r = await Answer.RunAsync(a =>
+        {
+            a.Write(new string('x', 40_000));
+            a.View = new SampleView("devices", Detail: new string('x', viewSize));
+            return Task.CompletedTask;
+        }, onFatal: why => new SampleView("message", Message: why));
+        Assert.Equal(fits ? "devices" : "message", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
+        Assert.InRange(WireLength(r), 1, 120_000);
+    }
+
+    [Fact]
+    public async Task Text_that_escaping_swells_is_clipped_before_the_view()
+    {
+        var text = string.Concat(Enumerable.Repeat("\u0001<", 20_000));
+        var r = await Answer.RunAsync(a =>
+        {
+            a.Write(text);
+            a.View = new SampleView("device", Detail: new string('x', 6500));
+            return Task.CompletedTask;
+        });
+        Assert.Equal("device", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
+        Assert.EndsWith(ToolText.Cap(new string('x', 40_001))[40_000..], Text(r));
+        Assert.InRange(WireLength(r), 1, 120_000);
+    }
+
+    [Fact]
+    public async Task Text_leaves_the_reserved_floor_even_when_the_complete_result_would_fit()
+    {
+        var text = new string('\u0001', 14_800) + new string('x', 25_200);
+        var result = await Answer.RunAsync(a =>
+        {
+            a.Write(text);
+            a.View = new SampleView("device", Detail: "small");
+            return Task.CompletedTask;
+        });
+        Assert.Contains("[truncated:", Text(result));
+        Assert.Equal("device", (string?)result.Meta![ViewResources.ViewMetaKey]!["view"]);
+        Assert.InRange(WireLength(result), 1, Answer.ResultBudget);
+    }
+
+    [Fact]
+    public void A_clip_keeps_unicode_characters_whole()
+    {
+        var prefix = new string('a', ViewText.Name - 2);
+        var name = prefix + "🌐 switch";
+        Assert.Equal(prefix + "…", ViewText.Clip(name, ViewText.Name));
+        Assert.StartsWith(prefix + "\n\n[truncated:", ToolText.Cap(name, ViewText.Name - 1));
+    }
 
     [Fact]
     public async Task A_failed_step_is_reported_and_the_rest_still_runs()

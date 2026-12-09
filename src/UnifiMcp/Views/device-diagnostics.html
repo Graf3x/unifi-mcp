@@ -200,7 +200,10 @@
   /* The view's data rides in the result's _meta, where the model does not see it. */
   function modelOf(result) {
     var model = result && result._meta && result._meta[META_KEY];
-    return model && (model.view === "devices" || model.view === "device" || model.view === "message") ? model : null;
+    if (!model || (model.view !== "devices" && model.view !== "device" && model.view !== "message")) return null;
+    // A saved answer from before query was added still has the site its drill-ins used.
+    if (!model.query && model.siteId) return Object.assign({}, model, { query: { siteId: model.siteId } });
+    return model;
   }
   function textOf(result) {
     return list(result && result.content).filter(function (block) { return block && block.type === "text" && typeof block.text === "string"; })
@@ -507,9 +510,10 @@
      ran out of time. */
   var navigation = 0;
   var CANT_FETCH = "This host can't fetch more here; ask Claude.";
-  function open(mac, button, token, announce) {
-    var args = { device: mac };
-    if (state.model && state.model.siteId) args.siteId = state.model.siteId;
+  function open(mac, button, token, announce, port) {
+    var model = state.model;
+    var args = Object.assign({}, model.query, { device: mac });
+    if (Number.isInteger(port)) args.port = port;
     if (button) button.disabled = true;
     setStatus("");
     return app.callTool(TOOL, args).then(function (result) {
@@ -518,6 +522,7 @@
       if (model && model.view === "device" && model.device) {
         if (state.model && state.model.view !== "device") state.devicesModel = state.model;
         var held = announce ? null : focusHeld();
+        if (announce) openRequestedPort(model);
         show(model, announce);
         refocus(held);
       }
@@ -627,6 +632,7 @@
     var grid = el("div", "tiles"), devices = list(model.devices);
     var tiles = devices.map(function (d) { return grid.appendChild(deviceTile(d)); });
     var nodes = app.canCallTools() ? [grid] : [el("p", "cant", CANT_FETCH), grid];
+    if (model.note) nodes.unshift(el("p", "note", model.note));
     var stamp = asOfLine(model);
     if (stamp) nodes.unshift(stamp);
     replace(nodes);
@@ -640,6 +646,7 @@
     var nodes = [el("p", "sentence", model.message || "")];
     var stamp = asOfLine(model); // a sentence was read from the console at a moment too
     if (stamp) nodes.push(stamp);
+    if (model.note) nodes.push(el("p", "note", model.note));
     var candidates = list(model.candidates);
     if (candidates.length > 0) {
       var grid = el("div", "tiles");
@@ -709,7 +716,7 @@
         var current = document.getElementById("refresh");
         if (current) updateAction(current);
       }
-      open(d.mac, null, navigation, false).then(function (answered) {
+      open(d.mac, null, navigation, false, state.picked ? state.selectedPort : null).then(function (answered) {
         if (!answered) return unlock();
         setTimeout(function () {
           unlock();
@@ -740,12 +747,14 @@
               (list(port.flags).length > 0 ? "; " + list(port.flags).join(", ") : "") + ")." : "."));
   }
 
+  function isSite(site) { return typeof site === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(site); }
+
   function whyMessage(device, port) {
     var link = port.state === "up"
       ? "It is linked at " + (known(port.speedMbps) ? port.speedMbps : "?") + " Mb " + (port.duplex || "?") + " duplex" +
         (known(port.maxSpeedMbps) ? ", port maximum " + port.maxSpeedMbps + " Mb" : "")
       : "It has no link at the moment";
-    return "Why is port " + port.index + " (\"" + oneLine(port.name) + "\") on " + oneLine(device.name) + " (" + device.mac + ") flagged " +
+    return "Why is port " + port.index + " (\"" + oneLine(port.name) + "\") on " + oneLine(device.name) + " (" + device.mac + ") on site " + state.model.siteId + " flagged " +
       list(port.flags).join(", ") + "? " + link + ", with " + (port.rxErrors || 0) + " receive errors, " + (port.txErrors || 0) + " send errors, " +
       (port.drops || 0) + " drops and " + (port.linkDowns || 0) + " link downs since the device restarted. What is the likely cause?";
   }
@@ -798,7 +807,8 @@
     if (port.note) panel.appendChild(el("p", "note", port.note));
 
     var buttons = el("div", "buttons");
-    if (app.canMessage() && list(port.flags).length > 0 && isMac(device.mac)) { // the question names the device by its MAC
+    var canAsk = app.canMessage() && isSite(state.model.siteId);
+    if (canAsk && list(port.flags).length > 0 && isMac(device.mac)) { // the question names the device by its MAC
       var why = el("button", "action", "Ask Claude why");
       why.type = "button";
       updateAction(why);
@@ -807,12 +817,12 @@
       });
       buttons.appendChild(why);
     }
-    if (app.canMessage() && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
+    if (canAsk && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
       var trace = el("button", "action", "Trace its path");
       trace.type = "button";
       updateAction(trace);
       trace.addEventListener("click", function () {
-        if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + ".");
+        if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + " on site " + state.model.siteId + ".");
       });
       buttons.appendChild(trace);
     }
@@ -976,7 +986,8 @@
     /* Keep the port that was selected; else the first fault; else the first slow port; else none. Under a cap that the
        screen passes, the page's own pick is the first thing to go. */
     function first(kind) { return ports.filter(function (p) { return p.look === kind; })[0]; }
-    var chosen = ports.filter(function (p) { return p.index === kept; })[0] || (fit > 0 ? null : first("fault") || first("slow") || null);
+    var missing = model.query && Number.isInteger(model.query.port) && !Number.isInteger(model.port);
+    var chosen = ports.filter(function (p) { return p.index === kept; })[0] || (fit > 0 || missing ? null : first("fault") || first("slow") || null);
     if (cap() !== null && fit < (compact ? 6 : collapsed ? 5 : 1)) {
       select(chosen, false); // drawn to be measured: nothing is told yet
       if (tooTall()) {
@@ -1007,7 +1018,7 @@
     state.model = model;
     var mac = model.view === "device" && model.device && model.device.mac;
     var site = model.siteId;
-    var tiles = model.view === "devices" && typeof site === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(site);
+    var tiles = model.view === "devices" && isSite(site);
     setStatus("");
     electing = true;
     app.elect(isMac(mac) ? "device:" + mac.toLowerCase().replace(/-/g, ":") : tiles ? "devices:" + site.toLowerCase() : null);
@@ -1086,15 +1097,18 @@
 
   /* A result the host hands over starts afresh: nothing to go back to, nothing selected, and nothing told to the
      model, whatever the user did before. */
+  function openRequestedPort(model) {
+    state.selectedPort = model && Number.isInteger(model.port) ? model.port : null;
+    state.picked = state.selectedPort !== null;
+  }
   app.onResult(function (result) {
     navigation++;
     settled();
     state.devicesModel = null;
-    state.selectedPort = null;
-    state.picked = false;
     state.allPorts = false;
     state.allDevices = false;
     var model = modelOf(result);
+    openRequestedPort(model);
     if (model) show(model, false);
     else showText(textOf(result));
   });

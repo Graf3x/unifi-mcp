@@ -6,6 +6,26 @@ using ModelContextProtocol.Server;
 
 namespace UnifiMcp;
 
+/// <summary>List sizes for one attempt to fit a view. Rebuilds use the same facts and make no console reads.</summary>
+internal sealed record ViewCaps(int DeviceTiles = 150, int Candidates = 20)
+{
+    public ViewCaps Halved() => new(Math.Max(10, DeviceTiles / 2), Math.Max(10, Candidates / 2));
+}
+
+internal static class ViewText
+{
+    public const int Name = 64;
+    public const int Note = 300;
+
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
+    public static string? Clip(string? text, int limit) =>
+        text is null || text.Length <= limit ? text : Prefix(text, limit - 1) + "…";
+
+    // A cut between the halves of a surrogate pair would leave an invalid UTF-16 string.
+    internal static string Prefix(string text, int length) =>
+        text[..(length > 0 && char.IsHighSurrogate(text[length - 1]) ? length - 1 : length)];
+}
+
 /// <summary>
 /// Interactive views (MCP Apps, extension io.modelcontextprotocol/ui). A view is one HTML file embedded in the assembly
 /// and served as a static resource, with the shared bridge (<see cref="BridgeName"/>) spliced in once at startup so the

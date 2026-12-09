@@ -5,14 +5,17 @@ namespace UnifiMcp;
 // through. Serialised for the view with camelCase names and without nulls, by Answer.
 
 /// <summary>One answer for the view. <c>View</c> is <c>devices</c>, <c>device</c> or <c>message</c>.</summary>
-internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, long Seq, IReadOnlyList<DeviceTile>? Devices = null,
-    DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null);
+internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, long Seq, DiagnosticsQuery Query, IReadOnlyList<DeviceTile>? Devices = null,
+    DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null,
+    int? Total = null, string? Note = null, int? Port = null);
 
 /// <summary><c>Online</c> as on <see cref="DeviceDetail"/>. <c>UpdateTo</c> is the version an update brings, <see cref="DeviceReading.UnknownVersion"/> when the console does not say, null without one.</summary>
 internal sealed record DeviceTile(string Name, string Mac, string Model, string Type, string State, bool Online, long? UptimeSeconds, double? CpuPct,
     double? MemoryPct, double? TemperatureC, string Firmware, string? UpdateTo, IReadOnlyList<string> Issues);
 
 internal sealed record Candidate(string Name, string Ip, string Mac);
+
+internal sealed record DiagnosticsQuery(string? SiteId, string? Device, int? Port);
 
 /// <summary>
 /// <c>Online</c> is the console reporting the device as connected. <c>TemperatureC</c> is the hottest of <c>Sensors</c>, else the device's one general reading. <c>UpdateTo</c> as on

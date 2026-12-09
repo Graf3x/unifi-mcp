@@ -62,8 +62,8 @@ internal static class DeviceReading
 
     /// <summary>One device at a glance, for the summary.</summary>
     public static DeviceTile Tile(JsonElement d) => new(
-        Text(d, "name"), Text(d, "mac"), Text(d, "model"), Text(d, "type"), StateName(d), IsOnline(d), Uptime(d), Stat(d, "cpu"), Stat(d, "mem"),
-        Hottest(d), Text(d, "version"), UpdateTo(d), Issues(d).ToList());
+        ViewText.Clip(Text(d, "name"), ViewText.Name), Text(d, "mac"), Text(d, "model"), Text(d, "type"), StateName(d), IsOnline(d), Uptime(d), Stat(d, "cpu"), Stat(d, "mem"),
+        Hottest(d), Text(d, "version"), UpdateTo(d), Issues(d).Select(issue => ViewText.Clip(issue, ViewText.Note)).ToList());
 
     /// <summary>
     /// One device in full, with every port. <paramref name="devices"/> is the site's device list (who is plugged into
@@ -77,10 +77,10 @@ internal static class DeviceReading
         var connected = ConnectedDevices(devices, d);
         if (Upstream(devices, d, ports) is { } upstream) Add(connected, upstream.Port, upstream.Device);
         foreach (var c in stations.Where(c => Bool(c, "is_wired") && SameMac(Text(c, "sw_mac"), Text(d, "mac")) && Text(c, "sw_port").Length > 0).OrderBy(ClientName))
-            Add(connected, Text(c, "sw_port"), new Connected("client", ClientName(c), Text(c, "mac")));
+            Add(connected, Text(c, "sw_port"), new Connected("client", ViewText.Clip(ClientName(c), ViewText.Name), Text(c, "mac")));
 
         var poe = Dbl(d, "total_max_power") is > 0;
-        return new(Text(d, "name"), Text(d, "mac"), Text(d, "model"), Text(d, "type"), StateName(d), IsOnline(d), Text(d, "ip"), Text(d, "version"), UpdateTo(d),
+        return new(ViewText.Clip(Text(d, "name"), ViewText.Name), Text(d, "mac"), Text(d, "model"), Text(d, "type"), StateName(d), IsOnline(d), Text(d, "ip"), Text(d, "version"), UpdateTo(d),
             Uptime(d), Stat(d, "cpu"), Stat(d, "mem"), Hottest(d), Bool(d, "overheating"),
             poe ? Dbl(d, "total_used_power") : null, poe ? Dbl(d, "total_max_power") : null,
             Uplink(d),
@@ -90,9 +90,9 @@ internal static class DeviceReading
                 var cap = capabilities.TryGetValue(idx, out var c) ? c : new PortCapability(null, "RJ45");
                 return Port(p, connected.TryGetValue(idx, out var on) ? on : [], cap);
             }).ToList(),
-            Items(d, "temperatures").Select(t => new Sensor(Text(t, "name"), Dbl(t, "value"))).ToList(),
+            Items(d, "temperatures").Select(t => new Sensor(ViewText.Clip(Text(t, "name"), ViewText.Name), Dbl(t, "value"))).ToList(),
             Bool(d, "has_fan"), Long(d, "fan_level"),
-            Items(d, "storage").Select(s => new StorageUse(Text(s, "name"), Dbl(s, "used") is { } used && Dbl(s, "size") is > 0 and var size ? 100 * used / size : null)).ToList(),
+            Items(d, "storage").Select(s => new StorageUse(ViewText.Clip(Text(s, "name"), ViewText.Name), Dbl(s, "used") is { } used && Dbl(s, "size") is > 0 and var size ? 100 * used / size : null)).ToList(),
             Items(d, "radio_table_stats").Select(r => new RadioFacts(Text(r, "radio"), Long(r, "channel"), Long(r, "bw"), Dbl(r, "tx_power"), Long(r, "num_sta"),
                 Dbl(r, "cu_total"), Dbl(r, "cu_interf"), Dbl(r, "tx_retries_pct"))).ToList());
     }
@@ -151,10 +151,10 @@ internal static class DeviceReading
         var flags = PortFlags(p, cap.MaxSpeedMbps);
         long rx = Long(p, "rx_errors") ?? 0, tx = Long(p, "tx_errors") ?? 0, downs = Long(p, "link_down_count") ?? 0;
         var state = up ? "up" : Bool(p, "enable") ? "down" : "disabled";
-        return new((int)(Long(p, "port_idx") ?? 0), Text(p, "name"), state, Look(state, flags), speed, cap.MaxSpeedMbps, cap.Connector,
+        return new((int)(Long(p, "port_idx") ?? 0), ViewText.Clip(Text(p, "name"), ViewText.Name), state, Look(state, flags), speed, cap.MaxSpeedMbps, cap.Connector,
             up ? (Bool(p, "full_duplex") ? "full" : "half") : null, Bool(p, "poe_enable") ? Dbl(p, "poe_power") : null, rx, tx,
             (long)((Dbl(p, "rx_dropped") ?? 0) + (Dbl(p, "tx_dropped") ?? 0)), downs, NullIfEmpty(Text(p, "stp_state")), flags,
-            PortNote(flags, speed, cap.MaxSpeedMbps, rx, tx, downs), connected.Take(5).ToList(), connected.Count);
+            ViewText.Clip(PortNote(flags, speed, cap.MaxSpeedMbps, rx, tx, downs), ViewText.Note), connected.Take(5).ToList(), connected.Count);
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ internal static class DeviceReading
         {
             if (SameMac(Text(d, "mac"), mac) || Obj(d, "uplink") is not { } up || Text(up, "uplink_remote_port") is not { Length: > 0 } port) continue;
             var isChild = Text(up, "uplink_mac") is { Length: > 0 } parentMac ? SameMac(parentMac, mac) : name.Length > 0 && Text(up, "uplink_device_name") == name;
-            if (isChild) Add(byPort, port, new Connected("device", Text(d, "name"), Text(d, "mac")));
+            if (isChild) Add(byPort, port, new Connected("device", ViewText.Clip(Text(d, "name"), ViewText.Name), Text(d, "mac")));
         }
         return byPort;
     }
@@ -212,7 +212,7 @@ internal static class DeviceReading
         if (name.Length == 0) return null;
         var marked = ports.Where(p => Bool(p, "is_uplink")).Select(p => Text(p, "port_idx")).ToList();
         var port = First(Text(up, "port_idx"), marked.Count == 1 ? marked[0] : "");
-        return port.Length == 0 ? null : (port, new Connected("device", name, First(mac, Text(parent, "mac"))));
+        return port.Length == 0 ? null : (port, new Connected("device", ViewText.Clip(name, ViewText.Name), First(mac, Text(parent, "mac"))));
     }
 
     private static void Add(Dictionary<string, List<Connected>> byPort, string port, Connected item)
@@ -241,8 +241,8 @@ internal static class DeviceReading
 
     private static UplinkFacts? Uplink(JsonElement d) =>
         Obj(d, "uplink") is { } up && Text(up, "type").Length > 0
-            ? new UplinkFacts(Text(up, "type"), NullIfEmpty(Text(up, "uplink_device_name")), NullIfEmpty(Text(up, "uplink_remote_port")), Long(up, "speed"),
-                Bool(up, "full_duplex"), Long(up, "rx_errors") ?? 0, Long(up, "tx_errors") ?? 0, NullIfEmpty(First(Text(up, "comment"), Text(up, "name"))))
+            ? new UplinkFacts(Text(up, "type"), ViewText.Clip(NullIfEmpty(Text(up, "uplink_device_name")), ViewText.Name), NullIfEmpty(Text(up, "uplink_remote_port")), Long(up, "speed"),
+                Bool(up, "full_duplex"), Long(up, "rx_errors") ?? 0, Long(up, "tx_errors") ?? 0, ViewText.Clip(NullIfEmpty(First(Text(up, "comment"), Text(up, "name"))), ViewText.Name))
             : null;
 
     private static long? Uptime(JsonElement d) => IsOnline(d) ? Long(d, "uptime") : null;

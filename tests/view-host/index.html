@@ -236,6 +236,7 @@ window.ViewHost = (function () {
         box = inlineBox(s);
       }
       shown = mode;
+      frame.scrolling = mode === "inline" ? "no" : "auto";
       send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { displayMode: mode, containerDimensions: box } });
     }
     /* The context the handshake carries. settings().context, when a scenario gives one, goes over the rest. */
@@ -257,6 +258,9 @@ window.ViewHost = (function () {
       }
       Object.keys(s.context || {}).forEach(function (k) { c[k] = s.context[k]; });
       shown = c.displayMode === "fullscreen" ? "fullscreen" : "inline";
+      // Inline the host takes the reported height, or clips at its cap. A native scrollbar would also change
+      // the card's width during that resize and invalidate the height it just reported.
+      frame.scrolling = shown === "inline" ? "no" : "auto";
       return c;
     }
     function capabilities(flags) {
