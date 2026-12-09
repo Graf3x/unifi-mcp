@@ -3,23 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Device diagnostics</title>
 <style>
-  /* Dark is the default; the script sets data-theme from the host, else from the system. The page paints its own
-     ground, so its text is readable whatever the host puts behind the frame. */
+  /* Dark is the default; the bridge sets data-theme from the host, else from the system, and the colour scheme with it
+     (until it has, the tag in the head lets the browser follow the system). This palette is the page's own, and on its
+     own the page paints its ground, so its text is readable whatever the host puts behind the frame. */
   :root {
     --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
     --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
-    color-scheme: dark;
   }
   :root[data-theme="light"] {
     --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
     --blue: #1F6FD6; --orange: #B25E00; --red: #C8324A; --on: #FFFFFF;
-    color-scheme: light;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use (data-host-colours="1"). Then the page paints no ground, on html or on
+     body, and the chat shows through. What the host left out follows its own two colours, never the palette above, so
+     its text is never drawn on our surface, nor ours on its ground. The status colours (blue, orange, red and the text
+     on them) stay ours either way, for checked contrast. */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--ground); }
-  body { padding: 12px; color: var(--text); font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background: transparent; }
+  /* The host's safe area (a phone's notch or home bar) is added to the page's own 12 px. */
+  body {
+    padding: calc(12px + var(--safe-top, 0px)) calc(12px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(12px + var(--safe-left, 0px));
+    color: var(--text); font: 14px/1.45 var(--font-sans, system-ui, -apple-system, "Segoe UI", sans-serif);
+  }
   button { font: inherit; color: inherit; cursor: pointer; }
   button:disabled { cursor: default; opacity: .55; }
   :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
@@ -33,7 +49,7 @@
   .action { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
   .action:hover:not(:disabled) { border-color: var(--blue); }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
-  .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+  .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); padding: 10px 12px; }
   button.tile:hover:not(:disabled) { border-color: var(--blue); }
   .tile .name { display: block; font-weight: 600; overflow-wrap: anywhere; }
   .tile .line { display: block; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
@@ -42,22 +58,38 @@
   .chip.update { color: var(--blue); }
   .chip.issue { color: var(--red); }
   .sentence { margin-bottom: 10px; overflow-wrap: anywhere; }
+  .asof { color: var(--muted); font-size: 12.5px; }
+  #app > .asof { margin-bottom: 8px; }
 
   /* The faceplate. A port's look: up (blue), slow (orange, marked ~), fault (pink-red, marked !), no link (outline),
      disabled (dimmed). Fault and slow carry a mark so colour is not the only signal. */
-  .face { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+  .face { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); padding: 12px; }
   .block { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); gap: 6px 5px; }
   .block.row { grid-template-rows: auto; }
   .block.others { display: flex; flex-wrap: wrap; }
   .port { position: relative; width: 34px; height: 30px; padding: 0; border: 1px solid var(--muted); border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .others .port { width: auto; min-width: 34px; max-width: 120px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Below 480 px a list stands in for the faceplate: one row per port, at least 44 px tall on any pointer. Six 44 px
+     ports with their 5 px gaps need 289 px, and a 320 px frame leaves the faceplate 270 (320, less 2 x 12 of body,
+     2 x 12 of the faceplate's own padding and its 2 borders); from 480 px up they fit. A row is its port's button: it
+     keeps the look class and aria-pressed, and shows the look on its number, with the same marks. */
+  .rows { display: flex; flex-direction: column; gap: 6px; }
+  .port.row { display: flex; align-items: center; gap: 10px; width: 100%; height: auto; min-height: 44px; padding: 6px 10px; text-align: left; font-size: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); color: var(--text); opacity: 1; }
+  .port.row[aria-pressed="true"] { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); }
+  .num { position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 30px; border: 1px solid var(--muted); border-radius: 5px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .row .what { flex: 1 1 auto; min-width: 0; }
+  .row .name, .row .line { display: block; overflow-wrap: anywhere; }
+  .row .name { font-weight: 600; }
+  .row .line { color: var(--muted); font-size: 12.5px; }
+  .rows .panel { margin: 4px 0 8px; }
+  .more { width: 100%; min-height: 44px; margin-top: 6px; }
   .look-up { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .look-slow { background: var(--orange); border-color: var(--orange); color: var(--on); }
   .look-fault { background: var(--red); border-color: var(--red); color: var(--on); }
   .look-off { border-style: dashed; opacity: .45; }
   .port[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
   .port .mark { position: absolute; top: -1px; right: 3px; font-size: 11px; font-weight: 700; line-height: 1.1; }
-  .port.poe::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 2px; border-radius: 1px; background: currentColor; }
+  .poe::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 2px; border-radius: 1px; background: currentColor; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 12px; }
   .legend > span { display: inline-flex; align-items: center; }
   .swatch { flex: none; width: 12px; height: 12px; margin-right: 5px; border: 1px solid var(--muted); border-radius: 3px; }
@@ -70,7 +102,11 @@
   .small { margin-top: 6px; color: var(--muted); font-size: 12.5px; }
   .note { margin-top: 6px; overflow-wrap: anywhere; }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  /* The one live region. It is always in the page, empty when there is nothing to say, so a change to it is read out. */
   #status { margin-top: 10px; color: var(--orange); overflow-wrap: anywhere; }
+  #status:empty { margin: 0; }
+  #status.plain { color: var(--text); }
+  #status.quiet { color: var(--muted); }
   .cant { color: var(--muted); }
   p.cant { margin-bottom: 10px; }
 
@@ -78,16 +114,22 @@
   .sk { background: var(--border); border-radius: 5px; }
   .sk-title { flex: 0 1 220px; height: 18px; margin: 4px 0; }
   .sk-port { width: 34px; height: 30px; }
-  .sk-tile { height: 74px; border-radius: 8px; }
+  .sk-tile { height: 74px; border-radius: var(--border-radius-md, 8px); }
+  .sk-row { height: 44px; border-radius: var(--border-radius-md, 8px); }
   @media (prefers-reduced-motion: no-preference) { .sk { animation: pulse 1.6s ease-in-out infinite; } }
   @keyframes pulse { 50% { opacity: .45; } }
-  .waiting { margin-top: 10px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* A finger needs 44 px. From 480 px up the faceplate's ports fit at that size; below it the list above takes over. */
+  @media (pointer: coarse) {
+    .port, .others .port, .action, .tile { min-width: 44px; min-height: 44px; }
+    .sk-port { width: 44px; height: 44px; }
+  }
 </style>
 </head>
 <body>
 <main id="app" aria-busy="true"><p class="muted">Waiting for the answer…</p></main>
-<p id="status" role="status" hidden></p>
+<p id="status" role="status"></p>
 <script>
 /* mcp-app bridge: spliced in at serve time (ViewResources) */
 /* The device diagnostics view. Every value from a result is written as text, never as markup. */
@@ -96,7 +138,7 @@
   var TOOL = "device_diagnostics_faq", META_KEY = "unifi-network/view";
   var app = createApp({ name: "unifi-device-diagnostics", version: "1" });
   var root = document.getElementById("app"), statusLine = document.getElementById("status");
-  var state = { model: null, devicesModel: null, selectedPort: null, status: "" };
+  var state = { model: null, devicesModel: null, selectedPort: null, allPorts: false };
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -121,10 +163,15 @@
     return list(result && result.content).filter(function (block) { return block && block.type === "text" && typeof block.text === "string"; })
       .map(function (block) { return block.text; }).join("\n\n");
   }
-  function setStatus(text) {
-    state.status = text ? String(text).slice(0, 400) : "";
-    statusLine.textContent = state.status;
-    statusLine.hidden = !state.status;
+  /* The status line is the page's one live region (role="status"). It is always in the page, empty when there is
+     nothing to say, so that a change to it is read out: what went wrong with a call, and the sentences that stand in
+     for a screen or join it (cancelled, no host, still waiting). tone: none for a problem, "plain" for a sentence that
+     is not one, "quiet" for a note. more: text shown after it, muted. */
+  function setStatus(text, tone, more) {
+    var said = text ? String(text).slice(0, 400) : "";
+    statusLine.textContent = said;
+    statusLine.className = said && tone ? tone : "";
+    if (said && more) statusLine.appendChild(el("span", "muted", " " + more));
   }
   /* Redraws the port panel on screen, its buttons from what the host offers now; null when no panel shows. */
   var redrawPanel = null;
@@ -134,23 +181,52 @@
     nodes.forEach(function (node) { root.appendChild(node); });
   }
 
-  /* --- theme ------------------------------------------------------------------------------------------------- */
+  /* --- what the host says about the frame, and how old the data is ---------------------------------------------- */
 
+  /* The bridge puts the host's theme, style variables and safe area on the page. The page itself takes from the
+     host's context only how wide its container is and whether it fills the screen. */
   var hostContext = null;
-  var systemLight = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
-  function applyTheme() {
-    var asked = hostContext && hostContext.theme;
-    var theme = asked === "light" || asked === "dark" ? asked : systemLight && systemLight.matches ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", theme);
-    var variables = (hostContext && hostContext.styles && hostContext.styles.variables) || {};
-    ["--font-sans", "--font-mono"].forEach(function (name) {
-      var value = variables[name];
-      if (typeof value === "string" && value && value.indexOf("(") < 0) document.documentElement.style.setProperty(name, value); // names only, nothing that loads
-    });
+  var NARROW = 480;
+  /* Whether the port list stands in for the faceplate: the container's width as the host states it, else the window's,
+     less the safe area at its sides, is under 480 px. */
+  function narrow() {
+    var box = hostContext && hostContext.containerDimensions;
+    var width = box && known(box.width) ? box.width : window.innerWidth;
+    var style = document.documentElement.style;
+    return width - (parseFloat(style.getPropertyValue("--safe-left")) || 0) - (parseFloat(style.getPropertyValue("--safe-right")) || 0) < NARROW;
   }
-  if (systemLight && systemLight.addEventListener) systemLight.addEventListener("change", applyTheme);
-  applyTheme();
-  app.onContext(function (context) { hostContext = context; applyTheme(); });
+  /* How a device's ports are laid out: the faceplate; or, when narrow, the list, short while the view is inline (the
+     flagged ports, with "Show all") and whole when it fills the screen. */
+  function layout() { return !narrow() ? "face" : hostContext && hostContext.displayMode === "fullscreen" ? "rows" : "few"; }
+  /* The layout the device on screen was drawn for, null when it has no ports. When the host's context or the window
+     says another, the device is drawn again as it stands: nothing is told to the model, and the status line stays. */
+  var drawnFor = null;
+  function relayout() {
+    if (state.model && state.model.view === "device" && drawnFor !== null && drawnFor !== layout()) draw(state.model, false);
+  }
+
+  /* "As of" the moment the server read the data (builtAt), in the user's own time, with the date when that is not
+     today, and a hint once it is more than ten minutes old (D13). There is no timer: the line is written when a screen
+     is drawn and looked at again whenever the host's context changes. A result without a readable builtAt has no line. */
+  var TEN_MINUTES = 600000;
+  var asOf = null; // the line last drawn, and the moment it speaks of
+  function asOfText(built) {
+    var now = new Date(), then = new Date(built);
+    var time = then.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    var when = then.toDateString() === now.toDateString() ? time
+      : then.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) + ", " + time;
+    return "As of " + when + (now - then > TEN_MINUTES ? " (older than 10 minutes)" : "");
+  }
+  function asOfLine(model) {
+    var built = typeof model.builtAt === "string" ? Date.parse(model.builtAt) : NaN;
+    if (isNaN(built)) return null;
+    asOf = { line: el("p", "asof", asOfText(built)), built: built };
+    return asOf.line;
+  }
+  function restamp() { if (asOf && asOf.line.isConnected) asOf.line.textContent = asOfText(asOf.built); }
+
+  app.onContext(function (context) { hostContext = context; relayout(); restamp(); });
+  window.addEventListener("resize", relayout);
 
   /* --- calls the view makes itself ----------------------------------------------------------------------------- */
 
@@ -231,7 +307,10 @@
   function renderDevices(model) {
     var grid = el("div", "tiles");
     list(model.devices).forEach(function (d) { grid.appendChild(deviceTile(d)); });
-    replace(app.canCallTools() ? [grid] : [el("p", "cant", CANT_FETCH), grid]);
+    var nodes = app.canCallTools() ? [grid] : [el("p", "cant", CANT_FETCH), grid];
+    var stamp = asOfLine(model);
+    if (stamp) nodes.unshift(stamp);
+    replace(nodes);
   }
 
   function renderMessage(model) {
@@ -246,7 +325,8 @@
     replace(nodes);
   }
 
-  function deviceHeader(d) {
+  function deviceHeader(model) {
+    var d = model.device;
     var bar = el("div", "bar");
     if (state.devicesModel) {
       var back = el("button", "action", "Back");
@@ -256,6 +336,7 @@
         navigation++;
         state.devicesModel = null;
         state.selectedPort = null;
+        state.allPorts = false;
         show(earlier, false);
         app.updateContext("The user is looking at the device list in the device diagnostics view.");
       });
@@ -271,6 +352,8 @@
     if (known(d.uptimeSeconds)) more.push("up " + duration(d.uptimeSeconds));
     if (more.length > 0) facts.appendChild(document.createTextNode(" · " + more.join(" · ")));
     title.appendChild(facts);
+    var stamp = asOfLine(model);
+    if (stamp) title.appendChild(stamp);
     if (d.overheating || d.updateTo) { // the tile says these; the device's own screen must not hide them
       var marks = el("p", "chips");
       if (d.overheating) marks.appendChild(el("span", "chip issue", "overheating"));
@@ -404,68 +487,115 @@
   /* announce: the user's own click opened this device (a tile or a candidate), so the model is told what shows. */
   function renderDevice(model, announce) {
     var device = model.device, ports = list(device.ports);
-    var nodes = [deviceHeader(device)];
+    var nodes = [deviceHeader(model)];
+    drawnFor = null;
     if (ports.length === 0) {
       state.selectedPort = null;
       replace(nodes);
       if (announce) tellModel(device, null);
       return;
     }
+    var mode = layout();
+    drawnFor = mode;
 
     var panel = el("section", "panel");
     panel.setAttribute("aria-label", "Port details");
-    var buttons = [];
+    var buttons = [], rows = null; // rows: the list, when it stands in for the faceplate
     function select(port, announce) {
       state.selectedPort = port ? port.index : null;
-      buttons.forEach(function (entry) { entry.button.setAttribute("aria-pressed", entry.port === port ? "true" : "false"); });
+      buttons.forEach(function (entry) {
+        entry.button.setAttribute("aria-pressed", entry.port === port ? "true" : "false");
+        // In the list the details open under the row they belong to, however long the list is.
+        if (rows && entry.port === port) rows.insertBefore(panel, entry.button.nextSibling);
+      });
+      if (rows && !port && panel.parentNode) panel.parentNode.removeChild(panel); // nothing picked: the rows speak for themselves
       redrawPanel = function () { renderPanel(panel, device, port); };
       renderPanel(panel, device, port);
       if (announce) tellModel(device, port);
     }
-    function portButton(port, label) {
-      var kind = port.look, flags = list(port.flags);
-      var button = el("button", "port look-" + kind + (port.poeW > 0 ? " poe" : ""), label);
+    /* A port's button: its shape on the faceplate, or its row in the list, where the number carries the look, the PoE
+       bar and the mark, and the name, the state word and the flags stand beside it. */
+    function portButton(port, label, row) {
+      var kind = port.look, flags = list(port.flags), poe = port.poeW > 0 ? " poe" : "";
+      var button = el("button", "port look-" + kind + (row ? " row" : poe), row ? null : label);
       button.type = "button";
       button.setAttribute("aria-label", "Port " + port.index + ", " + (port.name || "") + ", " + stateWord(port) + (flags.length > 0 ? ", " + flags.join(", ") : ""));
+      var shape = button;
+      if (row) {
+        shape = el("span", "num look-" + kind + poe, port.index);
+        var what = el("span", "what");
+        what.appendChild(el("span", "name", port.name || "Port " + port.index));
+        what.appendChild(el("span", "line", [stateWord(port)].concat(flags).join(" · ")));
+        button.appendChild(shape);
+        button.appendChild(what);
+      }
       if (kind === "fault" || kind === "slow") {
         var mark = el("span", "mark", kind === "fault" ? "!" : "~");
         mark.setAttribute("aria-hidden", "true");
-        button.appendChild(mark);
+        shape.appendChild(mark);
       }
-      button.addEventListener("click", function () { select(port, true); });
+      // A sentence about the port that was selected (a question Claude did not take) does not stay beside another one.
+      button.addEventListener("click", function () { setStatus(""); select(port, true); });
       buttons.push({ port: port, button: button });
       return button;
     }
 
-    /* Copper in blocks of six columns, odd numbers on top; five or fewer in one row; other connectors apart. */
-    var face = el("div", "face");
-    var copper = ports.filter(function (p) { return !p.connector || p.connector === "RJ45"; });
-    var others = ports.filter(function (p) { return p.connector && p.connector !== "RJ45"; });
-    for (var start = 0; start < copper.length; start += 12) {
-      var block = el("div", copper.length <= 5 ? "block row" : "block");
-      copper.slice(start, start + 12).forEach(function (p) { block.appendChild(portButton(p, p.index)); });
-      face.appendChild(block);
-    }
-    if (others.length > 0) {
-      var apart = el("div", "block others");
-      others.forEach(function (p) { apart.appendChild(portButton(p, p.name || p.index)); });
-      face.appendChild(apart);
-    }
-    nodes.push(face);
+    if (mode === "face") {
+      /* Copper in blocks of six columns, odd numbers on top; five or fewer in one row; other connectors apart. */
+      var face = el("div", "face");
+      var copper = ports.filter(function (p) { return !p.connector || p.connector === "RJ45"; });
+      var others = ports.filter(function (p) { return p.connector && p.connector !== "RJ45"; });
+      for (var start = 0; start < copper.length; start += 12) {
+        var block = el("div", copper.length <= 5 ? "block row" : "block");
+        copper.slice(start, start + 12).forEach(function (p) { block.appendChild(portButton(p, p.index)); });
+        face.appendChild(block);
+      }
+      if (others.length > 0) {
+        var apart = el("div", "block others");
+        others.forEach(function (p) { apart.appendChild(portButton(p, p.name || p.index)); });
+        face.appendChild(apart);
+      }
+      nodes.push(face);
 
-    var legend = el("p", "legend");
-    Object.keys(LOOKS).forEach(function (kind) {
-      var item = el("span", "");
-      item.appendChild(el("span", "swatch look-" + kind));
-      item.appendChild(document.createTextNode(LOOKS[kind]));
-      legend.appendChild(item);
-    });
-    var poe = el("span", "");
-    poe.appendChild(el("span", "swatch bar"));
-    poe.appendChild(document.createTextNode("delivering PoE"));
-    legend.appendChild(poe);
-    nodes.push(legend);
-    nodes.push(panel);
+      var legend = el("p", "legend");
+      Object.keys(LOOKS).forEach(function (kind) {
+        var item = el("span", "");
+        item.appendChild(el("span", "swatch look-" + kind));
+        item.appendChild(document.createTextNode(LOOKS[kind]));
+        legend.appendChild(item);
+      });
+      var poe = el("span", "");
+      poe.appendChild(el("span", "swatch bar"));
+      poe.appendChild(document.createTextNode("delivering PoE"));
+      legend.appendChild(poe);
+      nodes.push(legend);
+      nodes.push(panel);
+    } else {
+      /* The list, in the server's order. Inline it is short: of more than five ports only the flagged ones show, five
+         at most (faults first, then slow ones, then the rest), and the port that is selected; "Show all" opens the
+         others in place. Each row says its state and flags in words, so the list has no legend. */
+      var shown = ports;
+      if (mode === "few" && !state.allPorts && ports.length > 5) {
+        var rank = function (p) { return p.look === "fault" ? 0 : p.look === "slow" ? 1 : 2; };
+        var worst = ports.filter(function (p) { return list(p.flags).length > 0; }).sort(function (a, b) { return rank(a) - rank(b); }).slice(0, 5);
+        shown = ports.filter(function (p) { return worst.indexOf(p) >= 0 || p.index === state.selectedPort; });
+      }
+      rows = el("div", "rows");
+      shown.forEach(function (p) { rows.appendChild(portButton(p, null, true)); });
+      if (shown.length === 0) nodes.push(el("p", "muted", "No port is flagged."));
+      nodes.push(rows);
+      if (shown.length < ports.length) {
+        var more = el("button", "action more", "Show all " + ports.length + " ports");
+        more.type = "button";
+        more.addEventListener("click", function () {
+          state.allPorts = true;
+          renderDevice(model, false);
+          var top = root.querySelector(".rows .port"); // the button is gone: focus moves to the list it opened
+          if (top) top.focus({ preventScroll: true });
+        });
+        nodes.push(more);
+      }
+    }
     replace(nodes);
 
     /* Keep the port that was selected; else the first fault; else the first slow port; else none. */
@@ -474,12 +604,15 @@
     select(chosen, announce);
   }
 
-  function show(model, announce) {
-    state.model = model;
-    setStatus("");
+  function draw(model, announce) {
     if (model.view === "devices") renderDevices(model);
     else if (model.view === "device" && model.device) renderDevice(model, announce);
     else renderMessage(model);
+  }
+  function show(model, announce) {
+    state.model = model;
+    setStatus("");
+    draw(model, announce);
   }
 
   function showText(text) {
@@ -490,11 +623,11 @@
 
   /* --- the call's own life: running, answered, cancelled, torn down, or no host at all ----------------------------- */
 
-  /* Grey shapes of what is coming while the call runs (a device's header and two rows of ports, else six tiles), only
-     before the first answer; and one note if the answer has still not come after 60 s. */
+  /* Grey shapes of what is coming while the call runs (a device's header and two rows of ports, or three rows of the
+     list when narrow; else six tiles), only before the first answer; and one note if the answer has still not come
+     after 60 s. That note, and the sentences for a cancelled call and for no host, go through the status line: it is
+     the live region that is already in the page, so they are read out. */
   var answered = false, stillWaiting = null;
-  /* A sentence that replaces the screen or joins it on its own is read out: a status live region. */
-  function spoken(node) { node.setAttribute("role", "status"); return node; }
   function settled() {
     answered = true;
     root.removeAttribute("aria-busy");
@@ -509,13 +642,19 @@
       var bar = el("div", "bar");
       bar.appendChild(el("div", "sk sk-title"));
       drawn.appendChild(bar);
-      var face = el("div", "face");
-      for (var b = 0; b < 2; b++) { // blocks of 12, as the faceplate draws them, so a narrow frame wraps them
-        var block = el("div", "block");
-        for (var i = 0; i < 12; i++) block.appendChild(el("div", "sk sk-port"));
-        face.appendChild(block);
+      if (narrow()) {
+        var rows = el("div", "rows");
+        for (var r = 0; r < 3; r++) rows.appendChild(el("div", "sk sk-row"));
+        drawn.appendChild(rows);
+      } else {
+        var face = el("div", "face");
+        for (var b = 0; b < 2; b++) { // blocks of 12, as the faceplate draws them
+          var block = el("div", "block");
+          for (var i = 0; i < 12; i++) block.appendChild(el("div", "sk sk-port"));
+          face.appendChild(block);
+        }
+        drawn.appendChild(face);
       }
-      drawn.appendChild(face);
     } else {
       var grid = el("div", "tiles");
       for (var j = 0; j < 6; j++) grid.appendChild(el("div", "sk sk-tile"));
@@ -530,7 +669,7 @@
     replace([skeleton(args)]);
     if (stillWaiting === null) stillWaiting = setTimeout(function () {
       stillWaiting = null;
-      if (!answered) root.appendChild(spoken(el("p", "muted waiting", "Still waiting for the answer.")));
+      if (!answered) setStatus("Still waiting for the answer.", "quiet");
     }, 60000);
   });
 
@@ -541,6 +680,7 @@
     settled();
     state.devicesModel = null;
     state.selectedPort = null;
+    state.allPorts = false;
     var model = modelOf(result);
     if (model) show(model, false);
     else showText(textOf(result));
@@ -553,22 +693,22 @@
     state.model = null;
     state.devicesModel = null;
     state.selectedPort = null;
-    setStatus("");
-    var said = spoken(el("div", ""));
-    said.appendChild(el("p", "sentence", "The call was cancelled."));
-    if (cancel.reason) said.appendChild(el("p", "muted", cancel.reason));
-    replace([said]);
+    state.allPorts = false;
+    replace([]);
+    setStatus("The call was cancelled.", "plain", cancel.reason);
   });
 
   /* The host is about to remove the view: no answer still on its way may draw, and no note is still to come. */
   app.onTeardown(function () {
     navigation++;
     settled();
+    window.removeEventListener("resize", relayout);
   });
 
   app.onFailed(function () {
     settled();
-    replace([spoken(el("p", "sentence", "This view couldn't connect to Claude. The answer is in the text of this reply."))]);
+    replace([]);
+    setStatus("This view couldn't connect to Claude. The answer is in the text of this reply.", "plain");
   });
 })();
 </script>

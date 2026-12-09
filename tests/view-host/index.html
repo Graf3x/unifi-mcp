@@ -35,7 +35,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
 <fieldset id="controls">
   <label>Sample <select id="sample"></select></label>
   <label>Theme <select id="theme"><option>dark</option><option>light</option></select></label>
-  <label>Width <select id="width"><option>760</option><option>480</option><option>320</option></select></label>
+  <label>Width <select id="width"><option>760</option><option>600</option><option>480</option><option>320</option></select></label>
   <label>hostInfo.name <input id="hostName" size="14"></label>
 </fieldset>
 <fieldset id="offers">
@@ -48,6 +48,13 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="inline"> display mode inline</label>
   <label><input type="checkbox" id="fullscreen"> display mode fullscreen</label>
   <label><input type="checkbox" id="falsecaps"> malformed: serverTools, message.text and updateModelContext.text as false</label>
+</fieldset>
+<fieldset id="context">
+  <legend>The host's context (a change is sent at once, as host-context-changed)</legend>
+  <label><input type="checkbox" id="hostcolours"> host colours (a Claude-like set, with values a view must refuse)</label>
+  <label><input type="checkbox" id="safearea"> safe area 40 px top</label>
+  <label><input type="checkbox" id="phone"> phone: 320 px, coarse pointer (reloads; the page's coarse-pointer rules are forced on)</label>
+  <button id="withdraw" type="button">Withdraw styles</button>
 </fieldset>
 <fieldset id="behaviour">
   <legend>The host behaves</legend>
@@ -88,10 +95,62 @@ window.ViewHost = (function () {
      that forgets a gate shows here. */
   var OFFERS = ["serverTools", "message", "messagenotext", "updateModelContext", "downloadFile", "inline", "fullscreen", "falsecaps"];
   var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
-  var FLAGS = OFFERS.concat(BEHAVIOUR);
+  /* What the host's context carries beyond the theme: its style variables, a safe area, a phone. */
+  var CONTEXT = ["hostcolours", "safearea", "phone"];
+  var FLAGS = OFFERS.concat(BEHAVIOUR, CONTEXT);
   var DEFAULTS = {};
   FLAGS.forEach(function (k) { DEFAULTS[k] = false; });
   var HOST_NAME = "view-host";
+
+  /* Style variables as Claude sends them: light-dark() colours, fonts, radii, a border width, shadows. Not Claude's own
+     values, only their shapes. */
+  var CLAUDE_LIKE = {
+    "--color-background-primary": "light-dark(#ffffff, #262624)", "--color-background-secondary": "light-dark(#f5f4ed, #30302e)",
+    "--color-background-tertiary": "light-dark(#f0eee6, #1f1e1d)",
+    "--color-text-primary": "light-dark(#141413, #faf9f5)", "--color-text-secondary": "light-dark(#3d3d3a, #c2c0b6)",
+    "--color-text-tertiary": "light-dark(#73726c, #9c9a92)",
+    "--color-border-primary": "light-dark(rgba(31, 30, 29, 0.4), rgba(222, 220, 209, 0.4))",
+    "--color-border-secondary": "light-dark(rgba(31, 30, 29, 0.3), rgba(222, 220, 209, 0.3))",
+    "--color-ring-primary": "light-dark(#2c84db, #4a9eed)",
+    "--font-sans": "Georgia, serif", "--font-mono": "ui-monospace, monospace", "--font-weight-normal": "400", "--font-weight-semibold": "600",
+    "--font-text-md-size": "14px", "--font-text-md-line-height": "1.45",
+    "--border-radius-md": "12px", "--border-radius-lg": "16px", "--border-width-regular": "0.5px",
+    "--shadow-sm": "0 1px 2px rgba(0, 0, 0, 0.05)",
+  };
+  /* Values and names a view must refuse, on names it would otherwise take: a second declaration, things that load, a
+     legacy script expression, a way out of the rule, a name outside the four families, and a value too long. */
+  var HOSTILE = {
+    "--color-text-danger": "red; background: url(x)",
+    "--color-background-danger": "url(hostile-style-probe-1)",
+    "--color-background-info": "image-set(hostile-style-probe-2 1x)",
+    "--color-border-danger": "expression(alert(1))",
+    "--color-text-info": "red} html{background:red",
+    "--color-border-info": "red</style><b>x",
+    "--color-text-success": "attr(data-x)",
+    "--font-mono-probe": "\\75rl(x)",
+    "--shadow-lg": "0 0 0 1px red @import x",
+    "--color-text-warning": "'red'",
+    "--color-ring-danger": new Array(202).join("a"),
+    "--COLOR-text-ghost": "red", "color": "red", "background-image": "url(hostile-style-probe-3)", "--color-x;background": "red",
+    "--ground": "red", "--safe-top": "90px",
+  };
+  function both(a, b) {
+    var out = {};
+    [a, b].forEach(function (part) { Object.keys(part).forEach(function (k) { out[k] = part[k]; }); });
+    return out;
+  }
+  var HOST_COLOURS = both(CLAUDE_LIKE, HOSTILE);
+  var PLAIN_STYLES = { "--font-sans": "Georgia, serif" };
+
+  /* Development only. A desktop browser's pointer is fine and a page cannot make it coarse, so to see and measure the
+     44 px rules here, the page's one "@media (pointer: coarse)" is rewritten to a query that always matches. On a
+     device whose pointer really is coarse the page needs no rewriting. */
+  var COARSE = "@media (pointer: coarse)";
+  function coarse(page) {
+    var count = page.split(COARSE).length - 1;
+    if (count !== 1) throw new Error("The page must hold exactly one \"" + COARSE + "\" rule; it holds " + count + ".");
+    return page.replace(COARSE, function () { return "@media all"; });
+  }
 
   function has(object, key) { return Object.prototype.hasOwnProperty.call(object, key); }
 
@@ -141,9 +200,13 @@ window.ViewHost = (function () {
       return r;
     }
     function modes(flags) { return ["inline", "fullscreen"].filter(function (m) { return flags[m]; }); }
+    /* The context the handshake carries. settings().context, when a scenario gives one, goes over the rest. */
     function context(s) {
-      var c = { theme: s.theme, styles: { variables: { "--font-sans": "Georgia, serif" } } };
+      var c = { theme: s.theme, styles: { variables: s.flags.hostcolours ? HOST_COLOURS : PLAIN_STYLES } };
       if (modes(s.flags).length > 0) c.availableDisplayModes = modes(s.flags);
+      if (s.flags.safearea) c.safeAreaInsets = { top: 40, right: 0, bottom: 0, left: 0 };
+      if (s.flags.phone) { c.platform = "mobile"; c.deviceCapabilities = { touch: true, hover: false }; }
+      Object.keys(s.context || {}).forEach(function (k) { c[k] = s.context[k]; });
       return c;
     }
     function capabilities(flags) {
@@ -234,6 +297,8 @@ window.ViewHost = (function () {
       send: send,
       load: function (html) { frame.removeAttribute("src"); frame.srcdoc = html; },
       themeChanged: function (theme) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme: theme } }); },
+      /* host-context-changed with these fields only, as a host sends it: the fields that changed. */
+      contextChanged: function (changed) { send({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: changed }); },
       /* The held result (inputonly), or another one: the sample named, else the current. */
       sendResult: sendResult,
       /* tool-cancelled, with the reason when one is given. */
@@ -250,7 +315,8 @@ window.ViewHost = (function () {
     };
   }
 
-  return { MARKER: MARKER, FLAGS: FLAGS, DEFAULTS: DEFAULTS, HOST_NAME: HOST_NAME, params: params, splice: splice, readBridge: readBridge, readPage: readPage, Host: Host };
+  return { MARKER: MARKER, FLAGS: FLAGS, DEFAULTS: DEFAULTS, HOST_NAME: HOST_NAME, CLAUDE_LIKE: CLAUDE_LIKE, HOSTILE: HOSTILE, HOST_COLOURS: HOST_COLOURS, PLAIN_STYLES: PLAIN_STYLES,
+    params: params, splice: splice, coarse: coarse, readBridge: readBridge, readPage: readPage, Host: Host };
 })();
 
 /* The manual page: controls, one frame and the message log. */
@@ -262,7 +328,7 @@ window.ViewHost = (function () {
   if (p.problem) return fail(p.problem);
   document.getElementById("title").textContent = "View host: plays the MCP Apps host for the " + view + " view";
   if (p.selftest) {
-    ["offers", "behaviour"].forEach(function (id) { document.getElementById(id).hidden = true; });
+    ["offers", "context", "behaviour"].forEach(function (id) { document.getElementById(id).hidden = true; });
     document.getElementById("controls").hidden = true;
     document.getElementById("frame").hidden = true;
     document.getElementById("log").hidden = true;
@@ -300,6 +366,8 @@ window.ViewHost = (function () {
   var host = ViewHost.Host(frame, view, settings, line);
 
   function load() {
+    var phone = flags.phone.checked;
+    if (phone) picks.width.value = "320";
     document.body.className = picks.theme.value;
     frame.style.width = picks.width.value + "px";
     frame.style.height = "80px";
@@ -307,7 +375,7 @@ window.ViewHost = (function () {
     problem.hidden = true;
     // The way a host does it: read the HTML (here with the bridge spliced in, as the server does) and hand it to the
     // sandboxed frame.
-    ViewHost.readPage(view).then(host.load, function (error) {
+    ViewHost.readPage(view).then(function (html) { host.load(phone ? ViewHost.coarse(html) : html); }).then(null, function (error) {
       frame.removeAttribute("srcdoc");
       fail(error.message + (location.protocol === "file:" || error instanceof TypeError
         ? " Serve the repository root over HTTP (any static file server) and open tests/view-host/index.html from there." : ""));
@@ -318,6 +386,17 @@ window.ViewHost = (function () {
   picks.theme.addEventListener("change", function () {
     document.body.className = picks.theme.value;
     host.themeChanged(picks.theme.value);
+  });
+  flags.hostcolours.addEventListener("change", function () {
+    host.contextChanged({ styles: { variables: flags.hostcolours.checked ? ViewHost.HOST_COLOURS : ViewHost.PLAIN_STYLES } });
+  });
+  flags.safearea.addEventListener("change", function () {
+    host.contextChanged({ safeAreaInsets: flags.safearea.checked ? { top: 40, right: 0, bottom: 0, left: 0 } : null });
+  });
+  flags.phone.addEventListener("change", load);
+  document.getElementById("withdraw").addEventListener("click", function () {
+    flags.hostcolours.checked = false;
+    host.contextChanged({ styles: {} });
   });
   document.getElementById("reload").addEventListener("click", load);
   document.getElementById("result").addEventListener("click", function () { host.sendResult(); });

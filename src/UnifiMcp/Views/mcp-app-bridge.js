@@ -18,9 +18,29 @@ var MESSAGE_LIMIT = 8000;
 var COMPAT = {
 };
 
+/* What a host may style through its context's styles.variables (D3): custom properties of four families, and in their
+   values only these CSS functions. None of them loads anything, so nothing that fetches an image or a font, and no
+   legacy script expression, can come in through a style. */
+var STYLE_NAME = /^--(color|font|border|shadow)-[a-z0-9-]+$/;
+var STYLE_FUNCTIONS = ["light-dark", "rgb", "rgba", "hsl", "hsla", "oklch", "oklab", "color-mix", "calc", "var"];
+
+/* Whether a host's style variable may be put on the page. Pure. The name must be of those families. The value must be a
+   string of at most 200 characters that is not blank (a blank custom property would switch off the page's own fallback),
+   with nothing that could end the declaration or start another (; { } < > \ @ or a quote), and every "(" in it must
+   directly follow one of STYLE_FUNCTIONS: the name is every letter, digit, "-" and "_" before the "(", so a longer or
+   an unnamed one does not pass. */
+function safeStyleValue(name, value) {
+  if (typeof name !== "string" || !STYLE_NAME.test(name)) return false;
+  if (typeof value !== "string" || value.length > 200 || !value.trim()) return false;
+  if (/[;{}<>\\@"']/.test(value)) return false;
+  var calls = value.match(/[A-Za-z0-9_-]*\(/g) || [];
+  return calls.every(function (call) { return STYLE_FUNCTIONS.indexOf(call.slice(0, -1).toLowerCase()) >= 0; });
+}
+
 function createApp(info) {
   "use strict";
   var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
+  var root = document.documentElement;
   var handlers = { result: [], input: [], context: [], cancelled: [], teardown: [], failed: [] };
   /* "connecting", then "ready" or "failed"; "closed" once the host tore the view down. Before "ready" only the answer
      to ui/initialize is taken; once "failed" or "closed", nothing more comes in or goes out. The initialize result is
@@ -72,10 +92,62 @@ function createApp(info) {
     waiting.reject(failure(message.error.code, message.error.message));
   }
   function emit(kind, value) { handlers[kind].slice().forEach(function (fn) { fn(value); }); }
+
+  /* The theme: the host's, else the system's. data-theme and the colour scheme go on <html> together, so the host's
+     light-dark() colours resolve for the theme the page shows. */
+  var systemLight = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+  function applyTheme() {
+    var asked = context && context.theme;
+    var theme = asked === "light" || asked === "dark" ? asked : systemLight && systemLight.matches ? "light" : "dark";
+    root.setAttribute("data-theme", theme);
+    root.style.colorScheme = theme;
+  }
+  if (systemLight && systemLight.addEventListener) systemLight.addEventListener("change", applyTheme);
+  applyTheme();
+
+  /* A colour the page can stand on: one the browser can use as it is, with no variable in it (a variable may resolve to
+     nothing, or to something that is no colour). */
+  function usableColour(value) {
+    return value.toLowerCase().indexOf("var(") < 0 && !!(window.CSS && CSS.supports && CSS.supports("color", value));
+  }
+  /* The host's style variables, on <html>. Everything put there before is removed first, so a variable the host
+     withdrew or changed to something refused is gone; then each one that passes the filter is written. The host's
+     stylesheet text for fonts is never read: it would load them.
+     data-host-colours="1" tells the page it may drop its own ground and stand on the host's: set only when the host's
+     ground and its text both passed and are usable colours, so the page never ends up see-through under a text colour
+     that was not checked against what shows behind it. A value that passes the filter but is no colour is still written
+     as a variable; it just never earns the mark. */
+  var styled = [];
+  function applyHostStyles(variables) {
+    styled.forEach(function (name) { root.style.removeProperty(name); });
+    styled = [];
+    var given = isObject(variables) ? variables : {};
+    Object.keys(given).forEach(function (name) {
+      if (!safeStyleValue(name, given[name])) return;
+      root.style.setProperty(name, given[name]);
+      styled.push(name);
+    });
+    function colour(name) { return styled.indexOf(name) >= 0 && usableColour(given[name]); }
+    if (colour("--color-background-primary") && colour("--color-text-primary")) root.dataset.hostColours = "1";
+    else delete root.dataset.hostColours;
+  }
+  /* The host's safe area, as --safe-top, -right, -bottom and -left on <html>, in px: each side a finite number, kept
+     between 0 and 100. A side the host withdrew, or gave as anything else, is 0 again (the property goes). */
+  function applyInsets(insets) {
+    ["top", "right", "bottom", "left"].forEach(function (side) {
+      var px = isObject(insets) && typeof insets[side] === "number" && isFinite(insets[side]) ? Math.min(100, Math.max(0, insets[side])) : 0;
+      if (px > 0) root.style.setProperty("--safe-" + side, px + "px");
+      else root.style.removeProperty("--safe-" + side);
+    });
+  }
+
   function merge(over) {
     var merged = {};
     [context, over].forEach(function (part) { Object.keys(part || {}).forEach(function (key) { merged[key] = part[key]; }); });
     context = merged;
+    applyTheme();
+    applyHostStyles(isObject(context.styles) ? context.styles.variables : null);
+    applyInsets(context.safeAreaInsets);
     emit("context", context);
   }
   /* Height only. The page fills whatever width it is given, and a host applies a width it is told: one measured
@@ -94,6 +166,7 @@ function createApp(info) {
     phase = "closed";
     window.removeEventListener("message", receive);
     GESTURES.forEach(function (type) { window.removeEventListener(type, act, true); });
+    if (systemLight && systemLight.removeEventListener) systemLight.removeEventListener("change", applyTheme);
     if (observer) observer.disconnect();
     pending.forEach(function (waiting) { clearTimeout(waiting.timer); });
     pending.clear();
@@ -230,4 +303,5 @@ function createApp(info) {
     },
   };
 }
-createApp.pure = {}; /* DOM-free helpers, open to the development host's table cases; later phases fill it */
+/* DOM-free helpers, open to the development host's table cases; later phases add to it. */
+createApp.pure = { safeStyleValue: safeStyleValue };

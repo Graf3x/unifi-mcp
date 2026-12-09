@@ -10,8 +10,13 @@
 
    Self-test-only hooks, never in a served page: a scenario's "clock" scales every setTimeout in its frame (0.01 turns
    the bridge's 60 s into 0.6 s), and its "patch" rewrites the page's text before it loads ([from, to] pairs, each
-   "from" found exactly once), for example to add a COMPAT entry or to take a page rule out and show what is left.
-   ?only=<text> runs only the scenarios whose name contains it.
+   "from" found exactly once), for example to add a COMPAT entry or to take a page rule out and show what is left. Its
+   "coarse" forces the page's coarse-pointer rules on (ViewHost.coarse), since a script cannot make a desktop
+   browser's pointer coarse; where the pointer really is coarse, the scenarios file leaves it off and the page runs as
+   served. ?only=<text> runs only the scenarios whose name contains it.
+
+   A scenario's "context" (an object, or a function of the theme that returns one) goes into the host context the
+   handshake carries, over the host's own fields; t.host.contextChanged(fields) sends a change later.
 
    Scripted input: the bridge's gesture latch takes only the user's own input (isTrusted), and every event a script
    makes is untrusted. So that a scenario can act as the user, the runner patches each frame's copy of the bridge to
@@ -36,7 +41,7 @@
 
   var scenarios = [], reals = [], manual = [], tables = [];
   window.SelfTest = {
-    /* A scripted check. options: { sample, width, flags, hostName, clock, patch, start, trusted }; start(t) says when the
+    /* A scripted check. options: { sample, width, flags, hostName, context, clock, patch, coarse, start, trusted }; start(t) says when the
        view is ready for fn (by default: the host's result is drawn). fn(t) returns a promise and calls t.check /
        t.equal. */
     scenario: function (name, options, fn) { if (!only || name.indexOf(only) >= 0) scenarios.push({ name: name, options: options, fn: fn }); },
@@ -99,6 +104,7 @@
   var TRUSTED_ONLY = "function act(event) { if (event.isTrusted) acted = true; }";
   var MARKED = "function act(event) { if (event.isTrusted || event.selftestUser === true) acted = true; }";
   function instrument(html, options) {
+    if (options.coarse) html = ViewHost.coarse(html);
     var patches = (options.trusted ? [] : [[TRUSTED_ONLY, MARKED]]).concat(options.patch || []);
     patches.forEach(function (pair) {
       var found = html.split(pair[0]).length - 1;
@@ -129,7 +135,8 @@
       if (ViewHost.FLAGS.indexOf(k) < 0) throw new Error("The scenario '" + s.name + "' sets an unknown flag '" + k + "'.");
       flags[k] = s.options.flags[k];
     });
-    var settings = { sample: s.options.sample, theme: theme, hostName: s.options.hostName || ViewHost.HOST_NAME, flags: flags };
+    var settings = { sample: s.options.sample, theme: theme, hostName: s.options.hostName || ViewHost.HOST_NAME, flags: flags,
+      context: typeof s.options.context === "function" ? s.options.context(theme) : s.options.context };
     var host = ViewHost.Host(frame, view, function () { return settings; });
     var failures = [];
 

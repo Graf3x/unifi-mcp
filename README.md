@@ -1252,7 +1252,8 @@ To exercise the device diagnostics view without a host, serve the repository roo
 (`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. The host declares no capability
 until you tick it, as a strict host would, and answers `-32601` to what it does not offer. `?selftest=1` runs the scripted
 checks in both themes and prints a pass/fail table; keep its tab in the foreground, since one check waits out a real
-10 s lock.
+10 s lock. The page can also send a host's colours and a safe area, withdraw them, and load the view at 320 px with
+its coarse-pointer rules forced on.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to
 `ghcr.io/<owner>/unifi-mcp` as the version, `<major>.<minor>` and `latest`. Bump `<Version>` in `src/UnifiMcp/UnifiMcp.csproj`

@@ -1,10 +1,21 @@
 /* Sample answers for the development host page, one set per view (the page's ?view=). Made-up names and addresses; for
    device-diagnostics, field names follow DeviceViewModel.cs, and the server's decisions (online, each port's look) are
    written out as it makes them. Each set names its results (the sample picker), the arguments the host's tool-input
-   carries for one, and the tools the view may call (tools: name -> answer); the host refuses any other name. */
+   carries for one, and the tools the view may call (tools: name -> answer); the host refuses any other name.
+
+   builtAt is the moment the server read the data, in its own format (UTC, with milliseconds). The samples were "read"
+   when this file loaded, the view's own calls are answered as read just now, and set.at(model, msAgo) gives a copy
+   read that long ago (stale: 20 minutes; yesterday: a day). */
 (function () {
   "use strict";
-  var BUILT = "2026-11-21T12:00:00Z";
+  function stamp(msAgo) { return new Date(Date.now() - (msAgo || 0)).toISOString(); }
+  var BUILT = stamp(0);
+  function at(model, msAgo) {
+    var copy = {};
+    Object.keys(model).forEach(function (k) { copy[k] = model[k]; });
+    copy.builtAt = stamp(msAgo);
+    return copy;
+  }
 
   function port(index, over) {
     var p = { index: index, name: "Port " + index, state: "down", look: "nolink", connector: "RJ45", rxErrors: 0, txErrors: 0, drops: 0, linkDowns: 0,
@@ -94,19 +105,20 @@
     messageOnly: { view: "message", builtAt: BUILT, message: "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP." },
     down: { view: "message", builtAt: BUILT, message: "The console answered 503 to GET /api/s/default/stat/device: service unavailable" },
     hostileMacs: { view: "devices", builtAt: BUILT, devices: [tile(gateway), tile(hostileMac)] },
-    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp, hostileMac: hostileMac }, // portless: an AP, whose answer lists no ports
+    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp, hostileMac: hostileMac, // portless: an AP, whose answer lists no ports
+             stale: at(core, 20 * 60000), yesterday: at(core, 24 * 3600000) },
     byMac: {},
   };
   [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { set.byMac[m.device.mac] = m; });
   set.results = { devices: set.devices, message: set.message, messageOnly: set.messageOnly, hostileMacs: set.hostileMacs };
   set.badMac = BAD_MAC;
+  set.at = at;
   Object.keys(set.named).forEach(function (k) { set.results[k] = set.named[k]; });
   set.input = function (model) { return model.view === "device" ? { device: model.device.mac } : {}; };
   /* The app-visible tools the host answers for this view, by name; it refuses a call to any other. */
   set.tools = {
     device_diagnostics_faq: function (args, flags) {
-      return flags.down ? set.down : set.byMac[args.device] ||
-        { view: "message", builtAt: set.down.builtAt, message: "No device matches '" + args.device + "'." };
+      return at(flags.down ? set.down : set.byMac[args.device] || { view: "message", message: "No device matches '" + args.device + "'." }, 0);
     },
   };
 

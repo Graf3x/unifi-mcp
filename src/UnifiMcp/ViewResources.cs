@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -8,8 +9,8 @@ namespace UnifiMcp;
 /// Interactive views (MCP Apps, extension io.modelcontextprotocol/ui). A view is one HTML file embedded in the assembly
 /// and served as a static resource, with the shared bridge (<see cref="BridgeName"/>) spliced in once at startup so the
 /// host still receives one self-contained document; the tool that owns it names the URI in its
-/// <c>_meta.ui.resourceUri</c>. Serving a view makes no console call, and a view declares no CSP domain and no
-/// permission: it loads nothing from the network.
+/// <c>_meta.ui.resourceUri</c>. Serving a view makes no console call, and a view declares no CSP domain, no permission
+/// and no origin of its own: it loads nothing from the network. All it asks of the host is no border around it.
 /// </summary>
 public static class ViewResources
 {
@@ -52,11 +53,19 @@ public static class ViewResources
         return page.Replace(BridgeMarker, bridge, StringComparison.Ordinal);
     }
 
-    /// <summary>A static resource at <paramref name="uri"/> that answers with the served page, spliced once.</summary>
+    /// <summary>
+    /// A static resource at <paramref name="uri"/> that answers with the served page, spliced once. The content item's
+    /// <c>_meta.ui</c> is exactly <c>{"prefersBorder": false}</c>: the page blends into the chat under the host's colours
+    /// and draws its own surfaces, so a host's card around it would be a second frame. Each answer gets its own copy.
+    /// </summary>
     internal static McpServerResource Create(string uri, string name, string title, string logicalName)
     {
         var html = Page(logicalName);
-        return McpServerResource.Create(() => new TextResourceContents { Uri = uri, MimeType = MimeType, Text = html },
+        return McpServerResource.Create(() => new TextResourceContents
+            {
+                Uri = uri, MimeType = MimeType, Text = html,
+                Meta = new JsonObject { ["ui"] = new JsonObject { ["prefersBorder"] = false } },
+            },
             new McpServerResourceCreateOptions { UriTemplate = uri, Name = name, Title = title, MimeType = MimeType });
     }
 

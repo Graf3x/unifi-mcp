@@ -59,9 +59,82 @@ public class ViewTests
         var html = Assert.IsType<TextResourceContents>(Assert.Single(r.Contents));
         Assert.Equal("text/html;profile=mcp-app", html.MimeType);
         Assert.Contains("ui/initialize", html.Text);
-        Assert.Null(html.Meta?["ui"]);
         Assert.Empty(h.Unifi.Requests); // serving the view makes no console call
     }
+
+    // D3: every view asks for no border, explicitly, and for nothing else. No domain (the host then scopes the view's
+    // origin to one conversation and connector), no CSP entry and no permission: the page loads nothing.
+    [Fact]
+    public async Task The_view_resource_prefers_no_border_and_sets_no_domain()
+    {
+        await using var h = await Harness.StartAsync();
+        foreach (var view in ViewResources.Views)
+        {
+            var r = await h.Client.ReadResourceAsync(view.Uri);
+            var html = Assert.IsType<TextResourceContents>(Assert.Single(r.Contents));
+            Assert.Equal("{\"prefersBorder\":false}", html.Meta?["ui"]?.ToJsonString());
+            Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", html.Meta!.ToJsonString()); // and nothing beside it
+        }
+        // Read twice: each answer carries its own copy (a JSON node has one parent).
+        var again = await h.Client.ReadResourceAsync(Uri);
+        Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", Assert.IsType<TextResourceContents>(Assert.Single(again.Contents)).Meta?.ToJsonString());
+    }
+
+    // Without the tag a browser gives the frame an opaque backdrop whenever its colour scheme differs from the host's,
+    // and the first paint comes before the script has set the scheme ([C] theming).
+    [Theory]
+    [MemberData(nameof(Views))]
+    public void Every_view_declares_both_colour_schemes(string logicalName)
+    {
+        var page = ViewResources.Embedded(logicalName);
+        Assert.Contains("<meta name=\"color-scheme\" content=\"light dark\">", page);
+        Assert.True(page.IndexOf("<meta name=\"color-scheme\"", StringComparison.Ordinal) < page.IndexOf("<style", StringComparison.Ordinal), "the tag comes before the styles");
+    }
+
+    // P3b, pinned as text in the bridge. What a host may style: custom properties of four families, and in their values
+    // only functions that load nothing (never one that fetches an image or a font). The host's colours make the ground
+    // transparent only when its ground and its text both passed and are colours a browser can use, with no variable
+    // inside. The theme and the colour scheme go on <html> together, so light-dark() resolves for the theme shown.
+    [Theory]
+    [InlineData("var STYLE_FUNCTIONS = [\"light-dark\", \"rgb\", \"rgba\", \"hsl\", \"hsla\", \"oklch\", \"oklab\", \"color-mix\", \"calc\", \"var\"];")]
+    [InlineData("var STYLE_NAME = /^--(color|font|border|shadow)-[a-z0-9-]+$/;")]
+    [InlineData("if (typeof value !== \"string\" || value.length > 200 || !value.trim()) return false;")]
+    [InlineData("if (/[;{}<>\\\\@\"']/.test(value)) return false;")]
+    [InlineData("return value.toLowerCase().indexOf(\"var(\") < 0 && !!(window.CSS && CSS.supports && CSS.supports(\"color\", value));")]
+    [InlineData("if (colour(\"--color-background-primary\") && colour(\"--color-text-primary\")) root.dataset.hostColours = \"1\";")]
+    [InlineData("else delete root.dataset.hostColours;")]
+    [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
+    [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
+    [InlineData("Math.min(100, Math.max(0, insets[side]))")]
+    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue };")]
+    public void The_bridge_filters_what_a_host_may_style(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
+
+    // The host's stylesheet text (styles.css.fonts) would load fonts: no view and no bridge reads it.
+    [Theory]
+    [MemberData(nameof(Views))]
+    public void No_view_takes_the_hosts_font_css(string logicalName)
+    {
+        var served = ViewResources.Page(logicalName);
+        Assert.DoesNotContain("styles.css", served);
+        Assert.DoesNotContain(".fonts", served);
+        Assert.DoesNotContain("@font-face", served);
+    }
+
+    // P3b in the device page, pinned as text: both html and body go transparent under the host's checked colours and
+    // only then; the safe area pads the body; a coarse pointer gets 44 px targets; and below 480 px a list of rows
+    // stands in for the faceplate (six 44 px ports with their gaps need 289 px, and a 320 px frame has 270).
+    [Theory]
+    [InlineData("html, body { margin: 0; background: var(--ground); }")]
+    [InlineData("html[data-host-colours=\"1\"], html[data-host-colours=\"1\"] body { background: transparent; }")]
+    [InlineData("padding: calc(12px + var(--safe-top, 0px)) calc(12px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(12px + var(--safe-left, 0px));")]
+    [InlineData("@media (pointer: coarse) {\n    .port, .others .port, .action, .tile { min-width: 44px; min-height: 44px; }")]
+    [InlineData("min-height: 44px;")]
+    [InlineData("var NARROW = 480;")]
+    [InlineData("var TEN_MINUTES = 600000;")]
+    [InlineData("\" (older than 10 minutes)\"")]
+    public void The_device_view_follows_the_host_and_fits_a_phone(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(DevicePage).ReplaceLineEndings("\n"));
 
     private const string DevicePage = "views/device-diagnostics.html";
 

@@ -12,6 +12,8 @@ follow [Semantic Versioning](https://semver.org/).
 - The views' host bridge is one shared file, spliced into each view when it is served.
 - The device view handles cancel, unanswered and refused requests and host pings, shows a skeleton while the call runs,
   and tells the model nothing until the user acts.
+- The device view takes the host's colours, asks for no border, keeps phone-sized targets and safe areas, and shows
+  when its data was read.
 
 ## 0.14.0
 
