@@ -7,8 +7,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `client_path_faq` shows the hops to the gateway, flags the weakest measured link, and opens a switch port’s diagnostics in fullscreen.
-
+- `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
+  "In port" and "Link to next" columns and identifies the weakest measured link. Weak signal, half duplex and slow
+  negotiation take priority over historical errors or link drops. The answer reports when measurements are missing
+  or the client record places a wired client on another switch.
+- Client lookup prefers an exact client ID or MAC over a partial name. A missing uplink is distinguished from a VPN
+  or Teleport connection. The switch faceplate and client path flag half duplex only when the console reports it.
 - `device_diagnostics_faq` accepts an optional `port` with `device` to open that port and include its details in the text.
 - When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
   device diagnostics view shows a notice and stops refreshing and talking to Claude. Copies of different devices stay

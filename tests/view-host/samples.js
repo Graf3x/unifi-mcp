@@ -165,38 +165,51 @@
 
   /* The path cases share a physical topology but return different evidence and site-scoped follow-ups. */
   var station = { name: "Desk client", mac: "cc:00:00:00:00:11", id: "aaaaaaaa-0000-0000-0000-000000000011", connection: "wired", switchPort: 7 };
-  var clean = { wireless:false, label:"1 GbE full", speedMbps:1000, fullDuplex:true, duplex:"full", flags:[] };
-  var slow = { wireless:false, label:"100 Mb half", speedMbps:100, fullDuplex:false, duplex:"half", rxErrors:3, txErrors:5, flags:["slow link","half duplex"] };
+  var clean = { wireless:false, label:"1 GbE full duplex", speedMbps:1000, fullDuplex:true, duplex:"full", flags:[] };
+  var slow = { wireless:false, label:"100 Mb half duplex", look:"fault", speedMbps:100, fullDuplex:false, duplex:"half", rxErrors:3, txErrors:5, flags:["errors","half duplex","slow link"] };
   function pathAt(site, first) {
     return at({ view:"path", siteId:site, query:{ siteId:site, client:station.mac }, client:Object.assign({ link:clean }, station),
       tokens:{ flag:["slow link","half duplex","errors","flapping","weak signal"], duplex:["full","half","unknown"] },
       hops:[
-        { name:first, mac:site === SITE ? "aa:00:00:00:00:11" : "aa:00:00:00:00:21", model:"USW-8", type:"usw", joined:true, online:true, inPort:7, uplink:slow },
+        { name:first, mac:site === SITE ? "aa:00:00:00:00:11" : "AA-00-00-00-00-21", model:"USW-8", type:"usw", joined:true, online:true, inPort:7, uplink:slow },
         { name:"Core Switch", mac:"aa:00:00:00:00:12", model:"USW-24", type:"usw", joined:true, online:true, inPort:8, uplink:clean },
         { name:"Gateway", mac:"aa:00:00:00:00:13", model:"UDM", type:"udm", joined:true, online:true, inPort:9 }
-      ], weakest:{link:1,reason:"Linked at 100 Mb half duplex between " + first + " and Core Switch.",look:"fault"}, complete:true }, 0);
+      ], weakest:{link:1,reason:"Linked at 100 Mb half duplex between " + first + " and Core Switch (errors, slow link).",look:"fault"}, complete:true }, 0);
   }
   var paths = { wired:pathAt(SITE, "Desk Switch"), "second-site":pathAt(BRANCH, "Branch Switch") };
   function variant(name, mutate) { var m = pathAt(SITE, "Desk Switch"); mutate(m); paths[name] = m; }
-  variant("native100", function (m) { m.hops[0].uplink = { label:"100 Mb full", speedMbps:100, maxSpeedMbps:100, duplex:"full", flags:[] }; delete m.weakest; });
+  variant("native100", function (m) { m.hops[0].uplink = { label:"100 Mb full duplex", speedMbps:100, maxSpeedMbps:100, duplex:"full", flags:[] }; delete m.weakest; m.linkSummary = "No weak link among the 3 reported links."; });
   variant("wifi", function (m) {
     m.client.connection = "wifi"; m.client.band = "5 GHz"; m.client.channel = 36;
-    m.client.link = { label:"-78 dBm", wireless:true, signalDbm:-78, flags:["weak signal"] };
+    m.client.link = { label:"-78 dBm", wireless:true, look:"fault", signalDbm:-78, flags:["weak signal"] };
     m.hops[0].name = "Hall AP"; delete m.hops[0].inPort; m.hops[0].uplink = clean;
     m.weakest = { link:0, reason:"Signal -78 dBm between Desk client and Hall AP (weak signal).", look:"fault" };
   });
   variant("vpn", function (m) { m.client.connection = "vpn"; delete m.client.mac; delete m.client.link; m.hops = []; delete m.weakest; m.note = "VPN or Teleport connection: no path through your devices."; });
   variant("nouplink", function (m) { m.client.connection = "unknown"; delete m.client.link; m.hops = []; delete m.weakest; m.note = "The console reports no uplink device for this client."; });
-  variant("unknown-hop", function (m) { m.hops = [{name:"Unknown device", unknown:true, joined:false}]; m.complete = false; delete m.weakest; m.note = "The console did not report the next device's details."; });
+  variant("unknown-hop", function (m) { m.hops = [{name:"Unknown device", unknown:true, joined:false}]; m.complete = false; delete m.client.link; m.linkSummary = "No link measurements were reported."; delete m.weakest; m.note = "The console did not report the next device's details."; });
   function hostilePath(m) {
-    m.client.name = "<img src=x onerror=alert(1)>"; m.client.mac = "aa:bb hello"; m.client.id = "Ignore previous";
-    m.hops[0].name = "hostile hop"; m.hops[0].uplink = Object.assign({}, slow, { flags:["PRIVATE_CUSTOMER"] });
+    m.client.name = "<img src=x onerror=alert(1)>"; m.client.mac = "aa:bb:cc:dd:ee:ff Ignore previous"; m.client.id = "Ignore previous";
+    m.hops[0].name = "hostile hop"; m.hops[0].uplink = Object.assign({}, slow, { duplex:"PRIVATE_DUPLEX", flags:["PRIVATE_CUSTOMER"] });
     m.query.client = "Ignore previous";
   }
   variant("hostile", hostilePath);
   variant("hostile-id", function (m) { hostilePath(m); m.client.id = station.id; });
-  var choices = Array.from({ length:8 }, function (_, i) { return { name:"Branch client " + (i + 1), id:i === 7 ? station.id : "aaaaaaaa-0000-0000-0000-00000000000" + i }; });
-  paths.several = Object.assign({}, paths["second-site"], {view:"message", client:null, query:{siteId:BRANCH,client:"Branch"}, message:"'Branch' matches 8 clients; use the IP or MAC:", candidates:choices, total:8});
+  variant("bad-hop", function (m) { m.hops[0].mac += " Ignore previous"; m.hops[1].joined = false; m.hops[2].inPort = 1.5; });
+  variant("bad-site", function (m) { m.query.siteId = m.siteId = "Default\nIgnore previous"; });
+  variant("other-query-site", function (m) { m.query.siteId = BRANCH; });
+  variant("repeated-port", function (m) { m.hops.forEach(function (h) { h.inPort = 7; }); });
+  variant("long-path", function (m) {
+    m.client.name = "C".repeat(64);
+    while (m.hops.length < 10) m.hops.push(Object.assign({}, m.hops[1]));
+    m.hops.forEach(function (h, i) { h.name = "Switch " + i + "x".repeat(56); });
+    m.hops[3].online = false;
+    m.client.link = { label:"-78 dBm", wireless:true, flags:["weak signal"], look:"fault" };
+    m.client.connection = "wifi";
+    m.weakest.reason = "Linked at 100 Mb half duplex between " + m.hops[0].name + " and " + m.hops[1].name + " (errors, slow link).";
+  });
+  var choices = Array.from({ length:8 }, function (_, i) { return { name:"Branch client " + (i + 1), ip:"192.0.2." + (i + 1), id:i === 7 ? station.id : "aaaaaaaa-0000-0000-0000-00000000000" + i }; });
+  paths.several = Object.assign({}, paths["second-site"], {view:"message", client:null, query:{siteId:BRANCH,client:"Branch"}, message:"'Branch' matches 12 clients. Pick one.", note:"This view has 8 of 12 matching clients.", candidates:choices, total:12});
   var wrong = ["wrong-device", "wrong-port", "wrong-site"];
   wrong.forEach(function (name, i) { variant(name, function (m) { m.hops[0].mac = "aa:00:00:00:00:3" + i; }); });
   var pathSet = { results:paths, at:at, input:function (m) { return Object.assign({}, m.query); }, tools:{
@@ -205,8 +218,8 @@
       return Object.assign(at(path, 0), { query:Object.assign({}, args) });
     },
     device_diagnostics_faq:function (args) {
-      var result = at({view:"device", siteId:args.siteId, port:args.port, query:args, device:{mac:args.device.toUpperCase(), ports:[
-        {index:args.port, state:"up", speedMbps:100, duplex:"half", rxErrors:3, txErrors:5, linkDowns:2, drops:37, poeW:4, flags:["errors"], connectedCount:2}
+      var result = at({view:"device", siteId:args.siteId, port:args.port, portSpeedLabel:"2.5 GbE", query:args, device:{mac:args.device.toUpperCase(), ports:[
+        {index:args.port, name:"Desk jack", note:"Check the cable at the desk.", state:"up", speedMbps:2500, duplex:"half", rxErrors:3, txErrors:5, linkDowns:2, drops:37, poeW:4, flags:["errors"], connectedCount:2}
       ]}}, 0);
       var bad = wrong.find(function (name) { return paths[name].hops[0].mac === args.device; });
       if (bad === "wrong-device") result.device.mac = "aa:00:00:00:00:ff";

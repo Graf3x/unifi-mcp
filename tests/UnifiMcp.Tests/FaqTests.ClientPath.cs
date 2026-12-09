@@ -50,8 +50,11 @@ public partial class FaqTests
         Assert.Contains("100 Mb half", text);
         Assert.Contains("Core Switch", text);
         Assert.Contains("UDM", text);
+        Assert.Matches(@"UDM[^\n]*—", text);
         var device = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = "00:00:00:00:00:01", ["port"] = 4 });
-        var flags = device.Meta![ViewResources.ViewMetaKey]!["device"]!["ports"]![0]!["flags"];
+        var faceplate = device.Meta![ViewResources.ViewMetaKey]!;
+        Assert.Equal("100 Mb", (string?)faceplate["portSpeedLabel"]);
+        var flags = faceplate["device"]!["ports"]![0]!["flags"];
         Assert.True(JsonNode.DeepEquals(flags, link["flags"]));
         Assert.Contains("half duplex", link["flags"]!.ToJsonString());
         Assert.Equal(new[] { "errors", "flapping", "half duplex", "slow link", "weak signal" }, v["tokens"]!["flag"]!.AsArray().Select(f => (string)f!).Order());
@@ -64,7 +67,8 @@ public partial class FaqTests
         Seed(h.Unifi);
         var (v, text) = await PathResult(h, "bulb");
         Assert.Single(text.Split("step failed:").Skip(1));
-        Assert.DoesNotContain("Link speeds", text);
+        Assert.Contains("No link measurements were reported", text);
+        Assert.Contains("Wi-Fi", text);
         Assert.Equal("wifi", (string?)v["client"]!["connection"]);
         Assert.False((bool)v["hops"]![0]!["joined"]!);
         Assert.Null(v["hops"]![0]!["uplink"]);
@@ -72,6 +76,7 @@ public partial class FaqTests
     }
 
     [Theory]
+    [InlineData("TELEPORT", "vpn", "VPN or Teleport")]
     [InlineData("VPN", "vpn", "VPN or Teleport")]
     [InlineData("WIRED", "unknown", "The console reports no uplink device")]
     public async Task Clients_without_uplinks_keep_their_distinct_cases(string type, string connection, string wording)
@@ -176,6 +181,7 @@ public partial class FaqTests
         Assert.Equal(40, (int)v["total"]!);
         Assert.InRange(v["candidates"]!.AsArray().Count, 10, 20);
         Assert.All(v["candidates"]!.AsArray(), c => Assert.True(Guid.TryParse((string?)c!["id"], out _)));
+        Assert.StartsWith($"This view has {v["candidates"]!.AsArray().Count} of 40 matching clients.", (string?)v["note"]);
         Assert.Contains((string)v["note"]!, text);
         var (missing, line) = await PathResult(h, "absent", "Branch");
         Assert.Contains((string)missing["message"]!, line);
@@ -190,11 +196,88 @@ public partial class FaqTests
         var name = new string('<', 4100);
         string Id(int i) => i == 0 ? Switch : $"aaaaaaaa-0000-0000-0001-{i:D12}";
         for (int i = 0; i < length; i++)
-            h.Unifi.Route("GET", $"{Site}/devices/{Id(i)}", $$"""{"id":"{{Id(i)}}","name":"{{name}}","uplink":{"deviceId":"{{Id(cycle && i == length - 1 ? 0 : i + 1)}}"} }""");
+            h.Unifi.Route("GET", $"{Site}/devices/{Id(i)}", $$"""{"id":"{{Id(i)}}","name":"{{name}}","uplink":{"deviceId":"{{(cycle && i == length - 1 ? Switch.ToUpperInvariant() : Id(i + 1))}}"} }""");
         var (v, text) = await PathResult(h, "nas");
         Assert.Equal("path", (string?)v["view"]);
         Assert.False((bool)v["complete"]!);
         Assert.Equal(Math.Min(10, length), v["hops"]!.AsArray().Count);
         Assert.Contains((string)v["note"]!, text);
+    }
+
+    [Theory]
+    [InlineData("client")]
+    [InlineData("siteId")]
+    public async Task Oversized_path_arguments_return_a_small_message_before_reads(string argument)
+    {
+        await using var h = await Harness.StartAsync();
+        var large = new string('é', 20000);
+        var (v, text) = await PathResult(h, argument == "client" ? large : "nas", argument == "siteId" ? large : null);
+        Assert.Equal("message", (string?)v["view"]);
+        Assert.Contains($"{argument} argument must be at most 200 characters", text);
+        Assert.Contains((string)v["message"]!, text);
+        Assert.Null(v["query"]!["client"]);
+        Assert.Null(v["query"]!["siteId"]);
+        Assert.Empty(h.Unifi.Requests);
+    }
+
+    [Theory]
+    [InlineData("00:00:00:00:00:02", 100, true)]
+    [InlineData("00:00:00:00:00:02", 1000, false)]
+    [InlineData("00:00:00:00:00:99", 100, false)]
+    public async Task Client_link_uses_only_the_matching_station_switch_and_speed(string stationSwitch, int speed, bool matchesPort)
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        var name = "nas" + new string('x', 350);
+        h.Unifi.Route("GET", $"{Site}/clients", FakeUnifi.Page($$"""{"name":"{{name}}","type":"WIRED","macAddress":"AABBCC000001","uplinkDeviceId":"{{Switch}}"}"""));
+        h.Unifi.Route("GET", Internal + "sta", $$"""
+            {"meta":{"rc":"ok"},"data":[{"mac":"aa:bb:cc:00:00:99","sw_port":99},
+              {"mac":"aa:bb:cc:00:00:01","is_wired":true,"sw_mac":"{{stationSwitch}}","sw_port":7,"wired_rate_mbps":{{speed}}}]}
+            """);
+        h.Unifi.Route("GET", Internal + "device", """
+            {"meta":{"rc":"ok"},"data":[{"mac":"00:00:00:00:00:02","port_table":[{"port_idx":7,"up":true,"speed":100,"full_duplex":false,"rx_errors":9}]}]}
+            """);
+        var (v, text) = await PathResult(h, "aa:bb:cc:00:00:01");
+        var client = v["client"]!;
+        Assert.Equal(ViewText.Clip(name, ViewText.Name), (string?)client["name"]);
+        if (stationSwitch.EndsWith("99"))
+        {
+            Assert.Null(client["link"]);
+            Assert.Null(v["hops"]![0]!["inPort"]);
+            Assert.Contains("another device", text);
+            Assert.Contains("another device", (string?)v["note"]);
+            return;
+        }
+        Assert.Equal(7, (int)v["hops"]![0]!["inPort"]!);
+        Assert.Equal(speed, (int)client["link"]!["speedMbps"]!);
+        if (matchesPort)
+        {
+            var device = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = stationSwitch, ["port"] = 7 });
+            var flags = device.Meta![ViewResources.ViewMetaKey]!["device"]!["ports"]![0]!["flags"];
+            Assert.True(JsonNode.DeepEquals(flags, client["link"]!["flags"]));
+            Assert.Equal(0, (int)v["weakest"]!["link"]!);
+            Assert.Equal(ViewText.Note, ((string)v["weakest"]!["reason"]!).Length);
+        }
+        else
+        {
+            Assert.Empty(client["link"]!["flags"]!.AsArray());
+            Assert.Null(client["link"]!["rxErrors"]);
+            Assert.Null(v["weakest"]);
+            Assert.Contains("1 reported link", text);
+        }
+    }
+
+    [Fact]
+    public async Task First_hop_with_the_wrong_detail_id_has_no_in_port()
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", Internal + "sta", NasStation);
+        h.Unifi.Route("GET", Internal + "device", InternalDevices);
+        h.Unifi.Route("GET", $"{Site}/devices/{Switch}", $$"""{"id":"{{Gateway}}","name":"Other device"}""");
+        var (v, text) = await PathResult(h, "nas");
+        Assert.True((bool)v["hops"]![0]!["unknown"]!);
+        Assert.Null(v["hops"]![0]!["inPort"]);
+        Assert.DoesNotContain("Other device", text);
     }
 }

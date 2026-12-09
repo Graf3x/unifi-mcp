@@ -111,7 +111,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     });
 
     [McpServerTool(Name = "client_path_faq", Title = "Client network path", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("[Composite] What path a client takes: finds the client by name, IP or MAC and walks its uplinks device by device to the gateway, then names the switch and port it is plugged into (or its AP, on Wi-Fi).")]
+    [Description("[Composite] What path a client takes: finds the client by name, IP or MAC and walks its uplinks device by device to the gateway, then names the switch and port it is plugged into (or its AP, on Wi-Fi), with each reported link speed and duplex and the weakest link.")]
     [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.ClientPathUri + "\"}")]
     public Task<CallToolResult> ClientPath(
         [Description("Client name (partial match), IP address, MAC address or client UUID.")] string client,
@@ -124,18 +124,24 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         Func<ViewCaps, ViewPayload>? build = null;
         return Answer.RunAsync(async a =>
         {
+            const int maxArgument = 200;
+            if (client.Length > maxArgument || siteId?.Length > maxArgument)
+            {
+                query = new PathQuery(null, null);
+                throw new UnifiError($"The {(client.Length > maxArgument ? "client" : "siteId")} argument must be at most {maxArgument} characters.");
+            }
             var resolved = await console.FindSiteAsync(siteId, ct);
             var id = resolved.Id;
             query = query with { SiteId = id };
             var matches = await FindClientsAsync(id, client, ct, a);
             if (matches.Count != 1)
             {
-                var message = ClientMatchMessage(client, matches.Count);
+                var message = matches.Count == 0 ? ClientMatchMessage(client, 0) : $"'{client}' matches {matches.Count} clients. Pick one.";
                 build = caps =>
                 {
                     var candidates = matches.Take(caps.Candidates).Select(c => new PathCandidate(ViewText.Clip(Text(c, "name"), ViewText.Name),
                         ViewText.Clip(Ip(c), ViewText.Name), PathReading.Mac(c, "macAddress"), PathReading.Id(c))).ToList();
-                    var note = candidates.Count < matches.Count ? $"Showing {candidates.Count} of {matches.Count} clients. Ask about one IP or MAC." : null;
+                    var note = candidates.Count < matches.Count ? $"This view has {candidates.Count} of {matches.Count} matching clients. Ask about one IP or MAC." : null;
                     return new(Screen("message") with { Message = ViewText.Clip(message, ViewText.Note), Candidates = candidates, Total = matches.Count, Note = note }, note,
                         caps with { Candidates = candidates.Count });
                 };
@@ -145,7 +151,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             var c = matches[0];
             a.Line($"## Client\n{TextOrNull(c, "name")} ({TextOrNull(c, "type")}), IP {Ip(c) ?? "?"}, MAC {TextOrNull(c, "macAddress") ?? "?"}").Line();
             var next = TextOrNull(c, "uplinkDeviceId");
-            var vpn = Text(c, "type") == "VPN";
+            var vpn = Text(c, "type") is "VPN" or "TELEPORT";
             var path = new List<PathDevice>();
             string? stopped = null;
             var station = default(JsonElement);
@@ -153,7 +159,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             {
                 var note = vpn ? "VPN or Teleport connection: no path through your devices." : "The console reports no uplink device for this client.";
                 a.Line(vpn ? "This client has no uplink device (VPN or Teleport connection)." : note);
-                var endpoint = PathReading.Client(c, station, null);
+                var endpoint = PathReading.Client(c, station, null, out _);
                 build = _ => new(Screen("path") with { Client = ForPathView(endpoint), Hops = [], Note = note });
                 return;
             }
@@ -194,15 +200,26 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 next = !device.Gateway && Obj(detail, "uplink") is { } uplink ? TextOrNull(uplink, "deviceId") : null;
             }
 
-            var endpointInfo = PathReading.Client(c, station, path.FirstOrDefault());
+            var endpointInfo = PathReading.Client(c, station, path.FirstOrDefault(), out var moved);
             var hops = PathReading.Hops(path, endpointInfo.SwitchPort);
-            var weakest = PathReading.Weakest(hops.Select(h => (h.Name, h.Uplink)).Prepend((endpointInfo.Name, endpointInfo.Link)).ToList());
+            var chain = hops.Select(h => (h.Name, Link: h.Uplink)).Prepend((Name: endpointInfo.Name, Link: endpointInfo.Link)).ToList();
+            var weakest = PathReading.Weakest(chain);
+            var measured = chain.Count(x => x.Link?.HasMeasurement == true);
+            var summary = measured switch
+            {
+                0 => "No link measurements were reported.",
+                1 => "No weak link found (1 reported link).",
+                _ => $"No weak link among the {measured} reported links.",
+            };
+            const string movedNote = "The console's client record places this client on another device. Its port on this path is unknown.";
             a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP", "In port", "Link to next"],
                 hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
-                    Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? "?", h.Uplink?.Label ?? "?" })));
-            if (weakest is not null) a.Line($"**Weakest link:** {weakest.Reason}");
+                    Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? (i == 0 && endpointInfo.Connection == "wifi" ? "Wi-Fi" : "?"),
+                    h.Uplink?.Label ?? (i == hops.Count - 1 && stopped is null ? "—" : "?") })));
+            a.Line(weakest is not null ? $"**Weakest link:** {weakest.Reason}" : summary);
             const string noStation = "The console did not report the switch port for this client, only the device it uplinks through.";
-            if (station.ValueKind == JsonValueKind.Object)
+            if (moved) a.Line(movedNote);
+            else if (station.ValueKind == JsonValueKind.Object)
                 a.Line(endpointInfo.Connection == "wired"
                     ? $"**Which port:** plugged into {Text(station, "last_uplink_name")} port {endpointInfo.SwitchPort?.ToString() ?? "?"} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
                     : $"**Which port:** none, it is on Wi-Fi '{Text(station, "essid")}' via {Text(station, "last_uplink_name")} (client_diagnostics_faq shows its signal).");
@@ -222,7 +239,9 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 Client = ForPathView(endpointInfo), Hops = hops.Select(h => h with { Name = ViewText.Clip(h.Name, ViewText.Name),
                     Model = ViewText.Clip(h.Model, ViewText.Name), Type = ViewText.Clip(h.Type, ViewText.Name) }).ToList(),
                 Weakest = weakest is null ? null : weakest with { Reason = ViewText.Clip(weakest.Reason, ViewText.Note) },
-                Complete = stopped is null, Note = stopped ?? (station.ValueKind != JsonValueKind.Object ? noStation : null),
+                LinkSummary = weakest is null ? summary : null, Complete = stopped is null,
+                Note = moved && stopped is not null ? $"{stopped} {movedNote}"
+                    : stopped ?? (moved ? movedNote : station.ValueKind != JsonValueKind.Object ? noStation : null),
             }, stopped);
         }, view: caps => build?.Invoke(caps), onFatal: msg => Screen("message") with { Message = ViewText.Clip(msg, ViewText.Note) });
     }
@@ -307,9 +326,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     {
         var q = query.Trim();
         var clients = await console.GetAllAsync($"/v1/sites/{site}/clients", ct);
+        var mac = PathReading.NormalizeMac(q);
         var matches = clients.Where(c =>
             string.Equals(TextOrNull(c, "id"), q, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(TextOrNull(c, "macAddress"), q, StringComparison.OrdinalIgnoreCase)).ToList();
+            || (mac is not null && PathReading.Mac(c, "macAddress") == mac)).ToList();
         if (matches.Count == 0)
             matches = clients.Where(c => Ip(c) == q || Text(c, "name").Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
         if (matches.Count == 0) a.Line(ClientMatchMessage(query, 0));

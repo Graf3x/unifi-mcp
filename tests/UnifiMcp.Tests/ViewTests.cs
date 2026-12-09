@@ -555,7 +555,7 @@ public class ViewTests
         var d = (await h.Client.ListToolsAsync()).Single(t => t.Name == "device_diagnostics_faq").Description;
         Assert.Contains("what is connected", d);
         foreach (var t in (await h.Client.ListToolsAsync()).Where(t => t.ProtocolTool.Meta?["ui"]?["resourceUri"] is not null))
-            foreach (var word in new[] { "view", "interactive", "widget", "faceplate", "UI" }) Assert.DoesNotContain(word, t.Description);
+            Assert.DoesNotMatch(@"(?i)\b(view|interactive|widget|faceplate|UI)\b", t.Description);
     }
 
     [Fact]

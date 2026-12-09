@@ -116,7 +116,11 @@ public sealed partial class DiagnosticTools
             if (port.HasValue && selected is null) a.Line($"Port {port} is not on {d.Name}.");
             DetailText(a, d, selected);
             var mostConnected = d.Ports.Select(p => p.Connected.Count).DefaultIfEmpty().Max();
-            build = caps => new ViewPayload(Screen("device") with { Device = ForView(d, caps), Port = selected?.Index }, DeviceNarrowing(d, caps, mostConnected),
+            build = caps => new ViewPayload(Screen("device") with
+            {
+                Device = ForView(d, caps), Port = selected?.Index,
+                PortSpeedLabel = selected?.SpeedMbps is { } speed ? DeviceReading.SpeedLabel(speed) : null,
+            }, DeviceNarrowing(d, caps, mostConnected),
                 caps with { ConnectedPerPort = Math.Min(mostConnected, caps.ConnectedPerPort) });
         }, view: caps => build?.Invoke(caps), onFatal: message => Screen("message") with { Message = ViewText.Clip(message, ViewText.Note) });
     }

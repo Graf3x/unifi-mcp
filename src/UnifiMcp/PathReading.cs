@@ -15,9 +15,15 @@ internal sealed record PathDevice(JsonElement Detail, JsonElement Listed, JsonEl
 
 internal static partial class PathReading
 {
-    [GeneratedRegex(@"\A[0-9a-fA-F]{2}([:-][0-9a-fA-F]{2}){5}\z")]
+    [GeneratedRegex(@"\A[0-9a-fA-F]{2}(?:([:-][0-9a-fA-F]{2}){5}|[0-9a-fA-F]{10})\z")]
     private static partial Regex MacPattern();
-    internal static string? Mac(JsonElement e, string field) => TextOrNull(e, field) is { } s && MacPattern().IsMatch(s) ? s : null;
+    internal static string? Mac(JsonElement e, string field) => NormalizeMac(TextOrNull(e, field));
+    internal static string? NormalizeMac(string? value)
+    {
+        if (value is null || !MacPattern().IsMatch(value)) return null;
+        var hex = value.Replace(":", "").Replace("-", "").ToLowerInvariant();
+        return string.Join(":", Enumerable.Range(0, 6).Select(i => hex.Substring(i * 2, 2)));
+    }
     internal static string? Id(JsonElement e) => Guid.TryParseExact(TextOrNull(e, "id"), "D", out var id) ? id.ToString() : null;
     private static int? Port(JsonElement e, string field) =>
         int.TryParse(Text(e, field), out var p) && p > 0 ? p : null;
@@ -74,19 +80,19 @@ internal static partial class PathReading
         return hops;
     }
 
-    public static PathClient Client(JsonElement c, JsonElement sta, PathDevice? first)
+    public static PathClient Client(JsonElement c, JsonElement sta, PathDevice? first, out bool moved)
     {
-        string connection = Text(c, "type") switch { "VPN" => "vpn", "WIRED" => "wired", "WIRELESS" => "wifi", _ => "unknown" };
+        string connection = Text(c, "type") switch { "VPN" or "TELEPORT" => "vpn", "WIRED" => "wired", "WIRELESS" => "wifi", _ => "unknown" };
         if (connection != "vpn")
             connection = Text(c, "uplinkDeviceId").Length == 0 ? "unknown"
                 : Text(sta, "is_wired") switch { "true" => "wired", "false" => "wifi", _ => connection };
-        var port = connection == "wired" ? Port(sta, "sw_port") : null;
+        // The station and official path can be snapshots of different attachments.
+        moved = connection == "wired" && first?.Mac is { } mac && Text(sta, "sw_mac").Length > 0 &&
+            !(Mac(sta, "sw_mac") is { } stationSwitch && DeviceReading.SameMac(stationSwitch, mac));
+        var port = connection == "wired" && !moved ? Port(sta, "sw_port") : null;
         LinkEvidence? link = null;
-        if (connection == "wired" && sta.ValueKind == JsonValueKind.Object)
+        if (connection == "wired" && !moved && sta.ValueKind == JsonValueKind.Object)
         {
-            // A station may have moved between reads. Do not attribute a different switch's port to this path.
-            if (first?.Mac is { } mac && Text(sta, "sw_mac").Length > 0 &&
-                !(Mac(sta, "sw_mac") is { } stationSwitch && DeviceReading.SameMac(stationSwitch, mac))) port = null;
             var physical = first is null ? null : PortLink(first, port);
             var stationSpeed = Long(sta, "wired_rate_mbps") is > 0 and var rate ? rate : (long?)null;
             // The station and device lists are separate snapshots. A different negotiated rate cannot explain
@@ -103,10 +109,14 @@ internal static partial class PathReading
     public static Weakest? Weakest(IReadOnlyList<(string Name, LinkEvidence? Link)> chain)
     {
         var first = chain.Select((endpoint, index) => (endpoint.Link, Index: index))
-            .Where(x => x.Link?.Flags.Count > 0).OrderBy(x => x.Link!.SpeedMbps is null).ThenBy(x => x.Link!.SpeedMbps).FirstOrDefault();
+            .Where(x => x.Link?.Flags.Count > 0).OrderByDescending(x => x.Link!.Flags.Any(f =>
+                f is DeviceReading.WeakSignal or DeviceReading.HalfDuplex or DeviceReading.SlowLink))
+            .ThenBy(x => x.Link!.SpeedMbps is null).ThenBy(x => x.Link!.SpeedMbps).FirstOrDefault();
         if (first.Link is not { } link) return null;
         var ends = first.Index + 1 < chain.Count ? $" between {chain[first.Index].Name} and {chain[first.Index + 1].Name}" : "";
-        var reason = $"{(link.Wireless ? "Signal" : "Linked at")} {link.Label}{ends} ({string.Join(", ", link.Flags)}).";
-        return new(first.Index, reason, link.Flags.All(f => f == DeviceReading.SlowLink) ? "slow" : "fault");
+        var flags = link.Flags.Where(f => f != DeviceReading.HalfDuplex || link.SpeedMbps is null || link.FullDuplex != false).ToArray();
+        var qualification = flags.Length == 0 ? "" : $" ({string.Join(", ", flags)})";
+        var reading = link.Wireless ? $"Signal {link.Label}" : link.SpeedMbps.HasValue ? $"Linked at {link.Label}" : "Link flagged";
+        return new(first.Index, $"{reading}{ends}{qualification}.", link.Look!);
     }
 }

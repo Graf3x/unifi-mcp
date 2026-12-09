@@ -1221,49 +1221,6 @@
     t.equal(grounds(t), [CLEAR, CLEAR], what + ": html and body are both transparent");
     t.equal(ink(t.doc().body), HOST_TEXT[t.theme], what + ": the text follows the host");
   }
-  /* One pixel of a node as the eye gets it, as [r, g, b], worked out on a canvas: the ground, then every element from
-     <html> down to the node painted over it, each with its own opacity applied to itself and to all that is inside it
-     (as a browser composites it: a group, then the group at that opacity), and last, when withInk, the node's text
-     colour. So text dimmed by an opacity on itself or on anything around it is measured as dim as it shows. A colour
-     the canvas cannot read paints nothing. */
-  function pixel(node, ground, withInk) {
-    var chain = [];
-    for (var n = node; n && n.nodeType === 1; n = n.parentNode) chain.unshift(n);
-    function dot() { var canvas = document.createElement("canvas"); canvas.width = canvas.height = 1; return canvas; }
-    function fill(canvas, colour) {
-      var c = canvas.getContext("2d");
-      c.fillStyle = "rgba(0, 0, 0, 0)";
-      c.fillStyle = colour;
-      c.fillRect(0, 0, 1, 1);
-    }
-    function group(i) { // chain[i] and what is inside it, on nothing
-      var canvas = dot();
-      fill(canvas, bg(chain[i]));
-      if (i + 1 < chain.length) layer(canvas, i + 1);
-      else if (withInk) fill(canvas, ink(node));
-      return canvas;
-    }
-    function layer(onto, i) {
-      var c = onto.getContext("2d");
-      c.globalAlpha = Number(getComputedStyle(chain[i]).opacity);
-      c.drawImage(group(i), 0, 0);
-      c.globalAlpha = 1;
-    }
-    var base = dot();
-    fill(base, ground);
-    layer(base, 0);
-    return Array.prototype.slice.call(base.getContext("2d").getImageData(0, 0, 1, 1).data, 0, 3);
-  }
-  function luminance(rgb) {
-    var l = rgb.map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
-    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
-  }
-  /* The WCAG contrast of a node's text against everything painted behind it, down to the ground the host says it has. */
-  function contrast(node, ground) {
-    var a = luminance(pixel(node, ground, false)), b = luminance(pixel(node, ground, true));
-    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-  }
-
   S.scenario("H16 host colours: html and body transparent, text and surfaces from the host, port colours ours, nothing hostile applied, nothing loaded", { sample: "core", flags: caps({ hostcolours: true }) }, function (t) {
     var root = html(t), body = t.doc().body;
     hosts(t, "on mount");
@@ -1316,7 +1273,7 @@
       var nodes = t.$$(selector);
       t.check(nodes.length > 0, selector + " is on screen");
       nodes.slice(0, 3).forEach(function (node) {
-        var ratio = contrast(node, ground);
+        var ratio = S.contrast(node, ground);
         t.check(ratio >= 4.5, selector + " has contrast " + ratio.toFixed(2) + " on " + ground + " (" + ink(node) + ")");
       });
     });
@@ -1453,7 +1410,7 @@
           var value = given(row)[name];
           t.equal(html(t).style.getPropertyValue(name).toLowerCase(), value === undefined || row[2] ? "" : value.trim().toLowerCase(), row[0] + ": " + name + (row[2] ? " is not written" : " as a variable"));
         });
-        t.check(contrast(t.$("h1"), "#FFFFFF") >= 4.5 && contrast(t.$(".bar .muted"), "#000000") >= 4.5, row[0] + ": readable on its own ground whatever is behind the frame");
+        t.check(S.contrast(t.$("h1"), "#FFFFFF") >= 4.5 && S.contrast(t.$(".bar .muted"), "#000000") >= 4.5, row[0] + ": readable on its own ground whatever is behind the frame");
       });
     });
     return chain;

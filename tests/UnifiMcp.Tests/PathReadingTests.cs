@@ -33,7 +33,7 @@ public class PathReadingTests
     public void Weakest_ranks_only_flags_then_known_speed_then_lowest_speed_then_nearest_client()
     {
         var slow = Wired("""{"up":true,"speed":100,"full_duplex":false}""");
-        var fast = Wired("""{"up":true,"speed":2500,"rx_errors":1}""");
+        var fast = Wired("""{"up":true,"speed":2500,"full_duplex":false,"rx_errors":1}""");
         var wifi = PathReading.Wireless(-79);
         var clean = Wired("""{"up":true,"speed":10,"full_duplex":true}""", 100);
         Assert.Null(PathReading.Weakest([("Client", clean), ("Switch", null)]));
@@ -42,5 +42,35 @@ public class PathReadingTests
         Assert.Equal(2, weakest.Link);
         Assert.Contains("First", weakest.Reason);
         Assert.Contains("Second", weakest.Reason);
+    }
+
+    [Fact]
+    public void Half_duplex_without_a_reported_speed_still_explains_the_flag()
+    {
+        var link = Wired("""{"up":true,"full_duplex":false}""");
+        var weakest = PathReading.Weakest([("Client", link), ("Switch", null)])!;
+        Assert.Contains("half duplex", weakest.Reason);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void Nonfinite_signal_is_missing(double signal) => Assert.Null(PathReading.Wireless(signal).SignalDbm);
+
+    [Fact]
+    public void Weak_signal_outranks_errors_since_boot_and_labels_are_invariant()
+    {
+        var saved = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+            var wifi = PathReading.Wireless(-88.5);
+            var trunk = Wired("""{"up":true,"speed":10000,"rx_errors":1}""");
+            Assert.Equal("-88.5 dBm", wifi.Label);
+            Assert.Equal("10 GbE", trunk.Label);
+            Assert.Equal(0, PathReading.Weakest([("Client", wifi), ("AP", trunk), ("Gateway", null)])!.Link);
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = saved; }
     }
 }

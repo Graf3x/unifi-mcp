@@ -7,7 +7,7 @@ namespace UnifiMcp;
 /// <summary>One answer for the view. <c>View</c> is <c>devices</c>, <c>device</c> or <c>message</c>.</summary>
 internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, long Seq, DiagnosticsQuery Query, IReadOnlyList<DeviceTile>? Devices = null,
     DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null,
-    int? Total = null, string? Note = null, int? Port = null);
+    int? Total = null, string? Note = null, int? Port = null, string? PortSpeedLabel = null);
 
 /// <summary><c>Online</c> as on <see cref="DeviceDetail"/>. <c>UpdateTo</c> is the version an update brings, <see cref="DeviceReading.UnknownVersion"/> when the console does not say, null without one.</summary>
 internal sealed record DeviceTile(string Name, string Mac, string Model, string Type, string State, bool Online, long? UptimeSeconds, double? CpuPct,

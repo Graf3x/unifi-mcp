@@ -44,8 +44,52 @@
   var section = document.getElementById("selftest");
   section.hidden = false;
 
+  /* One pixel of a node as the eye gets it, as [r, g, b], worked out on a canvas: the ground, then every element from
+     <html> down to the node painted over it, each with its own opacity applied to itself and to all that is inside it
+     (as a browser composites it: a group, then the group at that opacity), and last, when withInk, the node's text
+     colour. So text dimmed by an opacity on itself or on anything around it is measured as dim as it shows. A colour
+     the canvas cannot read paints nothing. */
+  function pixel(node, ground, withInk) {
+    var chain = [];
+    for (var n = node; n && n.nodeType === 1; n = n.parentNode) chain.unshift(n);
+    function dot() { var canvas = document.createElement("canvas"); canvas.width = canvas.height = 1; return canvas; }
+    function fill(canvas, colour) {
+      var c = canvas.getContext("2d");
+      c.fillStyle = "rgba(0, 0, 0, 0)";
+      c.fillStyle = colour;
+      c.fillRect(0, 0, 1, 1);
+    }
+    function group(i) { // chain[i] and what is inside it, on nothing
+      var canvas = dot();
+      fill(canvas, getComputedStyle(chain[i]).backgroundColor);
+      if (i + 1 < chain.length) layer(canvas, i + 1);
+      else if (withInk) fill(canvas, getComputedStyle(node).color);
+      return canvas;
+    }
+    function layer(onto, i) {
+      var c = onto.getContext("2d");
+      c.globalAlpha = Number(getComputedStyle(chain[i]).opacity);
+      c.drawImage(group(i), 0, 0);
+      c.globalAlpha = 1;
+    }
+    var base = dot();
+    fill(base, ground);
+    layer(base, 0);
+    return Array.prototype.slice.call(base.getContext("2d").getImageData(0, 0, 1, 1).data, 0, 3);
+  }
+  function luminance(rgb) {
+    var l = rgb.map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2];
+  }
+  /* The WCAG contrast of a node's text against everything painted behind it, down to the ground the host says it has. */
+  function contrast(node, ground) {
+    var a = luminance(pixel(node, ground, false)), b = luminance(pixel(node, ground, true));
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
   var scenarios = [], reals = [], manual = [], tables = [];
   window.SelfTest = {
+    contrast: contrast,
     /* A scripted check. options: { sample, width, flags, hostName, context, clock, patch, coarse, start, trusted }; start(t) says when the
        view is ready for fn (by default: the host's result is drawn). fn(t) returns a promise and calls t.check /
        t.equal. */
