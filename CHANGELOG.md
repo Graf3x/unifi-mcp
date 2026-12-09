@@ -5,6 +5,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an
+  interactive view.
+
 ## 0.14.0
 
 ### Added

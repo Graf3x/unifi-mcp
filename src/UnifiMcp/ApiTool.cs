@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -23,6 +24,9 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
             IdempotentHint = op.Method == HttpMethod.Get || op.Method == HttpMethod.Put || op.Method == HttpMethod.Delete,
             OpenWorldHint = false,
         },
+        // A write is for the model only: a conforming MCP Apps host refuses an interactive view's call to it. Reads keep
+        // the default visibility, model and app, which the views need for their own calls.
+        Meta = op.IsWrite ? new JsonObject { ["ui"] = new JsonObject { ["visibility"] = new JsonArray("model") } } : null,
     };
 
     public override IReadOnlyList<object> Metadata { get; } = [];

@@ -18,11 +18,31 @@ public class ViewTests
         await using var h = await Harness.StartAsync(writes: writes);
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         Assert.Equal(writes ? 47 : 15, tools.Count);
-        var withView = tools.Where(t => t.Meta?["ui"] is not null).ToList();
+        var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
         Assert.Equal("device_diagnostics_faq", Assert.Single(withView).Name);
         Assert.Equal(Uri, withView[0].Meta!["ui"]!["resourceUri"]!.GetValue<string>());
         Assert.Null(withView[0].Meta!["ui/resourceUri"]);
         Assert.Null(withView[0].OutputSchema);
+    }
+
+    // A conforming host refuses a view's tools/call to a tool whose visibility lacks "app" (MCP Apps, "Visibility"), so
+    // no view can reach a write. Read tools keep the default, ["model","app"], which the views need for their own calls.
+    [Fact]
+    public async Task Write_tools_are_for_the_model_only()
+    {
+        await using var h = await Harness.StartAsync(writes: true);
+        var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
+        var writes = tools.Where(t => t.Annotations?.DestructiveHint == true).ToList();
+        Assert.Equal(32, writes.Count);
+        foreach (var t in writes)
+        {
+            var ui = t.Meta?["ui"];
+            Assert.True(ui is not null, $"{t.Name} has no _meta.ui");
+            Assert.Equal("[\"model\"]", ui!["visibility"]?.ToJsonString());
+            Assert.Null(ui["resourceUri"]);
+        }
+        foreach (var t in tools.Except(writes))
+            Assert.True(t.Meta?["ui"]?["visibility"] is null, $"{t.Name} is read-only but has a visibility");
     }
 
     [Fact]
