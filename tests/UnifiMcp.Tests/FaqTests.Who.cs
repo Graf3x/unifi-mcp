@@ -45,6 +45,7 @@ public partial class FaqTests
         Assert.Null(v["network"]);
         Assert.Equal(3, (int)v["total"]!);
         Assert.Equal(2, (int)v["networkTotal"]!);
+        Assert.Null(v["partial"]); // the whole list was read
         Same("""
             [{"name":"Main","vlan":1,"subnets":"192.168.1.1/24","known":true,"count":1},
              {"name":"IoT","vlan":20,"subnets":"10.20.0.1/24","known":true,"count":1}]
@@ -225,6 +226,58 @@ public partial class FaqTests
         Assert.Equal(narrow, Notes(v)[0]);
         Assert.StartsWith(narrow, text);
         Assert.Contains(client, text);
+    }
+
+    // Ten rows whose names are between 17 and 32 characters look the same cut to 64 or to 32, but not to 16: an attempt
+    // that changes nothing must not end the shrink loop while it can still cut the names. Here the text, dense with
+    // accents that swell sixfold on the wire, leaves about 10,500 characters; ten rows with 30-character names (and each
+    // network's 18 additional subnets) need about 12,000, and with 16-character names about 8,000.
+    [Fact]
+    public async Task Who_view_keeps_a_table_for_2000_clients_whose_names_fit_32_characters()
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite();
+        var nets = Enumerable.Range(0, 10).Select(i => $"eeeeeeee-0000-0000-0002-{i:D12}").ToList();
+        string Net(int i) => ($"Net {i} " + new string('é', 25)).PadRight(31, 'n'); // 31 characters
+        h.Unifi.Route("GET", $"{Site}/networks", FakeUnifi.Page([.. nets.Select((id, i) => $$"""{"id":"{{id}}","name":"{{Net(i)}}","vlanId":{{100 + i}} }""")]));
+        for (var i = 0; i < nets.Count; i++)
+            h.Unifi.Route("GET", $"{Site}/networks/{nets[i]}", $$"""{"ipv4Configuration":{"hostIpAddress":"10.{{i}}.0.1","prefixLength":16,"additionalHostIpSubnets":[{{string.Join(",", Enumerable.Range(0, 18).Select(k => $"\"172.{16 + i}.{k}.1/24\""))}}]} }""");
+        var device = ("Switch " + new string('ü', 19)).PadRight(30, 's'); // 30 characters
+        h.Unifi.Route("GET", $"{Site}/devices", FakeUnifi.Page($$"""{"id":"{{Switch}}","name":"{{device}}","macAddress":"00:00:00:00:00:02"}"""));
+        string Client(int n) => $$"""{"name":"{{($"p{n:D4} " + new string('é', 19)).PadRight(30, 'x')}}","type":"WIRED","ipAddress":"10.{{n % 10}}.{{n / 250}}.{{n % 250 + 2}}","macAddress":"aa:bb:cc:00:{{n / 256:x2}}:{{n % 256:x2}}","uplinkDeviceId":"{{Switch}}"}""";
+        for (var page = 0; page < 10; page++)
+            h.Unifi.Route("GET", $"{Site}/clients?offset={page * 200}&limit=200",
+                $$"""{"offset":{{page * 200}},"limit":200,"count":200,"totalCount":2000,"data":[{{string.Join(",", Enumerable.Range(page * 200, 200).Select(Client))}}]}""");
+        var (v, text, _) = await WhoResult(h);
+        Assert.Equal("clients", (string?)v["view"]); // a usable table, not the fallback message
+        Assert.Equal(2000, (int)v["total"]!);
+        var rows = v["clients"]!.AsArray();
+        Assert.InRange(rows.Count, 10, 299);
+        Assert.Equal(10, v["networks"]!.AsArray().Count);
+        Assert.StartsWith($"This view has {rows.Count} of 2000 clients.", text);
+        Assert.DoesNotContain("too large to send", text);
+    }
+
+    // The clients list is read up to this server's limit; past it, every count the view gives is a lower bound, and it
+    // says so (the text already does).
+    [Fact]
+    public async Task Who_view_marks_its_counts_as_lower_bounds_when_the_client_list_was_cut()
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        string Client(int n) => $$"""{"name":"h{{n}}","type":"WIRED","ipAddress":"192.168.1.{{n % 250 + 2}}","macAddress":"aa:bb:cc:00:{{n / 256:x2}}:{{n % 256:x2}}","uplinkDeviceId":"{{Switch}}"}""";
+        for (var page = 0; page < 26; page++)
+            h.Unifi.Route("GET", $"{Site}/clients?offset={page * 200}&limit=200",
+                $$"""{"offset":{{page * 200}},"limit":200,"count":{{Math.Min(200, 5001 - page * 200)}},"totalCount":5001,"data":[{{string.Join(",", Enumerable.Range(page * 200, Math.Min(200, 5001 - page * 200)).Select(Client))}}]}""");
+        var (v, text, _) = await WhoResult(h);
+        Assert.Equal("clients", (string?)v["view"]);
+        Assert.True((bool?)v["partial"]);
+        Assert.Equal(5000, (int)v["total"]!);
+        Assert.StartsWith("**Partial answer:** Only the first 5000 of 5001 items of GET", text);
+        var notes = Notes(v);
+        Assert.Equal("Only the first 5000 clients were read (this server reads at most 5000 per list), so every count here is a lower bound.", notes[0]);
+        Assert.StartsWith("This view has ", notes[1]);
+        Assert.EndsWith(" of the 5000 clients read. Ask for one network to see the rest.", notes[1]);
     }
 
     [Fact]

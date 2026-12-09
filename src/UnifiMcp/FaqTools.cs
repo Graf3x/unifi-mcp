@@ -85,12 +85,13 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             void Say(string message) => build = _ => new(Screen("message") with { Message = ViewText.Clip(message, ViewText.Note) });
             // What the answer needs comes first, within the answer's budget: the clients, then only the networks asked for,
             // and the device names (which only label the table) last.
-            var clients = await a.Step("Connected clients", () => console.GetAllAsync($"/v1/sites/{id}/clients", ct));
-            if (clients is null)
+            var list = await a.Step("Connected clients", () => console.GetListAsync($"/v1/sites/{id}/clients", ct));
+            if (list is null)
             {
                 Say("The connected clients could not be read, so there is no list to show.");
                 return;
             }
+            var clients = list.Items;
             var nets = await NetworksAsync(a, id, ct, (name, vlan) =>
                 network is null || name.Contains(network, StringComparison.OrdinalIgnoreCase) || vlan.ToString() == network.Trim());
             var devices = await a.Step("Devices", () => DevicesAsync(id, ct));
@@ -143,6 +144,12 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             // could not show, then the subnets that could not be read.
             var notes = new List<string>();
             var screen = Screen("clients");
+            // A list cut at this server's limit leaves every count a lower bound: the view says so first, and marks them.
+            if (!list.Complete)
+            {
+                notes.Add($"Only the first {clients.Count} clients were read (this server reads at most {UnifiClient.MaxItems} per list), so every count here is a lower bound.");
+                screen = screen with { Partial = true };
+            }
             var unmatched = network is null ? homes.Where(c => c.Home is null).Select(c => c.Row).ToList() : [];
             if (unmatched.Count > 0)
             {

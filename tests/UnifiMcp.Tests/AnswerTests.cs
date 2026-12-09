@@ -40,13 +40,17 @@ public class AnswerTests
     [Fact]
     public async Task A_view_that_cannot_shrink_falls_back_to_the_message()
     {
-        var capsTried = new List<int>();
+        var capsTried = new List<ViewCaps>();
         var r = await Answer.RunAsync(_ => Task.CompletedTask, view: caps =>
         {
-            capsTried.Add(caps.DeviceTiles);
+            capsTried.Add(caps);
             return new ViewPayload(new SampleView("devices", Detail: new string('x', 100_000)));
         }, onFatal: why => new SampleView("message", Message: why));
-        Assert.Equal([150, 75], capsTried); // the rebuilt payload is identical
+        // A rebuilt payload identical to the last does not end the loop, since a smaller attempt still to come may
+        // differ (P6a review): the caps go down to where they stop shrinking, each tried once.
+        Assert.Equal([150, 75, 37, 18, 10], capsTried.Select(c => c.DeviceTiles).Distinct());
+        Assert.Equal(capsTried.Count, capsTried.Distinct().Count());
+        Assert.Equal(capsTried[^1], capsTried[^1].Halved());
         Assert.Equal("message", (string?)r.Meta![ViewResources.ViewMetaKey]!["view"]);
         Assert.InRange(WireLength(r), 1, 120_000);
     }

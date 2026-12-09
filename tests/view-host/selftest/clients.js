@@ -62,14 +62,20 @@
     t.equal(t.$$("th").map(function (th) { return th.getAttribute("scope"); }).join(), "col,col,col,col,col,col", "column headers");
     var collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
     var expected = [];
+    function who(list) { return list.map(function (c) { return c.name; }); }
     for (var i = 0; i < COLUMNS.length; i++) {
       var label = COLUMNS[i][0], key = COLUMNS[i][1];
       var have = sample.filter(function (c) { return c[key]; });
-      var ascending = have.slice().sort(function (a, b) {
+      var order = function (a, b) {
         if (key !== "mac") return collator.compare(a[key], b[key]);
         var x = a.mac.toLowerCase(), y = b.mac.toLowerCase();
         return x < y ? -1 : x > y ? 1 : 0;
-      }).map(function (c) { return key === "network" ? c.network + " (VLAN " + c.vlan + ")" : c[key]; });
+      };
+      // Which client is where, not only the values: equal values keep the answer's order in both directions (a stable
+      // sort), and the clients with no value follow in the answer's order too.
+      var up = have.slice().sort(order), down = have.slice().sort(function (a, b) { return order(b, a); });
+      var missing = sample.filter(function (c) { return !c[key]; });
+      var ascending = up.map(function (c) { return key === "network" ? c.network + " (VLAN " + c.vlan + ")" : c[key]; });
       var rest = new Array(sample.length - have.length).fill(key === "network" ? "No matching network" : "");
       var button = sortButton(t, label);
       button.focus();
@@ -78,6 +84,7 @@
       var got = i === 0 ? names(t) : column(t, i);
       t.equal(got.slice(0, have.length), ascending, label + " ascending");
       t.equal(got.slice(have.length), rest, label + " ascending: missing values last");
+      t.equal(names(t), who(up.concat(missing)), label + " ascending: ties and missing values in the answer's order");
       t.check(t.doc().activeElement === sortButton(t, label), label + ": the header keeps focus");
       t.equal(sortButton(t, label).textContent, label + " ▲", label + ": the arrow");
       t.tap(sortButton(t, label));
@@ -85,6 +92,7 @@
       got = i === 0 ? names(t) : column(t, i);
       t.equal(got.slice(0, have.length), ascending.slice().reverse(), label + " descending");
       t.equal(got.slice(have.length), rest, label + " descending: missing values still last");
+      t.equal(names(t), who(down.concat(missing)), label + " descending: ties and missing values still in the answer's order");
       expected.push(context("44 of 44 clients, sorted by " + WORD[key] + " ascending"), context("44 of 44 clients, sorted by " + WORD[key] + " descending"));
     }
     // The sample is built so that the order matters: 192.168.1.5 before 192.168.1.12, "Desk 2" before "Desk 10", and
@@ -133,8 +141,13 @@
 
     t.equal(t.$$("button.chip").map(text), ["Main · VLAN 1 · 18", "IoT · VLAN 20 · 14", "Guest · VLAN 30 · 8", "No matching network · 4"], "a chip per network, and one for the clients in none");
     t.equal(t.$$("span.chip").map(text), ["Lab · VLAN 40 · subnet unknown"], "a network with no rows is no filter");
+    // The count is a live region that stays on the page, so a screen reader hears each new count: one that came new
+    // with each redraw would be read as nothing.
+    var live = t.$(".count");
+    t.equal([live.getAttribute("role"), t.$$("[role=status]").filter(function (n) { return n.classList.contains("count"); }).length], ["status", 1], "the count is one status region");
     chip(t, "IoT").focus();
     t.tap(chip(t, "IoT"));
+    t.check(t.$(".count") === live && live.isConnected && live.textContent === "Showing 14 of 44 clients", "a chip changes the count in the same region: " + t.text(".count"));
     t.equal(column(t, 4), new Array(14).fill("IoT (VLAN 20)"), "one network");
     t.equal(t.$$("button.chip").map(function (b) { return b.getAttribute("aria-pressed"); }), ["false", "true", "false", "false"], "pressed");
     t.check(t.doc().activeElement === chip(t, "IoT"), "the chip keeps focus");
@@ -148,11 +161,12 @@
     t.equal(column(t, 4), new Array(4).fill("No matching network"), "named as the server names them");
     t.tap(chip(t, "No matching network"));
     t.equal(rows(t).length, 44, "pressed again, the chip lets go");
+    t.check(t.$(".count") === live, "and the count's region is still the one");
     await t.until(function () { return contexts(t).length === 8; }, "a context per change");
     t.equal(contexts(t).slice(1), [
       context("44 of 44 clients"), context("14 of 44 clients, network VLAN 20"), context("8 of 44 clients, network VLAN 30"),
       context("1 of 44 clients, network VLAN 30, filtered by text"), context("8 of 44 clients, network VLAN 30"),
-      context("4 of 44 clients, clients in no network"), context("44 of 44 clients"),
+      context("4 of 44 clients, clients without a matched network"), context("44 of 44 clients"),
     ], "the VLAN number and counts, never a name");
     var payload = JSON.stringify(sent(t)).toLowerCase();
     ["sensor", "phone", "hall", "guest", "iot", "10.30", "cc:00", "wireless"].forEach(function (s) { t.check(payload.indexOf(s) < 0, "never sent: " + s); });
@@ -597,7 +611,13 @@
       t.check(row.width >= 250 && cells.every(function (c, n) { return n === 0 || c.top >= cells[n - 1].bottom - 1; }) && cells.every(function (c) { return c.width >= row.width - 1; }),
         "a client's values are stacked, each the width of the row (" + Math.round(row.width) + "): " + cells.map(function (c) { return Math.round(c.top) + "/" + Math.round(c.width); }).join(" "));
       t.equal([style(t, t.$("table")).display, style(t, rows(t)[0]).display], ["block", "block"], "blocks, not a squeezed table");
-      t.equal(style(t, named(t, "Laptop VPN") ? named(t, "Laptop VPN").children[2] : rows(t)[40].children[2]).display, "none", "an empty value takes no line");
+      // An empty value takes no line, but stays a cell: hidden (display: none) it would leave the accessibility tree,
+      // and the row's later cells would be read under the wrong column headers.
+      var vpn = named(t, "Laptop VPN") || rows(t)[40], empty = vpn.children[2];
+      t.check(empty.offsetHeight === 0 && empty.textContent === "" && style(t, empty, "::before").content === "none", "an empty value takes no line: " + empty.offsetHeight);
+      t.check(rows(t).every(function (r) {
+        return r.children.length === 6 && Array.prototype.every.call(r.children, function (c) { return style(t, c).display !== "none" && style(t, c).visibility === "visible"; });
+      }), "every row keeps its six cells in the accessibility tree");
       t.check(tall(t), "touch targets");
       t.equal(style(t, t.$("thead")).position, "sticky", "the sort buttons stay in sight");
       t.tap(sortButton(t, "IP"));
@@ -659,6 +679,135 @@
     var own = t.theme === "dark" ? "#0F1318" : "#F6F8FA";
     ["h1", ".stamp", ".count", ".note", "td", "th button", "button.pick", "button.chip[aria-pressed=true]", "span.chip"].forEach(function (selector) {
       t.check(S.contrast(t.$(selector), own) >= 4.5, selector + " is readable on the page's ground: " + S.contrast(t.$(selector), own).toFixed(2));
+    });
+  });
+
+  /* A host may give a see-through ground (the bridge takes any colour for it): the sticky header then stands on the
+     page's own ground, with the page's own text and controls, or the rows would show through it as they pass under. */
+  S.scenario("A see-through host ground gives the sticky header the page's own opaque band", colours, async function (t) {
+    await open(t, 900, 620);
+    var html = t.doc().documentElement;
+    t.host.contextChanged({ styles: { variables: Object.assign({}, ViewHost.HOST_COLOURS, { "--color-background-primary": "transparent", "--color-background-secondary": "rgba(0, 0, 0, 0)" }) } });
+    await t.until(function () { return html.dataset.hostColours === "1" && style(t, t.$("th")).backgroundColor !== "rgba(0, 0, 0, 0)"; }, "the palette taken, and a header ground");
+    await t.sleep(60);
+    var own = t.theme === "dark" ? "rgb(15, 19, 24)" : "rgb(246, 248, 250)";
+    t.equal([style(t, t.$("thead")).backgroundColor, style(t, t.$("th")).backgroundColor], [own, own], "the header band is the page's own ground, opaque");
+    t.equal(style(t, t.$("th button")).backgroundColor, t.theme === "dark" ? "rgb(23, 28, 35)" : "rgb(255, 255, 255)", "and so are its sort buttons");
+    t.equal(style(t, t.$("th button")).color, t.theme === "dark" ? "rgb(230, 234, 240)" : "rgb(27, 36, 48)", "with the page's own text on them");
+    t.equal(style(t, t.doc().body).backgroundColor, "rgba(0, 0, 0, 0)", "the page itself still paints no ground");
+    var ground = t.theme === "dark" ? "#262624" : "#ffffff";
+    ["th button", "th"].forEach(function (selector) {
+      t.check(S.contrast(t.$(selector), ground) >= 4.5, selector + " is readable on its band: " + S.contrast(t.$(selector), ground).toFixed(2));
+    });
+    var table = t.$(".tablebox");
+    table.scrollTop = 400;
+    await t.sleep(60);
+    var th = t.$("th"), under = rows(t).filter(function (r) { var b = r.getBoundingClientRect(); return b.top < th.getBoundingClientRect().bottom && b.bottom > th.getBoundingClientRect().top; });
+    t.check(under.length > 0 && style(t, th).backgroundColor === own, "a row passing under the header is covered by an opaque band");
+    // An opaque host ground again: the header takes it.
+    t.host.contextChanged({ styles: { variables: ViewHost.HOST_COLOURS } });
+    await t.until(function () { return style(t, t.$("th")).backgroundColor !== own; }, "the host's ground again");
+    t.check(style(t, t.$("th button")).color !== (t.theme === "dark" ? "rgb(230, 234, 240)" : "rgb(27, 36, 48)"), "and the host's text");
+    t.equal(sent(t).length, 0, "nothing sent");
+  });
+
+  /* The browser commits a text box's edit (a change event, trusted) when the box leaves the page with text the user
+     typed in it. So a redraw and a new answer keep the box mounted (a new answer clears its text), a box that does
+     leave commits nothing, and nothing goes out until the user's next deliberate act. Text typed by execCommand comes
+     with the browser's own input events, but in a scripted run Chromium sends no commit for it on removal: the
+     real-input scenario below is the one that shows the commit itself. */
+  S.scenario("Typed text in the box commits nothing on a redraw, a new answer or leaving full screen", wide("all"), async function (t) {
+    await open(t, 900, 620);
+    var input = box(t);
+    t.frame.focus(); // the frame's document has the system focus, as it does once the user clicks in it
+    input.focus();
+    t.check(t.doc().hasFocus() && t.doc().execCommand("insertText", false, "sensor"), "typed, in a document that has the focus");
+    t.equal(rows(t).length, 14, "the typing filters");
+    t.host.themeChanged(t.other);
+    await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "a redraw");
+    await t.sleep(80);
+    t.check(box(t) === input && input.isConnected && t.doc().activeElement === input && input.value === "sensor", "the same box, with its text and focus");
+    t.equal(sent(t).length, 0, "a redraw commits nothing");
+    t.host.sendResult("second-site");
+    await t.until(function () { return box(t) && box(t).value === "" && rows(t).length === 44; }, "the new answer");
+    await t.sleep(80);
+    t.equal(sent(t).length, 0, "a new answer sends nothing, not the old count under the new site");
+    t.check(box(t) === input && input.isConnected && t.doc().activeElement === input, "the same box, never taken off the page, keeps its focus");
+    t.doc().activeElement.blur();
+    await t.sleep(60);
+    t.equal(sent(t).length, 0, "leaving the cleared box commits nothing");
+    box(t).focus();
+    t.doc().execCommand("insertText", false, "desk");
+    t.host.display("inline");
+    await t.until(function () { return !t.$("table"); }, "the summary");
+    await t.sleep(80);
+    t.equal(sent(t).length, 0, "nor does a box that leaves the page");
+    t.settings.full = { width: 900, height: 620 };
+    t.host.display("fullscreen");
+    await t.until(function () { return t.$("table"); }, "full screen again");
+    t.tap(sortButton(t, "Name"));
+    await t.until(function () { return contexts(t).length === 1; }, "the next deliberate act");
+    t.equal(contexts(t), ["The user is looking at the client table: " + rows(t).length + " of 44 clients" + (box(t).value.trim() ? ", filtered by text" : "") +
+      ", sorted by name ascending, on site " + t.sample.results["second-site"].siteId + "."], "which speaks of the answer shown");
+  });
+
+  /* Opening a row far down the table keeps the table where it was, and brings the row's actions into sight under the
+     sticky header. */
+  function inSight(t, node) {
+    var b = node.getBoundingClientRect(), table = t.$(".tablebox").getBoundingClientRect(), head = t.$("th").getBoundingClientRect(); // the sticky cell at this width
+    return b.top >= head.bottom - 1 && b.bottom <= table.bottom + 1;
+  }
+  [["a tap", "tap"], ["Enter", "key"]].forEach(function (how) {
+    S.scenario("A late row opened by " + how[0] + " keeps the table's scroll, and its actions in sight", wide("all"), async function (t) {
+      await open(t, 900, 620);
+      var table = t.$(".tablebox"), row = pick(t, "Phone 8");
+      table.scrollTop = row.closest("tr").offsetTop - table.clientHeight + row.offsetHeight + 8; // the row just in sight at the bottom
+      await t.sleep(60);
+      var before = table.scrollTop;
+      t.check(before > 400 && inSight(t, row), "scrolled down to it: " + before);
+      row.focus({ preventScroll: true });
+      t[how[1]](row);
+      await t.sleep(60);
+      t.check(t.$(".tablebox") === table && table.scrollTop >= before, "the table stays where it was, or moves down to the row: " + before + " to " + table.scrollTop);
+      t.check(inSight(t, t.button("Trace path")) && inSight(t, t.button("Diagnose")), "the row's actions are in sight");
+      t.check(t.doc().activeElement === pick(t, "Phone 8"), "the row keeps focus");
+      var now = table.scrollTop;
+      t.host.themeChanged(t.other);
+      await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "a redraw");
+      await t.sleep(60);
+      t.equal(table.scrollTop, now, "a redraw keeps the scroll too");
+      // A row opened above the box's top comes down under the header.
+      table.scrollTop = pick(t, "Sensor 14").closest("tr").offsetTop + 4;
+      await t.sleep(60);
+      t.check(!inSight(t, pick(t, "Sensor 14")), "a row half under the header");
+      t[how[1]](pick(t, "Sensor 14"));
+      await t.sleep(60);
+      t.check(inSight(t, pick(t, "Sensor 14")) && inSight(t, t.button("Trace path")), "is brought out below it");
+      t.equal(sent(t).length, 0, "opening rows sends nothing");
+    });
+  });
+
+  S.scenario("A cut client list: every count is a lower bound, and the context says so", inline("partial"), async function (t) {
+    t.equal(t.text(".summary"), "At least 5000 clients · No matching network: at least 4 · Subnet unknown: 1 network · 44 in this view", "the counts, inline");
+    t.equal(t.$$("li.chip").map(text)[0], "Main · VLAN 1 · at least 4974", "a network's count too");
+    t.equal(t.$$(".note").map(text), [t.sample.results.partial.notes[0]], "the first note says why");
+    t.settings.full = { width: 900, height: 620 };
+    t.host.display("fullscreen");
+    await t.until(function () { return t.$("table"); }, "the table");
+    t.equal(t.text(".count"), "Showing 44 of 44 clients in this view; at least 5000 in total", "the count line");
+    t.equal(chip(t, "No matching network").textContent, "No matching network · at least 4", "the chip of the clients in none");
+    t.tap(chip(t, "Main"));
+    await t.until(function () { return contexts(t).length === 1; }, "the context");
+    t.equal(contexts(t)[0], context("18 of at least 5000 clients, network VLAN 1"), "shown of a lower bound");
+  });
+  [["all", "No matching network"], ["unknown", "Network unknown"]].forEach(function (entry) {
+    S.scenario("The clients in no matched network are named alike to the model, whatever the server's label: " + entry[1], wide(entry[0]), async function (t) {
+      await open(t, 900, 620);
+      t.tap(chip(t, entry[1]));
+      t.equal(column(t, 4), new Array(4).fill(entry[1]), "the page shows the server's label");
+      await t.until(function () { return contexts(t).length === 1; }, "the context");
+      t.equal(contexts(t)[0], context("4 of 44 clients, clients without a matched network"), "a fixed phrase, true of both");
+      t.check(JSON.stringify(sent(t)).indexOf(entry[1]) < 0, "the label is not sent");
     });
   });
 
@@ -731,4 +880,58 @@
     await t.until(function () { return messages(t).length === 1; }, "the user's own question", 60000);
     t.equal(messages(t)[0], "Trace the network path of the client with MAC cc:00:00:00:01:01 on site " + SITE + ".", "the question");
   });
+  S.real("H33 real typing left in the box sends nothing when the host redraws or replaces the table", wide("all", { startfull: true }),
+    "type sensor in the filter box without leaving it, click the Name column header, then type desk in the box", async function (t) {
+      await t.until(function () { return t.$("table"); }, "the table");
+      var input = box(t);
+      input.focus();
+      t.prompt("type sensor (the filter box has focus); stay in the box");
+      await t.until(function () { return input.value === "sensor" && rows(t).length === 14; }, "the user's typing", 60000);
+      t.prompt(null);
+      await t.sleep(150);
+      t.host.themeChanged(t.other);
+      await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "a redraw");
+      await t.sleep(150);
+      t.check(box(t) === input && t.doc().activeElement === input && input.value === "sensor", "the same box, its text and its focus");
+      t.equal(sent(t).length, 0, "a redraw commits nothing");
+      t.host.sendResult("second-site");
+      await t.until(function () { return box(t).value === "" && rows(t).length === 44; }, "the new answer");
+      await t.sleep(150);
+      t.equal(sent(t).length, 0, "a new answer sends nothing");
+      t.prompt("click the Name column header");
+      await t.until(function () { return contexts(t).length === 1; }, "the user's own sort", 60000);
+      await t.sleep(150);
+      t.equal(sent(t).map(said), ["The user is looking at the client table: 44 of 44 clients, sorted by name ascending, on site " + t.sample.results["second-site"].siteId + "."],
+        "only the deliberate act is told, of the answer shown");
+      // Typed text in a box that leaves the page (the host moves the view back into the conversation) is not committed.
+      box(t).focus();
+      t.prompt("type desk (the filter box has focus); stay in the box");
+      await t.until(function () { return box(t).value === "desk" && rows(t).length === 18; }, "the user's typing", 60000);
+      t.prompt(null);
+      await t.sleep(150);
+      t.host.display("inline");
+      await t.until(function () { return !t.$("table"); }, "the summary");
+      await t.sleep(150);
+      t.equal(sent(t).length, 1, "a box taken off the page commits nothing");
+    });
+  S.real("H33 a late row opened by a real click or Enter keeps its actions in sight", wide("all", { startfull: true }),
+    "click Phone 8, then press Enter on Phone 7", async function (t) {
+      await t.until(function () { return t.$("table"); }, "the table");
+      var table = t.$(".tablebox"), row = pick(t, "Phone 8");
+      table.scrollTop = row.closest("tr").offsetTop - table.clientHeight + row.offsetHeight + 8;
+      await t.sleep(100);
+      var before = table.scrollTop;
+      t.prompt("click Phone 8");
+      await t.until(function () { return t.button("Trace path"); }, "the row's actions", 60000);
+      await t.sleep(60);
+      t.check(table.scrollTop >= before && before > 400, "the table stays where it was, or moves down to the row: " + before + " to " + table.scrollTop);
+      t.check(inSight(t, t.button("Trace path")) && inSight(t, t.button("Diagnose")), "a pointer: the actions are in sight");
+      before = table.scrollTop;
+      pick(t, "Phone 7").focus({ preventScroll: true });
+      t.prompt("press Enter (Phone 7 has focus)");
+      await t.until(function () { return pick(t, "Phone 7").getAttribute("aria-expanded") === "true"; }, "the second row", 60000);
+      await t.sleep(60);
+      t.check(table.scrollTop >= before - 1 && inSight(t, t.button("Trace path")), "a key: the actions are in sight: " + before + " to " + table.scrollTop);
+      t.equal(sent(t).length, 0, "opening rows sends nothing");
+    });
 })(window.SelfTest);

@@ -72,15 +72,20 @@ internal sealed class Answer
         if (payload is null) return textOnly;
 
         byte[]? previous = null;
+        string? previousNarrowing = null;
         while (payload is not null)
         {
             var json = SerializeView(payload.Model);
-            if (previous is not null && json.AsSpan().SequenceEqual(previous)) break;
-            if (Fit(json, payload.Narrowing) is { } result) return result;
+            // An attempt the same as the last cannot fit either, so it is not measured again; but a later, smaller one
+            // may (names cut to 32 characters can be what they were at 64, and still be cut to 16), so only caps that
+            // stop shrinking end the loop.
+            var same = previous is not null && json.AsSpan().SequenceEqual(previous) && payload.Narrowing == previousNarrowing;
+            if (!same && Fit(json, payload.Narrowing) is { } result) return result;
             // Halve the rows actually present. A sparse list may already be below half the starting cap.
             var next = (payload.UsedCaps ?? caps).Halved();
             if (view is null || caps == next) break;
             previous = json;
+            previousNarrowing = payload.Narrowing;
             caps = next;
             payload = view(caps);
         }

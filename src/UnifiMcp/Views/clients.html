@@ -72,9 +72,16 @@
   th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
   th:nth-child(1) { width:24%; } th:nth-child(2) { width:15%; } th:nth-child(3) { width:17%; }
   th:nth-child(4) { width:11%; } th:nth-child(5) { width:17%; } th:nth-child(6) { width:16%; }
-  /* The header stays in sight over the rows, so it needs a ground of its own: the page's, or the host's under its colours. */
+  /* The header stays in sight over the rows, so it needs an opaque ground of its own: the page's, or the host's under
+     its colours. A host ground that can be seen through (the bridge takes any colour for it) would let the rows show
+     through as they pass under, so then the header is a band in the page's own colours, ground, text and controls
+     alike, whose contrast is checked (data-band="own", set by the page). */
   thead,th { background:var(--ground); }
   html[data-host-colours="1"] thead, html[data-host-colours="1"] th { background:var(--color-background-primary); }
+  /* The band's colours are the palette's above, which the host's colours replace on :root (its ground they never do). */
+  html[data-host-colours="1"][data-band="own"] thead { --surface:#171C23; --border:#2A3340; --text:#E6EAF0; --muted:#9AA6B5; color:var(--text); }
+  html[data-host-colours="1"][data-band="own"][data-theme="light"] thead { --surface:#FFFFFF; --border:#D5DCE5; --text:#1B2430; --muted:#5B6877; }
+  html[data-host-colours="1"][data-band="own"] thead, html[data-host-colours="1"][data-band="own"] th { background:var(--ground); }
   th { position:sticky; top:0; z-index:1; }
   .sort { white-space:nowrap; }
   .pick { text-align:left; font-weight:600; }
@@ -97,7 +104,9 @@
     td::before { content:attr(data-label); color:var(--muted); }
     td:first-child { display:block; font-weight:600; }
     td:first-child::before { content:none; }
-    td.none { display:none; }
+    /* An empty value takes no line but stays a cell, so the row's later cells keep their column headers. */
+    td.none { display:block; }
+    td.none::before { content:none; }
   }
 </style>
 </head>
@@ -114,10 +123,16 @@
   var root = document.getElementById("app"), status = document.getElementById("status");
   var COLUMNS = [["name", "Name", "name"], ["ip", "IP", "IP"], ["mac", "MAC", "MAC"], ["type", "Type", "type"], ["network", "Network", "network"], ["via", "Via", "via"]];
   var FEW = 8;
-  var model = null, context = {}, rows = [], groups = [], notes = [], total = 0, unmatched = 0, label = "";
+  var model = null, last = null, context = {}, rows = [], groups = [], notes = [], total = 0, unmatched = 0, label = "", partial = false;
   var expanded = false, answered = false, waiting = null, navigation = 0, sending = false;
-  var sortKey = null, sortDown = false, chip = null, allChips = false, selected = null, announced = null, shown = 0;
-  var search = null, body = null, count = null, clear = null, cut = null;
+  var sortKey = null, sortDown = false, chip = null, allChips = false, selected = null, announced = null, shown = 0, reveal = false;
+  var body = null, clear = null, cut = null;
+  /* Nodes that stay on the page from one redraw to the next, so they keep what the browser holds for them: the filter
+     box its text, focus and caret (taken off the page with text the user typed, the browser would commit it, as a
+     trusted change event); the table's box its scroll; the count, a live region, its place, so each new count is
+     read out. quiet is true while the page redraws, so a commit the browser makes then is not the user's, and typed is
+     the box's text as last committed or cleared, so leaving the box with that text tells no one. */
+  var search = null, controls = null, count = null, box = null, quiet = false, typed = "";
 
   function element(tag, text, cls) {
     var node = document.createElement(tag);
@@ -162,7 +177,9 @@
   function invalidate() { navigation++; sending = false; clearTimeout(waiting); status.textContent = ""; }
   function show(m) {
     invalidate();
-    model = m; expanded = false; sortKey = null; sortDown = false; chip = null; allChips = false; selected = null; announced = null; search = null;
+    model = m; expanded = false; sortKey = null; sortDown = false; chip = null; allChips = false; selected = null; announced = null; reveal = false;
+    if (search) search.value = "";
+    typed = "";
     var seen = {};
     rows = (Array.isArray(m.clients) ? m.clients : []).filter(item).map(function (c, i) {
       var address = mac(c.mac) ? c.mac.toLowerCase().replace(/-/g, ":") : null, id = uuid(c.id) ? c.id.toLowerCase() : null;
@@ -176,13 +193,16 @@
     });
     notes = (Array.isArray(m.notes) ? m.notes : []).filter(function (n) { return typeof n === "string" && n; });
     total = Math.max(whole(m.total) || 0, rows.length);
+    partial = m.partial === true;
     unmatched = whole(m.unmatched) || 0;
     label = words(m.unmatchedLabel);
     root.removeAttribute("aria-busy");
     draw();
   }
   function blank(text) {
-    invalidate(); model = null; root.removeAttribute("aria-busy"); root.textContent = text;
+    invalidate(); model = last = null; root.removeAttribute("aria-busy");
+    quiet = true;
+    try { root.textContent = text; } finally { quiet = false; }
   }
   function data(result) { return result && result._meta && result._meta[META_KEY]; }
   function answerText(result) {
@@ -190,7 +210,9 @@
     return text ? text.text : "The answer is in the text of this reply.";
   }
 
-  function chipText(g) { return g.name + (g.vlan === null ? "" : " · VLAN " + g.vlan) + " · " + (g.known ? g.count : "subnet unknown"); }
+  /* A count of clients: when the server read only part of the list (partial), every count is a lower bound. */
+  function least(n) { return (partial ? "at least " : "") + n; }
+  function chipText(g) { return g.name + (g.vlan === null ? "" : " · VLAN " + g.vlan) + " · " + (g.known ? least(g.count) : "subnet unknown"); }
   /* The networks with the most clients first, at most this many; a tie keeps the answer's order. */
   function busiest(most) {
     return groups.map(function (g, i) { return i; }).sort(function (a, b) { return groups[b].count - groups[a].count || a - b; }).slice(0, most);
@@ -220,12 +242,13 @@
     return sortKey ? out.sort(compare) : out;
   }
   /* Tells the model what the table shows after the user's own sort or filter: counts, a VLAN number and this page's own
-     words, never a name or the filter's text. */
+     words, never a name or the filter's text. The clients in no matched network are named by one fixed phrase, true
+     whether the server found them in no subnet or could not read every subnet; the server's label is never sent. */
   function announce(event) {
-    if (!app.isUserEvent(event) || !site() || !body) return;
+    if (quiet || !app.isUserEvent(event) || !site() || !body) return;
     var group = typeof chip === "number" ? groups[chip] : null, column = COLUMNS.find(function (c) { return c[0] === sortKey; });
-    var text = "The user is looking at the client table: " + shown + " of " + total + " clients" +
-      (group && group.vlan !== null ? ", network VLAN " + group.vlan : chip === "none" ? ", clients in no network" : "") +
+    var text = "The user is looking at the client table: " + shown + " of " + least(total) + " clients" +
+      (group && group.vlan !== null ? ", network VLAN " + group.vlan : chip === "none" ? ", clients without a matched network" : "") +
       (filtering() ? ", filtered by text" : "") +
       (column ? ", sorted by " + column[2] + (sortDown ? " descending" : " ascending") : "") + ", on site " + site() + ".";
     if (text === announced) return;
@@ -244,16 +267,19 @@
   }
 
   function countsLine() {
-    var parts = [plural(total, "client")];
-    if (unmatched > 0 && label) parts.push(label + ": " + unmatched);
+    var parts = [(partial ? "At least " : "") + plural(total, "client")];
+    if (unmatched > 0 && label) parts.push(label + ": " + least(unmatched));
     var unknown = whole(model.unknownSubnets) || 0;
     if (unknown > 0) parts.push("Subnet unknown: " + plural(unknown, "network"));
     if (rows.length < total) parts.push(rows.length + " in this view");
     return parts.join(" · ");
   }
-  function asked() { if (words(model.network)) root.append(element("p", "Network asked for: " + model.network, "asked subtle")); }
+  /* What one redraw puts on the page, in order (draw places it). */
+  var out = [];
+  function add(node) { out.push(node); }
+  function asked() { if (words(model.network)) add(element("p", "Network asked for: " + model.network, "asked subtle")); }
   function summary() {
-    root.append(element("p", countsLine(), "summary"));
+    add(element("p", countsLine(), "summary"));
     asked();
     var top = busiest(4);
     if (top.length) {
@@ -261,15 +287,15 @@
       top.forEach(function (i) { list.append(element("li", chipText(groups[i]), "chip")); });
       var more = networksLeft(top.length);
       if (more > 0) list.append(element("li", "+" + plural(more, "network"), "more"));
-      root.append(list);
+      add(list);
     }
-    if (notes.length) root.append(element("p", notes[0], "note subtle"));
+    if (notes.length) add(element("p", notes[0], "note subtle"));
   }
 
   function nameCell(td, r) {
     if (!r.key || !app.canMessage() || !site()) { td.textContent = r.name; return; }
     var open = selected === r.key;
-    var pick = action("row:" + r.key, r.name, function () { selected = open ? null : r.key; draw(); }, "pick");
+    var pick = action("row:" + r.key, r.name, function () { selected = open ? null : r.key; reveal = !open; draw(); }, "pick");
     pick.setAttribute("aria-expanded", String(open));
     td.append(pick);
     if (!open) return;
@@ -309,8 +335,8 @@
     var list = visible();
     shown = list.length;
     body.replaceChildren.apply(body, list.map(rowNode));
-    count.textContent = shown === rows.length && rows.length === total ? plural(total, "client")
-      : "Showing " + shown + " of " + plural(rows.length, "client") + (rows.length < total ? " in this view; " + total + " in total" : "");
+    count.textContent = shown === rows.length && rows.length === total && !partial ? plural(total, "client")
+      : "Showing " + shown + " of " + plural(rows.length, "client") + (rows.length < total || partial ? " in this view; " + least(total) + " in total" : "");
     clear.hidden = !filtering() && chip === null;
     fit();
   }
@@ -321,27 +347,48 @@
     cut.hidden = true;
     cut.hidden = !(expanded && !full() && Number.isFinite(cap) && cap > 0 && document.body.offsetHeight > cap);
   }
+  /* The nodes that stay, made once. A commit the box makes while it is off the page, or during a redraw, or with the
+     text it already had committed, is not the user's act. */
+  function lasting() {
+    if (search) return;
+    search = element("input");
+    search.type = "search";
+    search.dataset.key = "filter";
+    search.placeholder = "Filter by name, IP, MAC or via";
+    search.setAttribute("aria-label", "Filter clients by name, IP, MAC or via");
+    search.setAttribute("autocomplete", "off");
+    search.spellcheck = false;
+    search.addEventListener("input", function () { if (body && !quiet) fill(); });
+    search.addEventListener("change", function (e) {
+      if (quiet || !search.isConnected || search.value === typed) return;
+      typed = search.value;
+      announce(e);
+    });
+    controls = element("div", null, "controls");
+    count = element("p", null, "count subtle");
+    count.setAttribute("role", "status");
+    box = element("div", null, "tablebox");
+  }
+  /* Puts nodes into parent in this order, removing the rest; a node already there is never taken off, so the nodes that
+     stay keep their state. Those that stay are always in this order, so none of them moves. */
+  function place(parent, nodes) {
+    Array.from(parent.childNodes).forEach(function (n) { if (nodes.indexOf(n) < 0) parent.removeChild(n); });
+    var at = parent.firstChild;
+    nodes.forEach(function (n) {
+      if (n === at) at = at.nextSibling;
+      else parent.insertBefore(n, at);
+    });
+  }
   function table(actions) {
+    lasting();
     cut = element("p", "The host may cut this card off below. Filter the table, or ask Claude about one network.", "cut subtle");
     cut.hidden = true;
-    root.append(cut);
-    if (actions.childNodes.length) root.append(actions);
-    notes.forEach(function (n) { root.append(element("p", n, "note subtle")); });
+    add(cut);
+    if (actions.childNodes.length) add(actions);
+    notes.forEach(function (n) { add(element("p", n, "note subtle")); });
     asked();
-    var controls = element("div", null, "controls");
-    if (!search) {
-      search = element("input");
-      search.type = "search";
-      search.dataset.key = "filter";
-      search.placeholder = "Filter by name, IP, MAC or via";
-      search.setAttribute("aria-label", "Filter clients by name, IP, MAC or via");
-      search.setAttribute("autocomplete", "off");
-      search.spellcheck = false;
-      search.addEventListener("input", function () { if (body) fill(); });
-      search.addEventListener("change", announce);
-    }
-    clear = action("clear", "Clear filters", function (e) { search.value = ""; chip = null; draw(); search.focus({ preventScroll:true }); announce(e); });
-    controls.append(search, clear);
+    clear = action("clear", "Clear filters", function (e) { search.value = ""; typed = ""; chip = null; draw(); search.focus({ preventScroll:true }); announce(e); });
+    var parts = [search, clear];
     var chips = element("div", null, "chips"), drawn = allChips ? groups.map(function (g, i) { return i; }) : busiest(FEW).sort(function (a, b) { return a - b; });
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", "Networks");
@@ -354,18 +401,17 @@
       if (groups[i].known) choice(i, i, chipText(groups[i]));
       else chips.append(element("span", chipText(groups[i]), "chip"));
     });
-    if (unmatched > 0 && label) choice("none", "none", label + " · " + unmatched);
+    if (unmatched > 0 && label) choice("none", "none", label + " · " + least(unmatched));
     if (groups.length > FEW) chips.append(action("chips", allChips ? "Fewer networks" : "+" + plural(groups.length - drawn.length, "network"), function () { allChips = !allChips; draw(); }));
-    if (chips.childNodes.length) controls.append(chips);
-    root.append(controls);
+    if (chips.childNodes.length) parts.push(chips);
+    place(controls, parts);
+    add(controls);
     var left = networksLeft(groups.length);
-    if (left > 0) root.append(element("p", "+" + plural(left, "network") + " not in this view", "subtle"));
-    count = element("p", null, "count subtle");
-    count.setAttribute("role", "status");
-    root.append(count);
+    if (left > 0) add(element("p", "+" + plural(left, "network") + " not in this view", "subtle"));
+    add(count);
     if (rows.some(function (r) { return r.key; }) && !(app.canMessage() && site()))
-      root.append(element("p", "This host can't send a question from here; ask Claude about a client by its MAC.", "subtle"));
-    var box = element("div", null, "tablebox"), grid = element("table"), head = element("thead"), line = element("tr");
+      add(element("p", "This host can't send a question from here; ask Claude about a client by its MAC.", "subtle"));
+    var grid = element("table"), head = element("thead"), line = element("tr");
     grid.setAttribute("role", "table");
     grid.setAttribute("aria-label", "Connected clients");
     head.setAttribute("role", "rowgroup");
@@ -384,9 +430,26 @@
     body = element("tbody");
     body.setAttribute("role", "rowgroup");
     grid.append(head, body);
-    box.append(grid);
-    root.append(box);
-    fill();
+    place(box, [grid]);
+    add(box);
+  }
+  /* Brings the open row, actions and all, into sight in whatever scrolls the table, below the header that stays over
+     it; only as far as needed, and never its top under the header. Done here, not by scrollIntoView, which would
+     scroll the host's page around the frame too. */
+  function revealOpen() {
+    var open = body && body.querySelector('button.pick[aria-expanded="true"]');
+    if (!open) return;
+    var row = open.closest("tr"), r = row.getBoundingClientRect(), head = box.querySelector("thead").getBoundingClientRect().height;
+    function scrolls(n) { return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto"; }
+    var scroller = scrolls(box) ? box : scrolls(document.body) ? document.body : document.scrollingElement || document.documentElement;
+    var top = 0, bottom = document.documentElement.clientHeight;
+    if (scroller === box || scroller === document.body) {
+      var s = scroller.getBoundingClientRect();
+      top = s.top + scroller.clientTop; bottom = top + scroller.clientHeight;
+    }
+    top += head;
+    var by = r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : r.top < top ? r.top - top : 0;
+    if (by) scroller.scrollTop += by;
   }
   function toggle(actions) {
     if (full() || (!rows.length && !groups.length)) return;
@@ -403,29 +466,60 @@
       actions.append(action("toggle", expanded ? "Show less" : "Show all", function () { expanded = !expanded; draw(); }));
     }
   }
+  /* Whether the sticky header can stand on the host's ground: only when that ground, as the browser resolves it for the
+     theme shown, is opaque (resolvedAlpha is the bridge's). Otherwise it is a band in the page's own colours. */
+  function band() {
+    var html = document.documentElement, own = false;
+    if (html.dataset.hostColours === "1") {
+      var probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--color-background-primary)";
+      html.appendChild(probe);
+      own = resolvedAlpha(getComputedStyle(probe).backgroundColor) < 1;
+      html.removeChild(probe);
+    }
+    if (own) html.dataset.band = "own";
+    else delete html.dataset.band;
+  }
+  /* Draws the answer again. A redraw of the same answer keeps the scroll of whatever holds the table; a new answer
+     starts at the top. Nothing the browser does while the page changes is taken for the user's act (quiet). */
   function draw() {
     if (!model) return;
+    band();
     var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
-    root.replaceChildren();
-    body = count = clear = cut = null;
+    var same = last === model, held = box && box.isConnected ? box.scrollTop : 0;
+    last = model;
+    body = clear = cut = null;
+    out = [];
     var head = element("header");
     head.append(element("h1", "Who is on the network"), element("span", stamp(model.builtAt), "stamp"));
-    root.append(head);
+    add(head);
     var actions = element("div", null, "actions");
-    if (model.view === "message") root.append(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
+    if (model.view === "message") add(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
     else {
       toggle(actions);
       if (full() || expanded) table(actions);
       else {
         summary();
-        if (actions.childNodes.length) root.append(actions);
+        if (actions.childNodes.length) add(actions);
       }
     }
+    quiet = true;
+    try {
+      place(root, out);
+      if (body) fill();
+    } finally { quiet = false; }
+    out = [];
+    if (body) box.scrollTop = same ? held : 0;
     if (focused) {
       var next = Array.from(root.querySelectorAll("button, input")).find(function (n) { return n.dataset.key === focused; });
-      if (next) next.focus({ preventScroll:true });
+      if (next && next !== document.activeElement) next.focus({ preventScroll:true });
     }
+    if (reveal && body) revealOpen();
+    reveal = false;
   }
+  /* The system's theme can change a light-dark() host ground with no context from the host; the bridge restyles first. */
+  var scheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+  if (scheme && scheme.addEventListener) scheme.addEventListener("change", band);
   app.onContext(function (next) {
     var changedMode = context.displayMode !== next.displayMode;
     context = next;

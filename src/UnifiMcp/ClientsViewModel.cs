@@ -6,11 +6,12 @@ namespace UnifiMcp;
 /// group's <see cref="NetworkGroup.Count"/> count every client, not only the rows this copy holds, and
 /// <see cref="NetworkTotal"/> every network. <see cref="UnmatchedLabel"/> is what the text calls the clients in no
 /// network ("No matching network" or "Network unknown"), decided here so the page holds no rule about it.
+/// <see cref="Partial"/> is true when the clients list was cut at this server's limit: then every count is a lower bound.
 /// </summary>
 internal sealed record ClientsView(string View, string? SiteId, string BuiltAt, long Seq, ClientsQuery Query, string? Network = null,
     IReadOnlyList<NetworkGroup>? Networks = null, IReadOnlyList<ClientRow>? Clients = null, int Total = 0,
     IReadOnlyList<string>? Notes = null, string? Message = null, int? NetworkTotal = null, int? Unmatched = null,
-    string? UnmatchedLabel = null, int? UnknownSubnets = null);
+    string? UnmatchedLabel = null, int? UnknownSubnets = null, bool? Partial = null);
 
 /// <summary>The arguments the answer was made for, with the site as the UUID it resolved to.</summary>
 internal sealed record ClientsQuery(string? Network, string? SiteId);
@@ -45,18 +46,20 @@ internal static class ClientsReading
     /// <summary>
     /// The clients screen under <paramref name="caps"/>: the first rows in the text's order, and the networks with the
     /// most clients in the order the text lists them. What was left out is said in the first note and, through
-    /// <see cref="ViewPayload.Narrowing"/>, at the head of the text.
+    /// <see cref="ViewPayload.Narrowing"/>, at the head of the text. When the list was cut short (<see cref="ClientsView.Partial"/>)
+    /// the first note says so, and stays first.
     /// </summary>
     public static ViewPayload Fit(ClientsView screen, IReadOnlyList<NetworkGroup> groups, IReadOnlyList<ClientRow> rows,
         IReadOnlyList<string> notes, bool oneNetwork, ViewCaps caps)
     {
         var names = caps.ClientNames;
+        var partial = screen.Partial == true;
         var taken = rows.Take(caps.Clients).ToList();
         var kept = groups.Count <= caps.Networks ? groups
             : groups.Select((g, i) => (g, i)).OrderByDescending(x => x.g.Count).Take(caps.Networks).OrderBy(x => x.i).Select(x => x.g).ToList();
         var parts = new List<string>();
         if (taken.Count < rows.Count)
-            parts.Add($"This view has {taken.Count} of {rows.Count} clients. "
+            parts.Add($"This view has {taken.Count} of {(partial ? $"the {rows.Count} clients read" : $"{rows.Count} clients")}. "
                       + (oneNetwork ? "Ask about one client by its IP or MAC to see it." : "Ask for one network to see the rest."));
         if (kept.Count < groups.Count)
             parts.Add($"This view has {kept.Count} of {groups.Count} networks, the ones with the most clients. Ask for one network to see it.");
@@ -64,7 +67,8 @@ internal static class ClientsReading
             parts.Add($"The view cuts names to {names} characters; this text has them in full.");
         var narrowing = parts.Count == 0 ? null : string.Join(" ", parts);
 
-        var all = (narrowing is null ? notes : notes.Prepend(narrowing)).ToList();
+        var lead = partial && notes.Count > 0 ? 1 : 0;
+        var all = (narrowing is null ? notes : notes.Take(lead).Append(narrowing).Concat(notes.Skip(lead))).ToList();
         var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), $"{all.Count - (MaxNotes - 1)} more notes are in the text of this reply."];
         var model = screen with
         {

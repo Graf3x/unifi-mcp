@@ -10,7 +10,11 @@ follow [Semantic Versioning](https://semver.org/).
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
   clients that sorts by any column and filters by text or network. A row with a MAC (or, to trace, a client ID) can
   ask Claude to trace its path or diagnose it. The view holds up to 300 clients and says how many it left out; the
-  text still lists them all. A `network` or `siteId` over 200 characters gets a one-line refusal.
+  text still lists them all. On a site with more clients than the 5,000 read, every count says "at least". Typed
+  filter text, the table's scroll and an opened row survive the host redrawing the view. A `network` or `siteId` over
+  200 characters gets a one-line refusal.
+- A view too large for the answer keeps shrinking until its limits are exhausted, so a large client table still
+  shows ten rows with shortened names rather than falling back to the text.
 - `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
   "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
   negotiation take priority over historical errors or link drops. The answer reports when measurements are missing

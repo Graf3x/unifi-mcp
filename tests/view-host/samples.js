@@ -269,6 +269,17 @@
     m.total = 400; m.networks[0].count = 374;
     m.notes.unshift("This view has 44 of 400 clients. Ask for one network to see the rest.");
   });
+  /* The client list was cut at the server's 5,000: every count is a lower bound, and the first note says so. */
+  whoResults.partial = who(function (m) {
+    m.total = 5000; m.partial = true; m.networks[0].count = 4974;
+    m.notes.unshift("Only the first 5000 clients were read (this server reads at most 5000 per list), so every count here is a lower bound.",
+      "This view has 44 of the 5000 clients read. Ask for one network to see the rest.");
+  });
+  /* A network could not be read, so the clients in no subnet that was read may be on it: "Network unknown". */
+  whoResults.unknown = who(function (m) {
+    m.unmatchedLabel = "Network unknown";
+    m.notes = ["Network unknown: in no subnet that could be read; the details of these networks could not be read: Lab."];
+  });
   whoResults.named = who(function (m) {
     m.network = "IoT"; m.query.network = "IoT";
     m.clients = m.clients.filter(function (c) { return c.network === "IoT"; });
