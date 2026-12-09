@@ -1,5 +1,6 @@
 /* Self-test scenarios for the device diagnostics view (the faceplate plan's H1-H11, where they can be scripted, and the
-   MCP Apps plan's H12-H18 from P3a and H16-H17c from P3b), loaded by selftest.js for ?selftest=1&view=device-diagnostics.
+   MCP Apps plan's H12-H18 from P3a and H16-H17c from P3b, with what P3b's review added to them), loaded by selftest.js
+   for ?selftest=1&view=device-diagnostics.
 
    The host declares nothing by default (D10), so a scenario that clicks through to the console, asks Claude or tells
    the model names what the host offers (ALL, or caps({...}) for less). Clicks that may reach the model go through
@@ -91,6 +92,8 @@
   S.scenario("H3 message: the sentence and two candidates; a candidate opens like a tile", { sample: "message", flags: ALL }, function (t) {
     t.equal(t.text(".sentence"), "'switch' matches 2 devices; use the IP or MAC.", "sentence");
     t.equal(t.$$(".tile").length, 2, "candidate tiles");
+    t.equal(t.text("#app > .asof"), asOf(t.sample.results.message.builtAt, false), "when the candidates were read (D13: every view)");
+    t.check(t.$(".sentence").nextElementSibling === t.$(".asof") && t.$(".asof").nextElementSibling === t.$(".tiles"), "under the sentence, above the candidates");
     t.tap(tileNamed(t, "Rack Switch"));
     return t.until(function () { return t.text("h1") === "Rack Switch"; }, "the Rack Switch header").then(function () {
       t.equal(t.fromView("tools/call").map(function (m) { return m.params.arguments.device; }), [RACK], "tools/call");
@@ -104,7 +107,22 @@
   S.scenario("H3 messageOnly: the sentence alone", { sample: "messageOnly", flags: ALL }, function (t) {
     t.equal(t.text(".sentence"), "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP.", "sentence");
     t.equal(t.$$(".tile").length, 0, "tiles");
-    return Promise.resolve();
+    t.equal(t.text("#app > .asof"), asOf(t.sample.results.messageOnly.builtAt, false), "when the sentence was read");
+    t.equal(t.$$(".asof").length, 1, "one line");
+    // An old sentence says so like any other screen, and one with no builtAt has no line.
+    var old = clone(t.sample.results.messageOnly), bare = clone(t.sample.results.messageOnly);
+    old.builtAt = ago(20 * 60000);
+    old.message = "An old sentence.";
+    delete bare.builtAt;
+    bare.message = "A sentence with no time.";
+    t.host.send(resultOf(old));
+    return t.until(function () { return t.text(".sentence") === old.message; }, "the old sentence").then(function () {
+      t.equal(t.text(".asof"), asOf(old.builtAt, true), "20 minutes old: the hint");
+      t.host.send(resultOf(bare));
+      return t.until(function () { return t.text(".sentence") === bare.message; }, "the sentence with no builtAt");
+    }).then(function () {
+      t.equal(t.$(".asof"), null, "no builtAt: no line");
+    });
   });
 
   S.scenario("H4 text-only result: the text in place of the view, no error", { sample: "devices", flags: caps({ textonly: true }) }, function (t) {
@@ -1160,7 +1178,7 @@
 
   var CLEAR = "rgba(0, 0, 0, 0)";
   var OWN_TEXT = { dark: "rgb(230, 234, 240)", light: "rgb(27, 36, 48)" };
-  var BLUE = { dark: "rgb(90, 169, 255)", light: "rgb(31, 111, 214)" }, ORANGE = { dark: "rgb(255, 162, 74)", light: "rgb(178, 94, 0)" };
+  var BLUE = { dark: "rgb(90, 169, 255)", light: "rgb(26, 99, 196)" }, ORANGE = { dark: "rgb(255, 162, 74)", light: "rgb(163, 84, 0)" };
   var RED = { dark: "rgb(255, 122, 136)", light: "rgb(200, 50, 74)" }, ON = { dark: "rgb(15, 19, 24)", light: "rgb(255, 255, 255)" };
   // The Claude-like set's colours (ViewHost.CLAUDE_LIKE), as a browser resolves light-dark() for each theme.
   var HOST_TEXT = { dark: "rgb(250, 249, 245)", light: "rgb(20, 20, 19)" }, HOST_MUTED = { dark: "rgb(194, 192, 182)", light: "rgb(61, 61, 58)" };
@@ -1195,13 +1213,38 @@
     t.equal(grounds(t), [CLEAR, CLEAR], what + ": html and body are both transparent");
     t.equal(ink(t.doc().body), HOST_TEXT[t.theme], what + ": the text follows the host");
   }
-  /* Colours laid over one another on a canvas, bottom first: what the eye gets, as [r, g, b]. */
-  function over(colours) {
-    var canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    var c = canvas.getContext("2d");
-    colours.forEach(function (colour) { c.fillStyle = colour; c.fillRect(0, 0, 1, 1); });
-    return Array.prototype.slice.call(c.getImageData(0, 0, 1, 1).data, 0, 3);
+  /* One pixel of a node as the eye gets it, as [r, g, b], worked out on a canvas: the ground, then every element from
+     <html> down to the node painted over it, each with its own opacity applied to itself and to all that is inside it
+     (as a browser composites it: a group, then the group at that opacity), and last, when withInk, the node's text
+     colour. So text dimmed by an opacity on itself or on anything around it is measured as dim as it shows. A colour
+     the canvas cannot read paints nothing. */
+  function pixel(node, ground, withInk) {
+    var chain = [];
+    for (var n = node; n && n.nodeType === 1; n = n.parentNode) chain.unshift(n);
+    function dot() { var canvas = document.createElement("canvas"); canvas.width = canvas.height = 1; return canvas; }
+    function fill(canvas, colour) {
+      var c = canvas.getContext("2d");
+      c.fillStyle = "rgba(0, 0, 0, 0)";
+      c.fillStyle = colour;
+      c.fillRect(0, 0, 1, 1);
+    }
+    function group(i) { // chain[i] and what is inside it, on nothing
+      var canvas = dot();
+      fill(canvas, bg(chain[i]));
+      if (i + 1 < chain.length) layer(canvas, i + 1);
+      else if (withInk) fill(canvas, ink(node));
+      return canvas;
+    }
+    function layer(onto, i) {
+      var c = onto.getContext("2d");
+      c.globalAlpha = Number(getComputedStyle(chain[i]).opacity);
+      c.drawImage(group(i), 0, 0);
+      c.globalAlpha = 1;
+    }
+    var base = dot();
+    fill(base, ground);
+    layer(base, 0);
+    return Array.prototype.slice.call(base.getContext("2d").getImageData(0, 0, 1, 1).data, 0, 3);
   }
   function luminance(rgb) {
     var l = rgb.map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
@@ -1209,10 +1252,7 @@
   }
   /* The WCAG contrast of a node's text against everything painted behind it, down to the ground the host says it has. */
   function contrast(node, ground) {
-    var behind = [];
-    for (var n = node; n && n.nodeType === 1; n = n.parentNode) behind.unshift(bg(n));
-    var back = over([ground].concat(behind)), front = over([ground].concat(behind, [ink(node)]));
-    var a = luminance(back), b = luminance(front);
+    var a = luminance(pixel(node, ground, false)), b = luminance(pixel(node, ground, true));
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   }
 
@@ -1259,15 +1299,17 @@
   // own surface or muted colour kept under host colours, a tile or a muted line falls under 4.5.
   var CONTRASTING = { dark: { ground: "#FFFFFF", text: "#1A1A1A" }, light: { ground: "#101010", text: "#F2F2F2" } };
   function contrasting(theme) { return { styles: { variables: { "--color-background-primary": CONTRASTING[theme].ground, "--color-text-primary": CONTRASTING[theme].text } } }; }
-  function readable(t, selectors) {
-    var ground = CONTRASTING[t.theme].ground;
-    t.frame.style.background = ground; // what the host has behind the frame
+  /* Every selector's text (its first three nodes) has at least 4.5:1 against what is behind it, down to this ground:
+     what the host has behind the frame, the contrasting ground when none is named. */
+  function readable(t, selectors, ground) {
+    ground = ground || CONTRASTING[t.theme].ground;
+    t.frame.style.background = ground;
     selectors.forEach(function (selector) {
       var nodes = t.$$(selector);
       t.check(nodes.length > 0, selector + " is on screen");
       nodes.slice(0, 3).forEach(function (node) {
         var ratio = contrast(node, ground);
-        t.check(ratio >= 4.5, selector + " has contrast " + ratio.toFixed(2) + " (" + ink(node) + ")");
+        t.check(ratio >= 4.5, selector + " has contrast " + ratio.toFixed(2) + " on " + ground + " (" + ink(node) + ")");
       });
     });
   }
@@ -1281,12 +1323,15 @@
   S.scenario("H16 a host ground that contrasts with the page's palette: every text stays readable (a device)", { sample: "core", flags: ALL, context: contrasting }, function (t) {
     t.equal(grounds(t), [CLEAR, CLEAR], "html and body are transparent");
     readable(t, ["h1", ".bar .muted", ".asof", ".action", ".legend > span", ".panel h2", ".facts dt", ".facts dd", ".panel .small", ".panel .note",
-      "button.port.look-up", "button.port.look-fault", "button.port.look-slow", "button.port.look-nolink"]);
+      "button.port.look-up", "button.port.look-fault", "button.port.look-slow", "button.port.look-nolink", "button.port.look-off"]);
     // The status colours (the offline word, the chips, the status line) are the page's own for the theme the host
-    // states; they are not checked here against a ground that contradicts that theme.
+    // states; they are not checked here against a ground that contradicts that theme, but further down against a
+    // host's grounds for the same theme.
     t.frame.style.width = "320px";
     return t.until(function () { return t.$(".rows"); }, "the list").then(function () {
       readable(t, [".row .name", ".row .line", ".num.look-fault", ".num.look-slow", ".more"]);
+      t.$(".more").click(); // the whole list: the disabled port and the ones with no link among them
+      readable(t, [".num.look-off", ".num.look-nolink", ".num.look-up"]);
     });
   });
 
@@ -1353,21 +1398,52 @@
     // Colours a browser takes, in a function the filter does not let through: never written, so never counted.
     ["the ground is a colour the filter refuses (hwb)", { "--color-background-primary": "hwb(0 100% 0%)" }, "refused"],
     ["the text is a colour the filter refuses (lab)", { "--color-text-primary": "lab(10% 0 0)" }, "refused"],
+    // CSS.supports("color", ...) takes each of these, and none is a colour to write in: text that cannot be seen, or
+    // a word that names no colour of its own. Without the bridge's own checks each one leaves the page see-through.
+    ["the text is transparent", { "--color-text-primary": "transparent" }],
+    ["the text is TRANSPARENT, spaced", { "--color-text-primary": "  TRANSPARENT " }],
+    ["the text has no alpha", { "--color-text-primary": "rgb(0 0 0 / 0)" }],
+    ["the text is transparent on both sides of light-dark()", { "--color-text-primary": "light-dark(transparent, transparent)" }],
+    ["the text is transparent on the side that shows", function (theme) { return { "--color-text-primary": theme === "light" ? "light-dark(transparent, #eeeeee)" : "light-dark(#111111, transparent)" }; }],
+    ["the text is under half opaque", { "--color-text-primary": "rgb(20 20 19 / 0.49)" }],
+    ["the text is a mix that is mostly nothing", { "--color-text-primary": "color-mix(in srgb, #141413 30%, transparent)" }],
+    ["the text is an oklch() with next to no alpha", { "--color-text-primary": "oklch(0.2 0 0 / 0.1)" }],
+    ["the text is currentcolor", { "--color-text-primary": "currentcolor" }],
+    ["the text is CurrentColor inside light-dark()", { "--color-text-primary": "light-dark(CurrentColor, CurrentColor)" }],
+    ["the ground is currentcolor", { "--color-background-primary": "currentColor" }],
+    ["the secondary text is transparent", { "--color-text-secondary": "transparent" }],
+    ["the secondary text has next to no alpha", { "--color-text-secondary": "light-dark(rgba(61, 61, 58, 0.2), rgba(194, 192, 182, 0.2))" }],
+    ["the secondary text is no colour", { "--color-text-secondary": "banana" }],
+    ["the secondary text holds a variable", { "--color-text-secondary": "var(--color-text-tertiary)" }],
+    ["the secondary text is currentcolor", { "--color-text-secondary": "currentcolor" }],
+    ["the text is INHERIT in capitals", { "--color-text-primary": "INHERIT" }],
+    ["the text is unset, spaced", { "--color-text-primary": " unset " }],
   ];
+  // A browser takes a CSS-wide keyword for any property, colour included, and none of them is a colour.
+  ["inherit", "initial", "unset", "revert", "revert-layer"].forEach(function (word) {
+    ["--color-text-primary", "--color-background-primary", "--color-text-secondary"].forEach(function (name) {
+      var over = {};
+      over[name] = word;
+      NOT_COLOURS.push([name + " is the CSS-wide keyword " + word, over]);
+    });
+  });
   S.scenario("H16c a ground or a text that is no usable colour never makes the page transparent", { sample: "core", flags: caps({ hostcolours: true }) }, function (t) {
     var chain = Promise.resolve();
+    function given(row) { return typeof row[1] === "function" ? row[1](t.theme) : row[1]; }
     NOT_COLOURS.forEach(function (row) {
       chain = chain.then(function () {
         t.host.contextChanged(variables());
         return t.until(function () { return mark(t) === "1"; }, "the good colours before '" + row[0] + "'");
       }).then(function () {
-        t.host.contextChanged(variables(row[1]));
+        t.host.contextChanged(variables(given(row)));
         return t.until(function () { return mark(t) === null; }, "'" + row[0] + "' to turn the mark off");
       }).then(function () {
         own(t, row[0]);
-        Object.keys(row[1]).forEach(function (name) {
+        Object.keys(given(row)).forEach(function (name) {
           // It passed the filter, so it is still written as a variable; it only never earns the transparent ground.
-          t.equal(html(t).style.getPropertyValue(name), row[1][name] === undefined || row[2] ? "" : row[1][name], row[0] + ": " + name + (row[2] ? " is not written" : " as a variable"));
+          // (A browser trims the value, and writes a CSS-wide keyword in lower case.)
+          var value = given(row)[name];
+          t.equal(html(t).style.getPropertyValue(name).toLowerCase(), value === undefined || row[2] ? "" : value.trim().toLowerCase(), row[0] + ": " + name + (row[2] ? " is not written" : " as a variable"));
         });
         t.check(contrast(t.$("h1"), "#FFFFFF") >= 4.5 && contrast(t.$(".bar .muted"), "#000000") >= 4.5, row[0] + ": readable on its own ground whatever is behind the frame");
       });
@@ -1376,9 +1452,15 @@
   });
   S.scenario("H16c colours that are usable as they are do make it transparent", { sample: "core", flags: caps({ hostcolours: true }) }, function (t) {
     var chain = Promise.resolve();
+    // The ground may be see-through (the page paints none anyway); the text may not. Half opaque is the least that
+    // counts, on the side of light-dark() that shows; and the secondary text only has to be good when there is one.
     [{ "--color-background-primary": "#fff", "--color-text-primary": "#000" }, { "--color-background-primary": "rgb(255 255 255 / 0.5)", "--color-text-primary": "hsl(0 0% 10%)" },
      { "--color-background-primary": "oklch(0.98 0 0)", "--color-text-primary": "color-mix(in srgb, black 90%, white)" }, { "--color-background-primary": "transparent", "--color-text-primary": "CanvasText" },
-     { "--color-background-primary": "RGB(255, 255, 255)", "--color-text-primary": "Light-Dark(#111, #eee)" }].forEach(function (pair) {
+     { "--color-background-primary": "RGB(255, 255, 255)", "--color-text-primary": "Light-Dark(#111, #eee)" },
+     { "--color-background-primary": "light-dark(transparent, transparent)", "--color-text-primary": "rgb(20 20 19 / 0.5)" },
+     { "--color-background-primary": "#fff", "--color-text-primary": "oklch(0.2 0 0 / 0.87)", "--color-text-secondary": "color-mix(in srgb, #141413 60%, transparent)" },
+     { "--color-background-primary": "#fff", "--color-text-primary": t.theme === "light" ? "light-dark(#111111, transparent)" : "light-dark(transparent, #eeeeee)" },
+     { "--color-background-primary": "#fff", "--color-text-primary": "#111", "--color-text-secondary": "url(x)" /* refused by the filter: as if not given */ }].forEach(function (pair) {
       chain = chain.then(function () {
         t.host.contextChanged({ styles: {} });
         return t.until(function () { return mark(t) === null; }, "the styles to go");
@@ -1421,10 +1503,14 @@
 
   /* --- layout: the port list below 480 px, 44 px targets, the safe area ------------------------------------------- */
 
-  // A script cannot make a desktop browser's pointer coarse, so these force the page's coarse-pointer rules on (the
-  // runner's "coarse"). Where the pointer really is coarse they run the page as served.
-  var REAL_COARSE = window.matchMedia("(pointer: coarse)").matches;
-  function touch(options) { if (!REAL_COARSE) options.coarse = true; return options; }
+  // The 44 px rules come on two ways. The host's word (deviceCapabilities.touch): the page as served, under a host
+  // that says so. And any coarse pointer the browser knows of: a script cannot give a desktop browser one, so those
+  // scenarios force that rule on (the runner's "coarse"); where a pointer really is coarse they run the page as served.
+  var REAL_COARSE = window.matchMedia("(any-pointer: coarse)").matches;
+  var TOUCH = { deviceCapabilities: { touch: true, hover: false } };
+  function touch(options) { options.context = TOUCH; return options; }
+  function pointer(options) { if (!REAL_COARSE) options.coarse = true; return options; }
+  var FINGERS = [["the host says touch", touch], ["a coarse pointer, and no word from the host", pointer]];
   function box(node) { var r = node.getBoundingClientRect(); return { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 }; }
   function tooSmall(nodes) {
     return nodes.map(function (n) { var b = box(n); return b.w < 44 || b.h < 44 ? (n.getAttribute("aria-label") || n.textContent).slice(0, 30) + " " + b.w + "x" + b.h : null; }).filter(Boolean);
@@ -1435,7 +1521,8 @@
   }
   function rowPorts(t) { return t.$$(".rows > button.port.row").map(function (b) { return Number(b.querySelector(".num").firstChild.nodeValue); }); }
 
-  S.scenario("H17 320 px, coarse pointer: the port list; every row, Back and Refresh at least 44 x 44; Show all opens the rest in place", touch({ sample: "devices", width: 320, flags: ALL }), function (t) {
+  S.scenario("H17 320 px, the host says touch: the port list; every row, Back and Refresh at least 44 x 44; Show all opens the rest in place", touch({ sample: "devices", width: 320, flags: ALL }), function (t) {
+    t.equal(html(t).getAttribute("data-touch"), "1", "the host's word is on <html>");
     t.equal(tooSmall(t.$$(".tile")), [], "tiles under 44 x 44");
     noSideways(t, "the tiles");
     t.tap(tileNamed(t, "Rack Switch"));
@@ -1610,38 +1697,69 @@
     });
   });
 
-  S.scenario("H17b 600 px, coarse pointer: the faceplate, every port and button at least 44 x 44", touch({ sample: "devices", width: 600, flags: ALL }), function (t) {
-    var model = clone(t.sample.results.big);
-    model.device.ports[49].name = "X"; // an SFP port with a short name: its own width rule must not undercut 44 px
-    t.equal(tooSmall(t.$$(".tile")), [], "tiles under 44 x 44");
-    t.tap(tileNamed(t, "Core Switch"));
-    return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch").then(function () {
-      t.check(t.$(".face") && !t.$(".rows"), "the faceplate, not the list");
-      t.equal(tooSmall(t.$$("button.port")), [], "ports under 44 x 44");
-      t.equal(box(t.port(11)), { w: 44, h: 44 }, "a copper port is 44 x 44");
-      t.equal(tooSmall([t.button("Back"), t.$("#refresh"), t.button("Ask Claude why")]), [], "Back, Refresh and Ask Claude why under 44 x 44");
-      noSideways(t, "Core Switch");
-      t.host.send(resultOf(model));
-      return t.until(function () { return t.text("h1") === "Rack Switch"; }, "Rack Switch");
-    }).then(function () {
-      t.equal(t.$$("button.port").length, 52, "52 ports");
-      t.equal(tooSmall(t.$$("button.port")), [], "ports under 44 x 44, the short-named SFP port too");
-      noSideways(t, "Rack Switch");
-      t.frame.style.width = "480px";
-      return t.sleep(200);
-    }).then(function () {
-      t.check(t.$(".face"), "still the faceplate at 480 px");
-      noSideways(t, "Rack Switch at 480 px with 44 px ports");
+  FINGERS.forEach(function (finger) {
+    S.scenario("H17b 600 px, " + finger[0] + ": the faceplate, every port and button at least 44 x 44", finger[1]({ sample: "devices", width: 600, flags: ALL }), function (t) {
+      t.equal(html(t).getAttribute("data-touch"), finger[1] === touch ? "1" : null, "data-touch is the host's word, and only that");
+      var model = clone(t.sample.results.big);
+      model.device.ports[49].name = "X"; // an SFP port with a short name: its own width rule must not undercut 44 px
+      t.equal(tooSmall(t.$$(".tile")), [], "tiles under 44 x 44");
+      t.tap(tileNamed(t, "Core Switch"));
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch").then(function () {
+        t.check(t.$(".face") && !t.$(".rows"), "the faceplate, not the list");
+        t.equal(tooSmall(t.$$("button.port")), [], "ports under 44 x 44");
+        t.equal(box(t.port(11)), { w: 44, h: 44 }, "a copper port is 44 x 44");
+        t.equal(tooSmall([t.button("Back"), t.$("#refresh"), t.button("Ask Claude why")]), [], "Back, Refresh and Ask Claude why under 44 x 44");
+        noSideways(t, "Core Switch");
+        t.host.send(resultOf(model));
+        return t.until(function () { return t.text("h1") === "Rack Switch"; }, "Rack Switch");
+      }).then(function () {
+        t.equal(t.$$("button.port").length, 52, "52 ports");
+        t.equal(tooSmall(t.$$("button.port")), [], "ports under 44 x 44, the short-named SFP port too");
+        noSideways(t, "Rack Switch");
+        t.frame.style.width = "480px";
+        return t.sleep(200);
+      }).then(function () {
+        t.check(t.$(".face"), "still the faceplate at 480 px");
+        noSideways(t, "Rack Switch at 480 px with 44 px ports");
+      });
+    });
+
+    // The grey ports are finger-sized too, so the frame does not jump when the answer replaces them. Without the
+    // .sk-port rule beside the ports' own they stay 34 x 30.
+    S.scenario("H12 tool-input only at 600 px, " + finger[0] + ": grey ports of 44 x 44, no sideways scroll", finger[1]({ sample: "core", width: 600, flags: caps({ inputonly: true }), start: skeletonUp }), function (t) {
+      t.equal(t.$$(".sk-port").length, 24, "24 grey ports");
+      t.equal(t.$$(".sk-port").filter(function (p) { var b = box(p); return b.w !== 44 || b.h !== 44; }).length, 0, "grey ports that are not 44 x 44 (the first is " + JSON.stringify(box(t.$(".sk-port"))) + ")");
+      noSideways(t, "the skeleton");
+      var grey = t.$(".sk-port").getBoundingClientRect().height;
+      t.host.sendResult();
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result").then(function () {
+        t.equal(box(t.port(11)).h, grey, "the ports that replace them are as tall");
+      });
     });
   });
 
   if (!REAL_COARSE) {
-    S.scenario("H17b 600 px, fine pointer: the faceplate at its own size", { sample: "core", width: 600, flags: ALL }, function (t) {
-      t.equal(box(t.port(11)), { w: 34, h: 30 }, "a copper port is 34 x 30");
-      t.check(t.frame.contentWindow.matchMedia("(pointer: coarse)").matches === false, "the pointer is fine");
-      return Promise.resolve();
+    S.scenario("H17b 600 px, fine pointer: the faceplate at its own size; the host's word on touch comes and goes", { sample: "core", width: 600, flags: ALL }, function (t) {
+      function size() { return box(t.port(11)); }
+      t.equal(size(), { w: 34, h: 30 }, "a copper port is 34 x 30");
+      t.check(t.frame.contentWindow.matchMedia("(any-pointer: coarse)").matches === false, "no pointer is coarse");
+      t.equal(html(t).getAttribute("data-touch"), null, "no data-touch without the host's word");
+      var chain = Promise.resolve();
+      // Only true counts, and a change that says nothing of it leaves it as it was.
+      [[{ deviceCapabilities: { touch: true } }, "1"], [{ theme: t.theme }, "1"], [{ deviceCapabilities: { touch: "yes" } }, null], [{ deviceCapabilities: { touch: true, hover: true } }, "1"],
+       [{ deviceCapabilities: { touch: 1 } }, null], [{ deviceCapabilities: TOUCH.deviceCapabilities }, "1"], [{ deviceCapabilities: { hover: true } }, null],
+       [{ deviceCapabilities: { touch: true } }, "1"], [{ deviceCapabilities: null }, null], [{ deviceCapabilities: [true] }, null]].forEach(function (step) {
+        chain = chain.then(function () {
+          t.host.contextChanged(step[0]);
+          return t.sleep(80);
+        }).then(function () {
+          t.equal(html(t).getAttribute("data-touch"), step[1], JSON.stringify(step[0]) + ": data-touch");
+          t.equal(size(), step[1] ? { w: 44, h: 44 } : { w: 34, h: 30 }, JSON.stringify(step[0]) + ": a copper port");
+        });
+      });
+      return chain;
     });
-    S.byHand("H17 the 44 px rules under a real coarse pointer", "needs a touch device (or a browser emulating one): there the H17 scenarios run the page as served, without the runner's coarse hook");
+    S.byHand("H17 the 44 px rules under a real coarse pointer", "needs a touch device (or a browser emulating one): there the \"coarse pointer\" scenarios run the page as served, without the runner's coarse hook");
   }
 
   function paddings(t) { var s = getComputedStyle(t.doc().body); return [s.paddingTop, s.paddingRight, s.paddingBottom, s.paddingLeft]; }
@@ -1732,7 +1850,7 @@
       return t.sleep(1700);
     }).then(function () {
       t.equal(t.text(".asof"), asOf(model.builtAt, false), "no timer: the line is as it was drawn");
-      t.host.contextChanged({ locale: "en-GB" }); // any change of the host's context
+      t.host.contextChanged({ displayMode: "inline" }); // any change of the host's context
       return t.until(function () { return t.text(".asof").slice(-HINT.length) === HINT; }, "the hint after host-context-changed");
     }).then(function () {
       t.equal(t.text(".asof"), asOf(model.builtAt, true), "the same time, now with the hint");
@@ -1770,8 +1888,349 @@
     });
   });
 
+  /* --- P3b review: what the two reviews found ------------------------------------------------------------------------ */
+
+  // The status colours are the page's own under any host, so they are measured where they show: on each ground a
+  // Claude-like host has for the theme (behind the frame, and as the surface a tile stands on), and on the page's own.
+  // With the light blue and orange of before (#1F6FD6, #B25E00) the update chip and the status line fall under 4.5.
+  var HOST_GROUNDS = ["--color-background-primary", "--color-background-secondary", "--color-background-tertiary"].map(function (name) {
+    var sides = /^light-dark\((#[0-9a-f]{6}), (#[0-9a-f]{6})\)$/.exec(LIKE[name]);
+    return { light: sides[1], dark: sides[2] };
+  });
+  var OWN_GROUNDS = { dark: "#0F1318", light: "#F6F8FA" };
+  function statusColours(t, grounds) {
+    var refused = "Could not refresh: The user declined the tool call.";
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.until(function () { return said(t) === refused; }, "the refusal in the status line").then(function () {
+      t.equal(t.$("#status").className, "", "the status line is in its problem colour");
+      t.equal([ink(t.$("#status")), ink(t.$(".chip.update")), ink(t.$(".chip.issue")), ink(t.$(".tile .bad"))], [ORANGE[t.theme], BLUE[t.theme], RED[t.theme], RED[t.theme]], "the status colours are the page's own");
+      grounds.forEach(function (ground) { readable(t, ["#status", ".tile .chip.update", ".tile .chip.issue", ".tile .bad", ".tile .name", ".tile .line", ".asof"], ground); });
+      t.flags.refuse = false;
+      t.tap(tileNamed(t, "Rack Switch"));
+      return t.until(function () { return t.text("h1") === "Rack Switch"; }, "Rack Switch");
+    }).then(function () {
+      grounds.forEach(function (ground) { readable(t, [".bar .chip.issue", "button.port.look-up", "button.port.look-slow", "button.port.look-fault", "button.port.look-nolink"], ground); });
+      t.host.sendResult("core");
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch");
+    }).then(function () {
+      grounds.forEach(function (ground) { readable(t, [".bar .chip.update", "button.port.look-off", ".legend > span", ".facts dt", ".panel .small"], ground); });
+      t.frame.style.width = "320px";
+      return t.until(function () { return t.$(".more"); }, "the short list");
+    }).then(function () {
+      t.$(".more").click();
+      grounds.forEach(function (ground) { readable(t, [".num.look-off", ".num.look-up", ".num.look-slow", ".num.look-fault", ".num.look-nolink", ".row .line"], ground); });
+    });
+  }
+  S.scenario("H16 under a Claude-like host the page's status colours are readable on each of the host's grounds: the chips, the offline word, the status line, every port", { sample: "devices", flags: caps({ hostcolours: true, refuse: true }) }, function (t) {
+    t.equal(mark(t), "1", "the page is on the host's colours");
+    t.equal(bg(t.$(".tile")), HOST_SURFACE[t.theme], "a tile stands on the host's secondary ground");
+    return statusColours(t, HOST_GROUNDS.map(function (ground) { return ground[t.theme]; }));
+  });
+  S.scenario("H16 on the page's own palette the same texts are readable on its own ground, a disabled port's number among them", { sample: "devices", flags: caps({ refuse: true }) }, function (t) {
+    t.equal(mark(t), null, "the page is on its own colours");
+    return statusColours(t, [OWN_GROUNDS[t.theme]]);
+  });
+
+  // A disabled port is a button like the others. Its outline is dashed and faint; its number is not dimmed. With an
+  // opacity on the look (as before: .45) the number measures about 2:1 and the checks above fail.
+  S.scenario("H16 a disabled port: a dashed outline, a number at the text's own strength, on the faceplate, in the list and in the legend", { sample: "core", flags: ALL }, function (t) {
+    function look(node) { var s = getComputedStyle(node); return [s.borderTopStyle, s.opacity, s.color]; }
+    var muted = ink(t.$(".bar .muted"));
+    t.equal(look(t.port(20)), ["dashed", "1", muted], "port 20 on the faceplate");
+    t.equal(look(t.port(3)), ["solid", "1", muted], "a port with no link beside it: a solid outline");
+    t.check(getComputedStyle(t.port(20)).borderTopColor !== getComputedStyle(t.port(3)).borderTopColor, "the disabled port's outline is fainter");
+    var swatch = t.$(".legend .swatch.look-off");
+    t.equal([getComputedStyle(swatch).borderTopStyle, getComputedStyle(swatch).borderTopColor], ["dashed", getComputedStyle(t.port(20)).borderTopColor], "the legend draws the same outline");
+    t.equal(getComputedStyle(t.$(".legend .swatch.look-nolink")).borderTopStyle, "solid", "and a solid one for no link");
+    t.equal(t.port(20).getAttribute("aria-label"), "Port 20, Spare, disabled", "its label says disabled");
+    t.tap(t.port(20));
+    t.equal([t.text(".panel h2"), dd(t, "Link")], ["Port 20 · Spare", "disabled"], "it opens its details like any port");
+    t.frame.style.width = "320px";
+    return t.until(function () { return t.$(".rows"); }, "the list").then(function () {
+      var row = t.port(20);
+      t.equal(look(row.querySelector(".num")), ["dashed", "1", muted], "its number in the list");
+      t.equal([getComputedStyle(row).opacity, getComputedStyle(row).borderTopStyle], ["1", "solid"], "the row itself is a row like the others");
+      t.equal(row.querySelector(".line").textContent, "disabled", "and says disabled in words");
+    });
+  });
+
+  // The mark is worked out for the theme that shows. A text colour that is solid in one theme and nothing in the
+  // other must not leave the page see-through when the theme turns, whether the host turns it or the system does.
+  function twoFaced(theme) {
+    return { styles: { variables: { "--color-background-primary": "#ffffff", "--color-text-primary": theme === "light" ? "light-dark(#111111, transparent)" : "light-dark(transparent, #eeeeee)" } } };
+  }
+  S.scenario("H16c a text colour that is solid in one theme only: transparent ground in that theme, the page's own in the other", { sample: "core", context: twoFaced }, function (t) {
+    t.equal([mark(t), grounds(t)], ["1", [CLEAR, CLEAR]], "solid on the side that shows: the host's colours");
+    t.host.themeChanged(t.other);
+    return t.until(function () { return html(t).getAttribute("data-theme") === t.other; }, "the other theme").then(function () {
+      t.equal(mark(t), null, "the text is nothing in the other theme: no mark");
+      t.equal(grounds(t), [GROUNDS[t.other], GROUNDS[t.other]], "the page paints its own ground");
+      t.equal(ink(t.doc().body), OWN_TEXT[t.other], "and writes in its own colour");
+      t.host.themeChanged(t.theme);
+      return t.until(function () { return mark(t) === "1"; }, "the first theme again");
+    });
+  });
+
+  // The system's theme, when the host states none. A script cannot turn the system's theme, so this page's copy of the
+  // bridge listens to a stand-in the scenario turns. Without restyle on the system's change the mark stays as the
+  // light theme left it; without the listener's removal on teardown the last turn re-themes a page the host closed.
+  var SYSTEM = [["  var systemLight = window.matchMedia ? window.matchMedia(\"(prefers-color-scheme: light)\") : null;\n",
+    "  var systemLight = window.selftestSystem = { matches: true, heard: [],\n" +
+    "    addEventListener: function (type, fn) { this.heard.push(fn); },\n" +
+    "    removeEventListener: function (type, fn) { this.heard = this.heard.filter(function (f) { return f !== fn; }); },\n" +
+    "    turn: function (light) { this.matches = light; this.heard.slice().forEach(function (fn) { fn({ matches: light }); }); } };\n"]];
+  S.scenario("H16c the system's theme turns: the theme, the colour scheme and the mark follow; after teardown nothing does", { sample: "core", patch: SYSTEM,
+    context: function () { var c = twoFaced("light"); c.theme = undefined; return c; } }, function (t) {
+    var system = t.frame.contentWindow.selftestSystem, root = html(t);
+    function themed() { return [root.getAttribute("data-theme"), root.style.colorScheme, mark(t)]; }
+    t.equal(system.heard.length, 1, "the bridge listens to the system's theme");
+    t.equal(themed(), ["light", "light", "1"], "the system is light: the text is solid, the page is on the host's colours");
+    system.turn(false);
+    t.equal(themed(), ["dark", "dark", null], "the system turned dark: the text is nothing there, so no mark");
+    t.equal(grounds(t), [GROUNDS.dark, GROUNDS.dark], "the page paints its own dark ground");
+    t.equal(root.style.getPropertyValue("--color-text-primary"), "light-dark(#111111, transparent)", "the variable is still written");
+    system.turn(true);
+    t.equal(themed(), ["light", "light", "1"], "light again: the host's colours again");
+    var teardown = t.host.request("ui/resource-teardown", {});
+    return t.until(function () { return t.replyTo(teardown); }, "the teardown answer").then(function () {
+      t.equal(system.heard.length, 0, "teardown took the listener off");
+      system.turn(false);
+      t.equal(themed(), ["light", "light", "1"], "a turn after teardown changes nothing");
+    });
+  });
+
+  // The page's resize listener goes at teardown too. Without its removal a narrower frame redraws the device as the
+  // list, in a view the host has closed.
+  S.scenario("H15 after teardown a resize redraws nothing: the faceplate stays", { sample: "core", flags: ALL }, function (t) {
+    var teardown = t.host.request("ui/resource-teardown", {}), face = t.$(".face"), port = t.port(2), sizes;
+    return t.until(function () { return t.replyTo(teardown); }, "the teardown answer").then(function () {
+      sizes = t.fromView("ui/notifications/size-changed").length;
+      t.frame.style.width = "320px";
+      return t.sleep(400);
+    }).then(function () {
+      t.check(t.frame.contentWindow.innerWidth === 320, "the frame is 320 px wide");
+      t.check(t.$(".face") === face && t.port(2) === port && !t.$(".rows"), "the same faceplate, node for node; no list");
+      t.equal(t.fromView("ui/notifications/size-changed").length, sizes, "and no size-changed");
+    });
+  });
+
+  // The height the host is told is the body's with its padding. A safe area at the bottom alone changes only the
+  // padding: the content's own box stays as it was, and an observer that watches that box never fires, so the host
+  // keeps a frame 40 px too short (or too tall, when the inset goes).
+  S.scenario("H17 a safe area at the bottom alone: the host is told the taller page, and the shorter one when it goes", { sample: "core" }, function (t) {
+    function heights() { return t.fromView("ui/notifications/size-changed").map(function (m) { return m.params.height; }); }
+    function last() { var h = heights(); return h[h.length - 1]; }
+    var before, content;
+    return t.sleep(300).then(function () {
+      before = last();
+      content = t.$("#app").getBoundingClientRect().height;
+      t.equal(before, t.doc().body.offsetHeight, "settled: the host has the page's height");
+      t.host.contextChanged({ safeAreaInsets: { top: 0, right: 0, bottom: 40, left: 0 } });
+      return t.until(function () { return paddings(t)[2] === "52px"; }, "the bottom inset");
+    }).then(function () {
+      t.equal(t.$("#app").getBoundingClientRect().height, content, "the content is as tall as it was");
+      return t.until(function () { return last() === before + 40; }, "a size-changed 40 px taller (" + JSON.stringify(heights()) + ", before " + before + ")", 1500).then(null, function (error) { t.check(false, error.message + ": " + JSON.stringify(heights())); });
+    }).then(function () {
+      t.equal(t.frame.style.height, (before + 40) + "px", "the frame took it");
+      t.host.contextChanged({ safeAreaInsets: null });
+      return t.until(function () { return paddings(t)[2] === "12px"; }, "the inset to go");
+    }).then(function () {
+      return t.until(function () { return last() === before; }, "a size-changed back at " + before, 1500).then(null, function (error) { t.check(false, error.message + ": " + JSON.stringify(heights())); });
+    }).then(function () {
+      t.equal(t.frame.style.height, before + "px", "the frame is back at its height");
+      // The top alone, likewise.
+      t.host.contextChanged({ safeAreaInsets: { top: 25, right: 0, bottom: 0, left: 0 } });
+      return t.until(function () { return last() === before + 25; }, "a size-changed 25 px taller for the top", 1500).then(null, function (error) { t.check(false, error.message + ": " + JSON.stringify(heights())); });
+    });
+  });
+
+  // The grey shapes are picked when tool-input comes. If the frame then crosses 480 px before the answer, they are
+  // drawn again in the other shape: 24 grey ports in a 320 px frame would scroll sideways. The 60 s to the
+  // still-waiting note run on from tool-input, not from the redraw. The clock makes them 3 s here.
+  S.scenario("H12 the result still held, the frame narrows and widens: the grey shapes follow, and the 60 s are not started again", { sample: "core", width: 760, flags: caps({ inputonly: true }), clock: 0.05, start: skeletonUp }, function (t) {
+    var began = Date.now(), app = t.$("#app"), narrowed;
+    function shapes() { return [t.$$(".skeleton .sk-port").length, t.$$(".skeleton .sk-row").length, t.$$(".skeleton .sk-title").length]; }
+    t.equal(shapes(), [24, 0, 1], "wide: the faceplate's grey ports");
+    return t.sleep(1300).then(function () {
+      t.equal(said(t), "", "no note yet");
+      narrowed = Date.now();
+      t.frame.style.width = "320px";
+      return t.until(function () { return t.$(".sk-row"); }, "the grey rows at 320 px");
+    }).then(function () {
+      t.equal(shapes(), [0, 3, 1], "narrow: three grey rows and the header");
+      noSideways(t, "the narrow skeleton");
+      t.equal([app.getAttribute("aria-busy"), t.text(".skeleton .sr-only"), t.$$(".skeleton").length], ["true", WAITING, 1], "still busy, still waiting, one skeleton");
+      t.host.contextChanged({ containerDimensions: { width: 600 } }); // the host's word, in a frame that stays at 320 px
+      return t.until(function () { return t.$(".sk-port"); }, "the grey ports on the host's word");
+    }).then(function () {
+      t.equal(shapes(), [24, 0, 1], "wide again");
+      t.host.contextChanged({ containerDimensions: { width: 320 } });
+      return t.until(function () { return t.$(".sk-row"); }, "the grey rows on the host's word");
+    }).then(function () {
+      t.equal(said(t), "", "the redraws said nothing");
+      t.equal(t.fromView().filter(notSize).map(function (m) { return m.method; }), ["ui/initialize", "ui/notifications/initialized"], "and sent nothing");
+      return t.until(function () { return said(t) === STILL; }, "the still-waiting note", 5000);
+    }).then(function () {
+      var total = Date.now() - began, since = Date.now() - narrowed;
+      t.check(total >= 2500, "the note waited its 60 s from tool-input (scaled: " + total + " ms)");
+      t.check(since < 2600, "and not 60 s from the redraw: " + since + " ms after it (a restart needs 3000)");
+      t.equal(shapes(), [0, 3, 1], "the grey rows stay under the note");
+      t.host.sendResult();
+      return t.until(function () { return t.text("h1") === "Core Switch"; }, "the result");
+    }).then(function () {
+      t.check(t.$(".rows") && !t.$(".face") && !t.$(".skeleton"), "the list replaces the grey rows");
+      t.equal([app.getAttribute("aria-busy"), said(t)], [null, ""], "no longer busy, and the note is gone");
+      t.frame.style.width = "760px";
+      t.host.contextChanged({ containerDimensions: null });
+      return t.until(function () { return t.$(".face"); }, "the faceplate at 760 px");
+    }).then(function () {
+      t.equal(t.$$(".sk").length, 0, "a resize after the answer draws no grey shapes");
+    });
+  });
+  // The list's grey tiles have one shape at every width: a resize while they wait redraws nothing.
+  S.scenario("H12 the result still held for the list: a resize leaves the six grey tiles as they are", { sample: "devices", flags: caps({ inputonly: true }), start: skeletonUp }, function (t) {
+    var first = t.$(".sk-tile");
+    t.frame.style.width = "320px";
+    return t.sleep(300).then(function () {
+      t.check(t.$(".sk-tile") === first && t.$$(".sk-tile").length === 6, "the same six tiles");
+    });
+  });
+
+  // A redraw for the layout replaces every node. The keyboard's place must go to the node that stands for the one it
+  // was on, and never fall back to <body>; and it is its own thing, apart from which port is selected. Without the
+  // page's refocus every "focus is on" check here finds <body>.
+  S.scenario("H17 a redraw for the layout keeps the keyboard's place: a port, a port the short list leaves out, Show all, Back, a button of the panel", { sample: "devices", flags: ALL }, function (t) {
+    function active() { return t.doc().activeElement; }
+    function name(node) { return node ? node.tagName + " " + JSON.stringify((node.getAttribute("aria-label") || node.textContent || "").slice(0, 40)) : "nothing"; }
+    function focusIs(node, what) { t.check(node && active() === node && node.isConnected, what + " (focus is on " + name(active()) + ")"); }
+    function pressed() { return t.$$("button.port").filter(function (b) { return b.getAttribute("aria-pressed") === "true"; }).map(function (b) { return b.getAttribute("aria-label").split(",")[0]; }); }
+    function to(width, shape) {
+      t.frame.style.width = width + "px";
+      return t.until(function () { return t.$(shape); }, shape + " at " + width + " px");
+    }
+    var old;
+    t.tap(tileNamed(t, "Core Switch"));
+    return t.until(function () { return t.text("h1") === "Core Switch" && contexts(t).length === 1; }, "Core Switch").then(function () {
+      t.equal(pressed(), ["Port 2"], "port 2, the first fault, is selected");
+      old = t.port(5); // flagged, so the short list has it; not the selected port
+      old.focus();
+      focusIs(old, "port 5 has focus on the faceplate");
+      return to(320, ".rows");
+    }).then(function () {
+      focusIs(t.port(5), "the list: focus is on port 5's row");
+      t.check(t.port(5) !== old && t.port(5).classList.contains("row"), "which is a new node");
+      t.equal(pressed(), ["Port 2"], "port 2 is still the selected one: focus selects nothing");
+      return to(760, ".face");
+    }).then(function () {
+      focusIs(t.port(5), "the faceplate again: focus is on port 5");
+      t.equal(pressed(), ["Port 2"], "and port 2 still selected");
+      t.port(4).focus(); // not flagged, not selected: the short list leaves it out
+      return to(320, ".rows");
+    }).then(function () {
+      t.equal(t.port(4), null, "the short list leaves port 4 out");
+      focusIs(t.$(".more"), "so focus is on Show all, which opens it");
+      return to(760, ".face");
+    }).then(function () {
+      focusIs(t.port(1), "the faceplate has no Show all: focus is on its first port");
+      t.button("Back").focus();
+      return to(320, ".rows");
+    }).then(function () {
+      focusIs(t.button("Back"), "focus is on Back");
+      t.button("Ask Claude why").focus();
+      return to(760, ".face");
+    }).then(function () {
+      focusIs(t.button("Ask Claude why"), "focus is on the panel's Ask Claude why");
+      t.$("#refresh").focus();
+      return to(320, ".rows");
+    }).then(function () {
+      focusIs(t.$("#refresh"), "focus is on Refresh");
+      active().blur();
+      t.check(active() === t.doc().body, "nothing has focus");
+      return to(760, ".face");
+    }).then(function () {
+      t.check(active() === t.doc().body, "a redraw takes no focus when none was held (focus is on " + name(active()) + ")");
+      return to(320, ".rows");
+    }).then(function () {
+      // By the host's word alone: the short list, opened, then the view goes full screen and comes back.
+      t.$(".more").click();
+      old = t.port(20);
+      old.focus();
+      t.host.contextChanged({ displayMode: "fullscreen" });
+      return t.until(function () { return t.port(20) !== old; }, "the list drawn again for full screen");
+    }).then(function () {
+      focusIs(t.port(20), "full screen: focus is on port 20's new row");
+      t.equal(pressed(), ["Port 2"], "port 2 still selected");
+      return t.sleep(200);
+    }).then(function () {
+      t.equal(contexts(t).length, 1, "none of it told the model anything");
+      t.equal(t.fromView("tools/call").length + t.fromView("ui/message").length, 1, "nor called or asked anything (the tile's one call)");
+    });
+  });
+
+  // "As of" in the host's own locale and time zone, where it gives them. The moment is fixed, so the words are too:
+  // 23:30 UTC on 1 March is 13:30 on 2 March on Kiritimati (UTC+14), which has no summer time.
+  var FIXED = "2026-03-01T23:30:00.000Z";
+  function inZone(iso, locale, zone, fields) {
+    var options = { timeZone: zone };
+    Object.keys(fields).forEach(function (k) { options[k] = fields[k]; });
+    return new Intl.DateTimeFormat(locale, options).format(new Date(iso));
+  }
+  var CLOCK = { hour: "numeric", minute: "2-digit" }, DATE = { year: "numeric", month: "short", day: "numeric" };
+  function fixedCore() { var model = clone(window.SAMPLES["device-diagnostics"].results.core); model.builtAt = FIXED; return model; }
+  S.scenario("H17c \"As of\" is written in the host's locale and time zone; one the browser does not know is left out, each on its own", { sample: "devices", flags: ALL, context: { locale: "en-GB", timeZone: "Pacific/Kiritimati" } }, function (t) {
+    function line() { return t.text(".asof"); }
+    function then(changed, expected, what) {
+      return function () {
+        t.host.contextChanged(changed);
+        return t.sleep(100).then(function () { t.equal(line(), expected, what); });
+      };
+    }
+    function words(locale, zone) { return "As of " + inZone(FIXED, locale, zone, DATE) + ", " + inZone(FIXED, locale, zone, CLOCK) + HINT; }
+    t.host.send(resultOf(fixedCore()));
+    return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch").then(function () {
+      t.equal(line(), "As of 2 Mar 2026, 13:30" + HINT, "British words, Kiritimati's clock and date");
+      t.equal(line(), words("en-GB", "Pacific/Kiritimati"), "as Intl writes it for that locale and zone");
+    })
+      .then(then({ timeZone: "Pacific/Pago_Pago" }, words("en-GB", "Pacific/Pago_Pago"), "the zone changed (UTC-11: 12:30 on 1 March)"))
+      .then(function () { t.check(/^As of 1 Mar 2026, 12:30/.test(line()), "12:30 on 1 March (" + line() + ")"); })
+      .then(then({ locale: "de-DE", timeZone: "Europe/Berlin" }, words("de-DE", "Europe/Berlin"), "a German host in Berlin"))
+      .then(function () { t.check(/^As of 2\. \S+ 2026, 0?0:30 /.test(line()), "half past midnight on the 2nd (" + line() + ")"); })
+      // Each is taken on its own: a zone the browser does not know leaves the locale in use, and the other way round.
+      .then(then({ locale: "en-GB", timeZone: "Mars/Olympus_Mons" }, words("en-GB", undefined), "an unknown time zone: the browser's zone, the host's locale"))
+      .then(then({ locale: "not a locale!", timeZone: "Pacific/Kiritimati" }, words(undefined, "Pacific/Kiritimati"), "a malformed locale: the browser's locale, the host's zone"))
+      .then(then({ locale: "not a locale!", timeZone: "Mars/Olympus_Mons" }, words(undefined, undefined), "neither known: the browser's own"))
+      .then(then({ locale: "en-GB", timeZone: "Pacific/Kiritimati" }, words("en-GB", "Pacific/Kiritimati"), "both again"))
+      .then(then({ locale: 5, timeZone: { name: "UTC" } }, words(undefined, undefined), "neither is a string: the browser's own"))
+      .then(then({ locale: "", timeZone: "" }, words(undefined, undefined), "empty strings: the browser's own"))
+      .then(then({ locale: null, timeZone: null }, words(undefined, undefined), "null: the browser's own"))
+      .then(function () {
+        t.equal(words(undefined, undefined), "As of " + dated(FIXED) + HINT, "the browser's own is what the other H17c scenarios expect");
+        t.equal(t.fromView("tools/call").length + contexts(t).length, 0, "none of it calls or tells anything");
+      });
+  });
+
+  // What counts as today is the host's today. A moment twelve hours back is the same day where it is now evening,
+  // and yesterday where it is now morning: one of the two differs from the browser's own answer, whatever its zone.
+  S.scenario("H17c \"today\" is today in the host's time zone: no date for the same day there, the date for another", { sample: "devices", flags: ALL }, function (t) {
+    // Etc/GMT+N is N hours behind UTC. The zone where it is now about this hour of the day:
+    function zoneAt(hour) { var behind = ((new Date().getUTCHours() - hour + 35) % 24) - 11; return "Etc/GMT" + (behind < 0 ? "-" + -behind : "+" + behind); }
+    var evening = zoneAt(18), morning = zoneAt(6), model = clone(t.sample.results.core);
+    model.builtAt = ago(12 * 3600000);
+    var year = String(new Date(model.builtAt).getUTCFullYear());
+    t.host.contextChanged({ timeZone: evening });
+    t.host.send(resultOf(model));
+    return t.until(function () { return t.text("h1") === "Core Switch"; }, "Core Switch").then(function () {
+      t.equal(t.text(".asof"), "As of " + inZone(model.builtAt, undefined, evening, CLOCK) + HINT, evening + ", where it is evening: twelve hours ago was this morning, so the time alone");
+      t.check(t.text(".asof").indexOf(year) < 0, "no date in it (" + t.text(".asof") + ")");
+      t.host.contextChanged({ timeZone: morning });
+      return t.until(function () { return t.text(".asof").indexOf(year) > 0; }, "the date, in " + morning, 1500).then(null, function (error) { t.check(false, error.message + " (" + t.text(".asof") + ")"); });
+    }).then(function () {
+      t.equal(t.text(".asof"), "As of " + inZone(model.builtAt, undefined, morning, DATE) + ", " + inZone(model.builtAt, undefined, morning, CLOCK) + HINT, morning + ", where it is morning: twelve hours ago was yesterday evening, so the date too");
+    });
+  });
+
   S.byHand("H16 the view blends into the chat in both themes under the host's colours", "needs eyes: tick 'host colours' on the host page and switch the theme");
-  S.byHand("H17 the port list reads well on a phone", "needs eyes: tick 'phone: 320 px, coarse pointer' with the big sample, then Show all");
+  S.byHand("H17 the port list reads well on a phone", "needs eyes: tick 'phone: 320 px, touch' with the big sample, then Show all");
   S.byHand("H17 a screen reader reads the status line when it changes", "needs a screen reader: cancel a call, and hold a result for 60 s");
 
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
@@ -1909,6 +2368,41 @@
     [["--border-radius-md", "8px"], true],
     [["--shadow-hairline", "0 0 0 1px rgba(0, 0, 0, 0.1)"], true],
     [["--font-mono", "ui-monospace, monospace"], true],
+  ]);
+
+  // What a browser gives back for a resolved colour (getComputedStyle), and how opaque that is. Anything it cannot
+  // read counts as 0, so the bridge never takes it for a colour to write in.
+  S.table("resolvedAlpha", [
+    [["rgb(20, 20, 19)"], 1],
+    [["rgba(20, 20, 19, 0.5)"], 0.5],
+    [["rgba(0, 0, 0, 0)"], 0],
+    [["rgba(255, 255, 255, 0.87)"], 0.87],
+    [["oklch(0.98 0 0)"], 1],
+    [["oklch(0.5 0.1 20 / 0.2)"], 0.2],
+    [["oklab(0.5 0 0 / none)"], 0],
+    [["color(srgb 0.1 0.1 0.1)"], 1],
+    [["color(srgb 1 0 0 / 0.5)"], 0.5],
+    [["color(display-p3 1 0 0 / 0.25)"], 0.25],
+    [["lab(29 39 20 / 1)"], 1],
+    [["oklch(0.5 0.1 20 / 1.00000e-7)"], 1e-7],
+    [["rgb(0 0 0 / 50%)"], 0.5],
+    [["rgb(0 0 0 / 0%)"], 0],
+    [["  RGBA(1, 2, 3, 0.75)  "], 0.75],
+    [["rgba(1, 2, 3, 7)"], 1], // out of range: held to 0-1
+    [["oklch(0.5 0 0 / -1)"], 0],
+    // not a shape it knows: 0
+    [["rgba(1, 2, 3)"], 0],
+    [["rgba(1, 2, 3, x)"], 0],
+    [["oklch(0.5 0 0 / )"], 0],
+    [["oklch(0.5 0 0 / 0.5 / 0.5)"], 0],
+    [["rgb(1, 2, 3"], 0],
+    [["color-mix(in srgb, rgb(0, 0, 0), red)"], 0],
+    [["canvastext"], 0],
+    [["transparent"], 0],
+    [[""], 0],
+    [[null], 0],
+    [[], 0],
+    [[0.9], 0],
   ]);
 
   S.byHand("H6 the theme blend and colours look right in each theme", "needs eyes: open the host page and switch the theme");

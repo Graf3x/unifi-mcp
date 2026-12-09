@@ -75,9 +75,25 @@ public class ViewTests
             Assert.Equal("{\"prefersBorder\":false}", html.Meta?["ui"]?.ToJsonString());
             Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", html.Meta!.ToJsonString()); // and nothing beside it
         }
-        // Read twice: each answer carries its own copy (a JSON node has one parent).
+        // Read twice: the second answer says the same on the wire.
         var again = await h.Client.ReadResourceAsync(Uri);
         Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", Assert.IsType<TextResourceContents>(Assert.Single(again.Contents)).Meta?.ToJsonString());
+    }
+
+    // The wire cannot tell one _meta object handed out twice from two: both serialise alike. So two answers are compared
+    // before they are serialised: each has a _meta of its own, and a change to one is not seen in the other.
+    [Fact]
+    public void Each_answer_for_a_view_has_its_own_meta()
+    {
+        var first = ViewResources.Contents(Uri, "<p>page</p>");
+        var second = ViewResources.Contents(Uri, "<p>page</p>");
+        Assert.NotSame(first, second);
+        Assert.NotSame(first.Meta, second.Meta);
+        Assert.NotSame(first.Meta!["ui"], second.Meta!["ui"]);
+        first.Meta["ui"]!["prefersBorder"] = true;
+        first.Meta["added"] = 1;
+        Assert.Equal("{\"ui\":{\"prefersBorder\":false}}", second.Meta.ToJsonString());
+        Assert.Equal((Uri, ViewResources.MimeType, "<p>page</p>"), (second.Uri, second.MimeType, second.Text));
     }
 
     // Without the tag a browser gives the frame an opaque backdrop whenever its colour scheme differs from the host's,
@@ -94,19 +110,32 @@ public class ViewTests
     // P3b, pinned as text in the bridge. What a host may style: custom properties of four families, and in their values
     // only functions that load nothing (never one that fetches an image or a font). The host's colours make the ground
     // transparent only when its ground and its text both passed and are colours a browser can use, with no variable
-    // inside. The theme and the colour scheme go on <html> together, so light-dark() resolves for the theme shown.
+    // inside, no CSS-wide keyword and no currentcolor; the text, and the secondary text when there is one, must also be
+    // at least half opaque as the browser resolves it. The theme and the colour scheme go on <html> together, so
+    // light-dark() resolves for the theme shown, and the mark is worked out again when the theme turns. The host's word
+    // on touch goes on <html> too, and the height the host is told is watched on the body's border box.
     [Theory]
     [InlineData("var STYLE_FUNCTIONS = [\"light-dark\", \"rgb\", \"rgba\", \"hsl\", \"hsla\", \"oklch\", \"oklab\", \"color-mix\", \"calc\", \"var\"];")]
     [InlineData("var STYLE_NAME = /^--(color|font|border|shadow)-[a-z0-9-]+$/;")]
     [InlineData("if (typeof value !== \"string\" || value.length > 200 || !value.trim()) return false;")]
     [InlineData("if (/[;{}<>\\\\@\"']/.test(value)) return false;")]
-    [InlineData("return value.toLowerCase().indexOf(\"var(\") < 0 && !!(window.CSS && CSS.supports && CSS.supports(\"color\", value));")]
-    [InlineData("if (colour(\"--color-background-primary\") && colour(\"--color-text-primary\")) root.dataset.hostColours = \"1\";")]
+    [InlineData("var NO_COLOUR = [\"inherit\", \"initial\", \"unset\", \"revert\", \"revert-layer\"];")]
+    [InlineData("if (text.indexOf(\"var(\") >= 0 || text.indexOf(\"currentcolor\") >= 0 || NO_COLOUR.indexOf(text) >= 0) return false;")]
+    [InlineData("return !!(window.CSS && CSS.supports && CSS.supports(\"color\", value));")]
+    [InlineData("var HALF = 0.5;")]
+    [InlineData("return resolvedAlpha(resolved) >= HALF;")]
+    [InlineData("var ground = gave(\"--color-background-primary\") && usableColour(given[\"--color-background-primary\"]);")]
+    [InlineData("if (ground && ink(\"--color-text-primary\") && (!gave(\"--color-text-secondary\") || ink(\"--color-text-secondary\"))) root.dataset.hostColours = \"1\";")]
+    [InlineData("if (systemLight && systemLight.addEventListener) systemLight.addEventListener(\"change\", restyle);")]
+    [InlineData("if (systemLight && systemLight.removeEventListener) systemLight.removeEventListener(\"change\", restyle);")]
+    [InlineData("if (isObject(capabilities) && capabilities.touch === true) root.dataset.touch = \"1\";")]
+    [InlineData("else delete root.dataset.touch;")]
+    [InlineData("observer.observe(document.body, { box: \"border-box\" });")]
     [InlineData("else delete root.dataset.hostColours;")]
     [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
     [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
     [InlineData("Math.min(100, Math.max(0, insets[side]))")]
-    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue };")]
+    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha };")]
     public void The_bridge_filters_what_a_host_may_style(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
 
@@ -122,13 +151,20 @@ public class ViewTests
     }
 
     // P3b in the device page, pinned as text: both html and body go transparent under the host's checked colours and
-    // only then; the safe area pads the body; a coarse pointer gets 44 px targets; and below 480 px a list of rows
-    // stands in for the faceplate (six 44 px ports with their gaps need 289 px, and a 320 px frame has 270).
+    // only then; the safe area pads the body; touch (the host's word, or any coarse pointer) gets 44 px targets; and
+    // below 480 px a list of rows stands in for the faceplate (six 44 px ports with their gaps need 289 px, and a
+    // 320 px frame has 270). The light status colours are the ones measured at 4.5:1 or better, a disabled port's
+    // number is not dimmed, and the teardown takes the page's resize listener off.
     [Theory]
     [InlineData("html, body { margin: 0; background: var(--ground); }")]
     [InlineData("html[data-host-colours=\"1\"], html[data-host-colours=\"1\"] body { background: transparent; }")]
     [InlineData("padding: calc(12px + var(--safe-top, 0px)) calc(12px + var(--safe-right, 0px)) calc(12px + var(--safe-bottom, 0px)) calc(12px + var(--safe-left, 0px));")]
-    [InlineData("@media (pointer: coarse) {\n    .port, .others .port, .action, .tile { min-width: 44px; min-height: 44px; }")]
+    [InlineData("@media (any-pointer: coarse) {\n    .port, .others .port, .action, .tile { min-width: 44px; min-height: 44px; }\n    .sk-port { width: 44px; height: 44px; }\n  }")]
+    [InlineData(":root[data-touch=\"1\"] :is(.port, .others .port, .action, .tile) { min-width: 44px; min-height: 44px; }")]
+    [InlineData(":root[data-touch=\"1\"] .sk-port { width: 44px; height: 44px; }")]
+    [InlineData("--blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;")]
+    [InlineData(".look-off, .swatch.look-off { border-style: dashed; border-color: color-mix(in srgb, var(--muted) 55%, transparent); }")]
+    [InlineData("window.removeEventListener(\"resize\", relayout);")]
     [InlineData("min-height: 44px;")]
     [InlineData("var NARROW = 480;")]
     [InlineData("var TEN_MINUTES = 600000;")]

@@ -11,9 +11,10 @@
    Self-test-only hooks, never in a served page: a scenario's "clock" scales every setTimeout in its frame (0.01 turns
    the bridge's 60 s into 0.6 s), and its "patch" rewrites the page's text before it loads ([from, to] pairs, each
    "from" found exactly once), for example to add a COMPAT entry or to take a page rule out and show what is left. Its
-   "coarse" forces the page's coarse-pointer rules on (ViewHost.coarse), since a script cannot make a desktop
-   browser's pointer coarse; where the pointer really is coarse, the scenarios file leaves it off and the page runs as
-   served. ?only=<text> runs only the scenarios whose name contains it.
+   "coarse" forces the page's coarse-pointer rules on (ViewHost.coarse), since a script cannot give a desktop browser
+   a coarse pointer; where a pointer really is coarse, the scenarios file leaves it off and the page runs as served.
+   (The same rules also come on at the host's word, deviceCapabilities.touch, which needs no hook: a scenario's
+   "context" says it.) ?only=<text> runs only the scenarios whose name contains it.
 
    A scenario's "context" (an object, or a function of the theme that returns one) goes into the host context the
    handshake carries, over the host's own fields; t.host.contextChanged(fields) sends a change later.

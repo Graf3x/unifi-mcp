@@ -53,7 +53,7 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <legend>The host's context (a change is sent at once, as host-context-changed)</legend>
   <label><input type="checkbox" id="hostcolours"> host colours (a Claude-like set, with values a view must refuse)</label>
   <label><input type="checkbox" id="safearea"> safe area 40 px top</label>
-  <label><input type="checkbox" id="phone"> phone: 320 px, coarse pointer (reloads; the page's coarse-pointer rules are forced on)</label>
+  <label><input type="checkbox" id="phone"> phone: 320 px, touch (reloads; the host says deviceCapabilities.touch, so the page as served has its 44 px targets)</label>
   <button id="withdraw" type="button">Withdraw styles</button>
 </fieldset>
 <fieldset id="behaviour">
@@ -142,10 +142,11 @@ window.ViewHost = (function () {
   var HOST_COLOURS = both(CLAUDE_LIKE, HOSTILE);
   var PLAIN_STYLES = { "--font-sans": "Georgia, serif" };
 
-  /* Development only. A desktop browser's pointer is fine and a page cannot make it coarse, so to see and measure the
-     44 px rules here, the page's one "@media (pointer: coarse)" is rewritten to a query that always matches. On a
-     device whose pointer really is coarse the page needs no rewriting. */
-  var COARSE = "@media (pointer: coarse)";
+  /* Development only, for the self-test. A page's 44 px rules come on at the host's word (deviceCapabilities.touch,
+     which the "phone" switch sends) and for any coarse pointer. A desktop browser has no coarse pointer and a page
+     cannot give it one, so to measure that second way, the page's one "@media (any-pointer: coarse)" is rewritten to a
+     query that always matches. On a device that has a coarse pointer the page needs no rewriting. */
+  var COARSE = "@media (any-pointer: coarse)";
   function coarse(page) {
     var count = page.split(COARSE).length - 1;
     if (count !== 1) throw new Error("The page must hold exactly one \"" + COARSE + "\" rule; it holds " + count + ".");
@@ -375,7 +376,7 @@ window.ViewHost = (function () {
     problem.hidden = true;
     // The way a host does it: read the HTML (here with the bridge spliced in, as the server does) and hand it to the
     // sandboxed frame.
-    ViewHost.readPage(view).then(function (html) { host.load(phone ? ViewHost.coarse(html) : html); }).then(null, function (error) {
+    ViewHost.readPage(view).then(function (html) { host.load(html); }).then(null, function (error) {
       frame.removeAttribute("srcdoc");
       fail(error.message + (location.protocol === "file:" || error instanceof TypeError
         ? " Serve the repository root over HTTP (any static file server) and open tests/view-host/index.html from there." : ""));

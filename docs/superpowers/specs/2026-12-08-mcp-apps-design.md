@@ -137,8 +137,13 @@ Each decision states what was chosen and why. The plan holds the implementation 
 
 - `prefersBorder: false`, set explicitly.
 - When the host gives valid background and text colours, `html` and `body` are both transparent (`data-host-colours="1"`).
-  Valid means each passes the style filter and is a usable colour (`CSS.supports("color", v)`, no `var(`), so a value
-  such as `banana` never makes the ground transparent. Otherwise the page paints its own ground.
+  Valid means each passes the style filter and is a usable colour (`CSS.supports("color", v)`, no `var(`, no CSS-wide
+  keyword and no `currentcolor`), so a value such as `banana` or `inherit` never makes the ground transparent. The
+  text colour must also be at least half opaque as the browser resolves it for the theme shown, and so must
+  `--color-text-secondary` when the host gives one, so `transparent` never leaves text that cannot be seen. Otherwise
+  the page paints its own ground.
+- The status colours stay the page's own, each at least 4.5:1 as text on the page's own ground and on a host's grounds
+  for the same theme.
 - Withdrawn variables are cleared.
 - No `preferredDisplayMode`: it would move every answer card to the side panel.
 
@@ -247,7 +252,8 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - **Fixed height and a maximum height are honoured separately.**
 
 **D13. Staleness.** Every view shows "As of <time>" from `builtAt`, plus "(older than 10 minutes)" once it is. There is
-no timer.
+no timer. A message screen is a view too. The time is written in `hostContext.locale` and `hostContext.timeZone` where
+the host gives them and the browser knows them, else in the browser's own; "today" is today in that time zone.
 
 **D14. Rules in C#, once.**
 
@@ -380,5 +386,6 @@ written agreement, quoted here with its date.*
 | R5 | `_meta` may or may not count toward Claude's ~150,000-character threshold | The budget assumes it does (120,000 characters combined) | Check B records large-view hydration |
 | R6 | WAN `downtime_history` fields other than `start`/`end`, and some WAN event keys, are unknown | Unknown fields are left out, and unknown keys are `other`, never guessed | Check B captures the key names |
 | R7 | The model can type a secret into a write body, which the form shows | The owner must see what is sent; the preview withholds secret-named values | Never: this is by design |
+| R8 | A host font family written in quotes (`"Anthropic Sans", sans-serif`) is refused by the style filter, which takes no quote, so the page keeps its own system font | A quoted family that names a web font could not be shown anyway: the page loads nothing (no CSP entry, and `styles.css.fonts` is never read). One that is installed on the device is lost with it; unquoted families and the generic ones pass. Taking quotes would widen the filter for no font a host can count on | A page is allowed to load the host's fonts, or a host is seen to send only quoted families |
 
 *Add rows as phases accept further risks. Each row says why it was accepted, and when to look again.*

@@ -54,20 +54,26 @@ public static class ViewResources
     }
 
     /// <summary>
-    /// A static resource at <paramref name="uri"/> that answers with the served page, spliced once. The content item's
-    /// <c>_meta.ui</c> is exactly <c>{"prefersBorder": false}</c>: the page blends into the chat under the host's colours
-    /// and draws its own surfaces, so a host's card around it would be a second frame. Each answer gets its own copy.
+    /// A static resource at <paramref name="uri"/> that answers with the served page, spliced once; each read gets a
+    /// content item of its own (<see cref="Contents"/>).
     /// </summary>
     internal static McpServerResource Create(string uri, string name, string title, string logicalName)
     {
         var html = Page(logicalName);
-        return McpServerResource.Create(() => new TextResourceContents
-            {
-                Uri = uri, MimeType = MimeType, Text = html,
-                Meta = new JsonObject { ["ui"] = new JsonObject { ["prefersBorder"] = false } },
-            },
+        return McpServerResource.Create(() => Contents(uri, html),
             new McpServerResourceCreateOptions { UriTemplate = uri, Name = name, Title = title, MimeType = MimeType });
     }
+
+    /// <summary>
+    /// One answer's content item for a view. Its <c>_meta.ui</c> is exactly <c>{"prefersBorder": false}</c>: the page
+    /// blends into the chat under the host's colours and draws its own surfaces, so a host's card around it would be a
+    /// second frame. The <c>_meta</c> is built anew each time, so nothing that touches one answer's reaches another's.
+    /// </summary>
+    internal static TextResourceContents Contents(string uri, string html) => new()
+    {
+        Uri = uri, MimeType = MimeType, Text = html,
+        Meta = new JsonObject { ["ui"] = new JsonObject { ["prefersBorder"] = false } },
+    };
 
     internal static IEnumerable<McpServerResource> All() => Views.Select(v => Create(v.Uri, v.Name, v.Title, v.LogicalName));
 }

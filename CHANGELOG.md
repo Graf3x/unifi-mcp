@@ -13,7 +13,8 @@ follow [Semantic Versioning](https://semver.org/).
 - The device view handles cancel, unanswered and refused requests and host pings, shows a skeleton while the call runs,
   and tells the model nothing until the user acts.
 - The device view takes the host's colours, asks for no border, keeps phone-sized targets and safe areas, and shows
-  when its data was read.
+  when its data was read, in the host's locale and time zone. Its light blue and orange are darker and a disabled
+  port's number is no longer dimmed, so every text has at least 4.5:1 contrast.
 
 ## 0.14.0
 

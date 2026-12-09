@@ -37,6 +37,20 @@ function safeStyleValue(name, value) {
   return calls.every(function (call) { return STYLE_FUNCTIONS.indexOf(call.slice(0, -1).toLowerCase()) >= 0; });
 }
 
+/* How opaque a colour is, from the text a browser gives back for it once resolved (getComputedStyle), 0 to 1. Pure.
+   Browsers write a resolved colour's alpha last, as "rgba(r, g, b, a)" or after a "/" in every other form, and leave it
+   out when it is 1. Text of neither shape, and an alpha that is no number ("none"), count as 0, so a colour this cannot
+   read is never taken for a solid one. */
+function resolvedAlpha(resolved) {
+  if (typeof resolved !== "string") return 0;
+  var text = resolved.trim().toLowerCase();
+  var written = /^rgba\((?:[^,()/]+,){3}([^,()/]+)\)$/.exec(text) || /^[a-z-]+\([^()/]*\/([^()/]+)\)$/.exec(text);
+  if (!written) return /^[a-z-]+\([^()/]+\)$/.test(text) && text.indexOf("rgba(") !== 0 ? 1 : 0;
+  var alpha = written[1].trim(), number = /^[0-9.e+-]+%?$/.test(alpha) ? parseFloat(alpha) : NaN;
+  if (!isFinite(number)) return 0;
+  return Math.min(1, Math.max(0, alpha.slice(-1) === "%" ? number / 100 : number));
+}
+
 function createApp(info) {
   "use strict";
   var nextId = 1, pending = new Map(), context = null, lastHeight = -1, observer = null;
@@ -102,21 +116,38 @@ function createApp(info) {
     root.setAttribute("data-theme", theme);
     root.style.colorScheme = theme;
   }
-  if (systemLight && systemLight.addEventListener) systemLight.addEventListener("change", applyTheme);
-  applyTheme();
 
-  /* A colour the page can stand on: one the browser can use as it is, with no variable in it (a variable may resolve to
-     nothing, or to something that is no colour). */
+  /* A colour the page can stand on: one the browser can use as it is. Not one with a variable in it (a variable may
+     resolve to nothing, or to something that is no colour), and not a word that names no colour of its own: the
+     CSS-wide keywords, which a browser takes for any property, and currentcolor, which is whatever the text already
+     is. */
+  var NO_COLOUR = ["inherit", "initial", "unset", "revert", "revert-layer"];
   function usableColour(value) {
-    return value.toLowerCase().indexOf("var(") < 0 && !!(window.CSS && CSS.supports && CSS.supports("color", value));
+    var text = value.trim().toLowerCase();
+    if (text.indexOf("var(") >= 0 || text.indexOf("currentcolor") >= 0 || NO_COLOUR.indexOf(text) >= 0) return false;
+    return !!(window.CSS && CSS.supports && CSS.supports("color", value));
+  }
+  /* A colour text can be written in: a usable colour that is at least half opaque as the browser resolves it for the
+     theme shown (light-dark() picks its side there), so "transparent" and a colour with next to no alpha never count.
+     It is resolved on a probe that is on the page only while it is read. */
+  var HALF = 0.5;
+  function usableInk(value) {
+    if (!usableColour(value)) return false;
+    var probe = document.createElement("span");
+    probe.style.color = value;
+    root.appendChild(probe);
+    var resolved = getComputedStyle(probe).color;
+    root.removeChild(probe);
+    return resolvedAlpha(resolved) >= HALF;
   }
   /* The host's style variables, on <html>. Everything put there before is removed first, so a variable the host
      withdrew or changed to something refused is gone; then each one that passes the filter is written. The host's
      stylesheet text for fonts is never read: it would load them.
      data-host-colours="1" tells the page it may drop its own ground and stand on the host's: set only when the host's
-     ground and its text both passed and are usable colours, so the page never ends up see-through under a text colour
-     that was not checked against what shows behind it. A value that passes the filter but is no colour is still written
-     as a variable; it just never earns the mark. */
+     ground passed and is a usable colour, its text passed and is a colour text can be written in, and its secondary
+     text, when it gives one, is such a colour too. So the page never ends up see-through under a text colour that was
+     not checked, nor with its lesser text (a timestamp, a port's state) invisible. A value that passes the filter but
+     is no colour is still written as a variable; it just never earns the mark. */
   var styled = [];
   function applyHostStyles(variables) {
     styled.forEach(function (name) { root.style.removeProperty(name); });
@@ -127,9 +158,25 @@ function createApp(info) {
       root.style.setProperty(name, given[name]);
       styled.push(name);
     });
-    function colour(name) { return styled.indexOf(name) >= 0 && usableColour(given[name]); }
-    if (colour("--color-background-primary") && colour("--color-text-primary")) root.dataset.hostColours = "1";
+    function gave(name) { return styled.indexOf(name) >= 0; }
+    function ink(name) { return gave(name) && usableInk(given[name]); }
+    var ground = gave("--color-background-primary") && usableColour(given["--color-background-primary"]);
+    if (ground && ink("--color-text-primary") && (!gave("--color-text-secondary") || ink("--color-text-secondary"))) root.dataset.hostColours = "1";
     else delete root.dataset.hostColours;
+  }
+  /* The theme and the styles together: the mark depends on the theme (a light-dark() colour is checked for the side
+     that shows), so it is worked out again whenever the theme may have changed, the system's included. */
+  function restyle() {
+    applyTheme();
+    applyHostStyles(context && isObject(context.styles) ? context.styles.variables : null);
+  }
+  if (systemLight && systemLight.addEventListener) systemLight.addEventListener("change", restyle);
+  applyTheme();
+  /* Whether the user touches the screen, as the host says (deviceCapabilities.touch): data-touch="1" on <html>, for the
+     page's finger-sized targets. Only true counts; anything else, or a host that says nothing, takes the mark away. */
+  function applyTouch(capabilities) {
+    if (isObject(capabilities) && capabilities.touch === true) root.dataset.touch = "1";
+    else delete root.dataset.touch;
   }
   /* The host's safe area, as --safe-top, -right, -bottom and -left on <html>, in px: each side a finite number, kept
      between 0 and 100. A side the host withdrew, or gave as anything else, is 0 again (the property goes). */
@@ -145,13 +192,15 @@ function createApp(info) {
     var merged = {};
     [context, over].forEach(function (part) { Object.keys(part || {}).forEach(function (key) { merged[key] = part[key]; }); });
     context = merged;
-    applyTheme();
-    applyHostStyles(isObject(context.styles) ? context.styles.variables : null);
+    restyle();
     applyInsets(context.safeAreaInsets);
+    applyTouch(context.deviceCapabilities);
     emit("context", context);
   }
   /* Height only. The page fills whatever width it is given, and a host applies a width it is told: one measured
-     while a scrollbar is showing would narrow the frame a little more each time the page grows. */
+     while a scrollbar is showing would narrow the frame a little more each time the page grows. The height is the
+     body's with its padding, so the observer watches that box (the border box): a safe area that changes only the
+     padding still changes the height the host must give. */
   function reportSize() {
     var height = document.body.offsetHeight;
     if (height === lastHeight) return;
@@ -166,7 +215,7 @@ function createApp(info) {
     phase = "closed";
     window.removeEventListener("message", receive);
     GESTURES.forEach(function (type) { window.removeEventListener(type, act, true); });
-    if (systemLight && systemLight.removeEventListener) systemLight.removeEventListener("change", applyTheme);
+    if (systemLight && systemLight.removeEventListener) systemLight.removeEventListener("change", restyle);
     if (observer) observer.disconnect();
     pending.forEach(function (waiting) { clearTimeout(waiting.timer); });
     pending.clear();
@@ -234,7 +283,7 @@ function createApp(info) {
     phase = "ready";
     notify("ui/notifications/initialized");
     merge(isObject(initialized.hostContext) ? initialized.hostContext : null);
-    if (window.ResizeObserver) { observer = new ResizeObserver(reportSize); observer.observe(document.body); }
+    if (window.ResizeObserver) { observer = new ResizeObserver(reportSize); observer.observe(document.body, { box: "border-box" }); }
     reportSize();
     return initialized;
   }, function (error) {
@@ -304,4 +353,4 @@ function createApp(info) {
   };
 }
 /* DOM-free helpers, open to the development host's table cases; later phases add to it. */
-createApp.pure = { safeStyleValue: safeStyleValue };
+createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha };

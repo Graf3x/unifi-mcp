@@ -15,13 +15,15 @@
   }
   :root[data-theme="light"] {
     --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
-    --blue: #1F6FD6; --orange: #B25E00; --red: #C8324A; --on: #FFFFFF;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
   }
   /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
-     its text are both colours a browser can use (data-host-colours="1"). Then the page paints no ground, on html or on
-     body, and the chat shows through. What the host left out follows its own two colours, never the palette above, so
-     its text is never drawn on our surface, nor ours on its ground. The status colours (blue, orange, red and the text
-     on them) stay ours either way, for checked contrast. */
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
   :root[data-host-colours="1"] {
     --text: var(--color-text-primary);
     --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
@@ -62,7 +64,8 @@
   #app > .asof { margin-bottom: 8px; }
 
   /* The faceplate. A port's look: up (blue), slow (orange, marked ~), fault (pink-red, marked !), no link (outline),
-     disabled (dimmed). Fault and slow carry a mark so colour is not the only signal. */
+     disabled (a dashed outline, fainter). Fault and slow carry a mark so colour is not the only signal. A disabled port
+     is still a button that opens its details, so only its outline is faint: its number keeps the text's contrast. */
   .face { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); padding: 12px; }
   .block { display: grid; grid-auto-flow: column; grid-template-rows: repeat(2, auto); gap: 6px 5px; }
   .block.row { grid-template-rows: auto; }
@@ -86,7 +89,7 @@
   .look-up { background: var(--blue); border-color: var(--blue); color: var(--on); }
   .look-slow { background: var(--orange); border-color: var(--orange); color: var(--on); }
   .look-fault { background: var(--red); border-color: var(--red); color: var(--on); }
-  .look-off { border-style: dashed; opacity: .45; }
+  .look-off, .swatch.look-off { border-style: dashed; border-color: color-mix(in srgb, var(--muted) 55%, transparent); }
   .port[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
   .port .mark { position: absolute; top: -1px; right: 3px; font-size: 11px; font-weight: 700; line-height: 1.1; }
   .poe::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 2px; height: 2px; border-radius: 1px; background: currentColor; }
@@ -120,11 +123,16 @@
   @keyframes pulse { 50% { opacity: .45; } }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-  /* A finger needs 44 px. From 480 px up the faceplate's ports fit at that size; below it the list above takes over. */
-  @media (pointer: coarse) {
+  /* A finger needs 44 px. From 480 px up the faceplate's ports fit at that size; below it the list above takes over.
+     Whether a finger is in use is the host's word (deviceCapabilities.touch, which the bridge puts on <html> as
+     data-touch="1"), or any coarse pointer the browser knows of, not only the first: a laptop with a touch screen and a
+     tablet with a trackpad are touched too. The same rules, once for each. */
+  @media (any-pointer: coarse) {
     .port, .others .port, .action, .tile { min-width: 44px; min-height: 44px; }
     .sk-port { width: 44px; height: 44px; }
   }
+  :root[data-touch="1"] :is(.port, .others .port, .action, .tile) { min-width: 44px; min-height: 44px; }
+  :root[data-touch="1"] .sk-port { width: 44px; height: 44px; }
 </style>
 </head>
 <body>
@@ -175,16 +183,20 @@
   }
   /* Redraws the port panel on screen, its buttons from what the host offers now; null when no panel shows. */
   var redrawPanel = null;
+  /* The port buttons on screen, as { port, button }; none when no device with ports shows. */
+  var portButtons = [];
   function replace(nodes) {
     redrawPanel = null;
+    portButtons = [];
     root.textContent = "";
     nodes.forEach(function (node) { root.appendChild(node); });
   }
 
   /* --- what the host says about the frame, and how old the data is ---------------------------------------------- */
 
-  /* The bridge puts the host's theme, style variables and safe area on the page. The page itself takes from the
-     host's context only how wide its container is and whether it fills the screen. */
+  /* The bridge puts the host's theme, style variables, safe area and word on touch on the page. The page itself takes
+     from the host's context only how wide its container is, whether it fills the screen, and the locale and time zone
+     to write a time in. */
   var hostContext = null;
   var NARROW = 480;
   /* Whether the port list stands in for the faceplate: the container's width as the host states it, else the window's,
@@ -199,22 +211,66 @@
      flagged ports, with "Show all") and whole when it fills the screen. */
   function layout() { return !narrow() ? "face" : hostContext && hostContext.displayMode === "fullscreen" ? "rows" : "few"; }
   /* The layout the device on screen was drawn for, null when it has no ports. When the host's context or the window
-     says another, the device is drawn again as it stands: nothing is told to the model, and the status line stays. */
+     says another, the device is drawn again as it stands: nothing is told to the model, and the status line stays.
+     While the first answer is still awaited, the grey shapes follow the width the same way (waiting, further down). */
   var drawnFor = null;
   function relayout() {
-    if (state.model && state.model.view === "device" && drawnFor !== null && drawnFor !== layout()) draw(state.model, false);
+    if (waiting) { if (waiting.shape !== skeletonShape(waiting.args)) drawSkeleton(); return; }
+    if (!(state.model && state.model.view === "device" && drawnFor !== null && drawnFor !== layout())) return;
+    var held = focusHeld();
+    draw(state.model, false);
+    refocus(held);
+  }
+  /* A redraw for the layout replaces every node, so the keyboard's place is carried over to the node that stands for
+     the one it was on. focusHeld says where it is, null when it is not in the view: on a port (by its index), on "Show
+     all", or on another button (by its words: Back, Refresh, Ask Claude why). refocus puts it back: on that port's new
+     button, or on "Show all" when the short list leaves the port out; from "Show all", which only the short list has,
+     on the first port; on the button with the same words. */
+  function focusHeld() {
+    var node = document.activeElement;
+    if (!node || !root.contains(node)) return null;
+    var entry = portButtons.filter(function (e) { return e.button === node; })[0];
+    return entry ? { port: entry.port.index } : node.classList.contains("more") ? { more: true } : { words: node.textContent };
+  }
+  function refocus(held) {
+    if (!held) return;
+    var more = root.querySelector(".more"), node;
+    if (held.more) node = more || (portButtons[0] && portButtons[0].button);
+    else if (held.words !== undefined) node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
+    else {
+      var entry = portButtons.filter(function (e) { return e.port.index === held.port; })[0];
+      node = entry ? entry.button : more;
+    }
+    if (node) node.focus({ preventScroll: true });
   }
 
   /* "As of" the moment the server read the data (builtAt), in the user's own time, with the date when that is not
      today, and a hint once it is more than ten minutes old (D13). There is no timer: the line is written when a screen
-     is drawn and looked at again whenever the host's context changes. A result without a readable builtAt has no line. */
+     is drawn and looked at again whenever the host's context changes. A result without a readable builtAt has no line.
+     The user's own time is the host's word where it gives one (hostContext.locale, hostContext.timeZone), else the
+     browser's: the wording follows the locale, and the clock and what counts as today follow the time zone. Each is
+     taken on its own, and only if the browser knows it (an unknown one throws), so a bad time zone does not cost the
+     locale. */
   var TEN_MINUTES = 600000;
   var asOf = null; // the line last drawn, and the moment it speaks of
+  function hostsOwn(field, known) {
+    var value = hostContext && hostContext[field];
+    if (typeof value !== "string" || !value) return undefined;
+    try { known(value); return value; } catch (e) { return undefined; }
+  }
   function asOfText(built) {
     var now = new Date(), then = new Date(built);
-    var time = then.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
-    var when = then.toDateString() === now.toDateString() ? time
-      : then.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) + ", " + time;
+    var locale = hostsOwn("locale", function (tag) { new Intl.DateTimeFormat(tag); });
+    var zone = hostsOwn("timeZone", function (name) { new Intl.DateTimeFormat(undefined, { timeZone: name }); });
+    function written(date, fields, tag) {
+      var options = { timeZone: zone };
+      Object.keys(fields).forEach(function (k) { options[k] = fields[k]; });
+      return new Intl.DateTimeFormat(tag, options).format(date);
+    }
+    var DAY = { year: "numeric", month: "numeric", day: "numeric" };
+    var time = written(then, { hour: "numeric", minute: "2-digit" }, locale);
+    var when = written(then, DAY, "en-US") === written(now, DAY, "en-US") ? time
+      : written(then, { year: "numeric", month: "short", day: "numeric" }, locale) + ", " + time;
     return "As of " + when + (now - then > TEN_MINUTES ? " (older than 10 minutes)" : "");
   }
   function asOfLine(model) {
@@ -315,6 +371,8 @@
 
   function renderMessage(model) {
     var nodes = [el("p", "sentence", model.message || "")];
+    var stamp = asOfLine(model); // a sentence was read from the console at a moment too
+    if (stamp) nodes.push(stamp);
     var candidates = list(model.candidates);
     if (candidates.length > 0) {
       var grid = el("div", "tiles");
@@ -597,6 +655,7 @@
       }
     }
     replace(nodes);
+    portButtons = buttons;
 
     /* Keep the port that was selected; else the first fault; else the first slow port; else none. */
     function first(kind) { return ports.filter(function (p) { return p.look === kind; })[0]; }
@@ -626,23 +685,31 @@
   /* Grey shapes of what is coming while the call runs (a device's header and two rows of ports, or three rows of the
      list when narrow; else six tiles), only before the first answer; and one note if the answer has still not come
      after 60 s. That note, and the sentences for a cancelled call and for no host, go through the status line: it is
-     the live region that is already in the page, so they are read out. */
-  var answered = false, stillWaiting = null;
+     the live region that is already in the page, so they are read out.
+     waiting: the call's arguments and the shape drawn for them, while the shapes are on screen. When the frame crosses
+     480 px meanwhile they are drawn again in the other shape (relayout), and the 60 s run on from where they were. */
+  var answered = false, stillWaiting = null, waiting = null;
   function settled() {
     answered = true;
+    waiting = null;
     root.removeAttribute("aria-busy");
     if (stillWaiting !== null) { clearTimeout(stillWaiting); stillWaiting = null; }
   }
-  function skeleton(args) {
+  function skeletonShape(args) { return !(typeof args.device === "string" && args.device) ? "tiles" : narrow() ? "rows" : "face"; }
+  function drawSkeleton() {
+    waiting.shape = skeletonShape(waiting.args);
+    replace([skeleton(waiting.shape)]);
+  }
+  function skeleton(shape) {
     var shapes = el("div", "skeleton");
     shapes.appendChild(el("span", "sr-only", "Waiting for the answer…"));
     var drawn = el("div", "");
     drawn.setAttribute("aria-hidden", "true");
-    if (typeof args.device === "string" && args.device) {
+    if (shape !== "tiles") {
       var bar = el("div", "bar");
       bar.appendChild(el("div", "sk sk-title"));
       drawn.appendChild(bar);
-      if (narrow()) {
+      if (shape === "rows") {
         var rows = el("div", "rows");
         for (var r = 0; r < 3; r++) rows.appendChild(el("div", "sk sk-row"));
         drawn.appendChild(rows);
@@ -666,7 +733,8 @@
   app.onInput(function (args) {
     if (answered) return;
     root.setAttribute("aria-busy", "true");
-    replace([skeleton(args)]);
+    waiting = { args: args, shape: null };
+    drawSkeleton();
     if (stillWaiting === null) stillWaiting = setTimeout(function () {
       stillWaiting = null;
       if (!answered) setStatus("Still waiting for the answer.", "quiet");
