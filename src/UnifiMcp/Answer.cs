@@ -136,7 +136,7 @@ internal sealed class Answer
         }
     }
 
-    private static byte[] SerializeView(object model) => JsonSerializer.SerializeToUtf8Bytes(model, model.GetType(), ViewJson);
+    internal static byte[] SerializeView(object model) => JsonSerializer.SerializeToUtf8Bytes(model, model.GetType(), ViewJson);
 
     /// <summary>
     /// The text block, halved until its response fits the budget less <paramref name="reserve"/> (room kept for a view;

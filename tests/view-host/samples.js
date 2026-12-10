@@ -373,6 +373,7 @@
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
     partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
     historical: logPage(Object.assign({}, firstQuery, { until:end - 86400000, severity:"low" })),
+    nearFilterLimit: logPage(Object.assign({}, firstQuery, { event:"E".repeat(186) })),
     many: logPage(Object.assign({}, firstQuery, { until: end - 2, limit: 200 }))
   } };
   window.SAMPLES = { "system-log": logSet, "device-diagnostics": set, "client-path": pathSet, clients: whoSet };

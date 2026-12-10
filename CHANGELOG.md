@@ -7,10 +7,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- `system_log` shows the window end in its interactive view and gives text callers the next page and matching
-  `until`. Category, event and severity chips toggle individual values within that window. Large count lists are
-  grouped to leave room for events, and the view uses the space recovered when the text has to be shortened.
-
+- `system_log` now shows event counts, filters and older pages in an interactive view. Its new optional `until`
+  argument pins the window end shown in the view and in the text's next-page instructions. Category, event and
+  severity chips toggle within that window and show when a selection would exceed 200 characters. The view keeps
+  ordinary counts when it shortens a page, groups bulky counts to leave room for events, and uses space freed by
+  shorter text to show more rows.
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
   clients that sorts by any column and filters by text or network. A row with a MAC (or, to trace, a client ID) can
   ask Claude to trace its path or diagnose it. The view holds up to 300 clients and says how many it left out; the

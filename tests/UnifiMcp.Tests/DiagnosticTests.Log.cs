@@ -95,6 +95,8 @@ public partial class DiagnosticTests
     {
         var (h, time) = await StartWithClockAsync();
         await using var cleanup = h;
+        await LogAsync(h, new() { ["limit"] = 2 });
+        time.Advance(TimeSpan.FromSeconds(5));
         var (_, text) = await LogAsync(h, new() { ["limit"] = 2 });
         var cursor = System.Text.RegularExpressions.Regex.Match(text, @"More: call again with page=(\d+) and until=(\d+)");
         Assert.True(cursor.Success, text);
@@ -246,6 +248,23 @@ public partial class DiagnosticTests
             Assert.Equal(10, list[49].GetProperty("count").GetInt32());
         }
         Assert.Contains("bin-4 4, bin-3 3, bin-2 2, bin-1 1", text);
+    }
+
+    [Fact]
+    public async Task Log_row_overflow_keeps_all_ordinary_event_counts()
+    {
+        await using var h = await StartAsync();
+        var bins = Enumerable.Range(1, 45).Select(i => new { name = $"CLIENT_DISCONNECTED_AP_{i:D2}", count = i }).ToArray();
+        h.Unifi.Route("POST", V2 + "/system-log/count", JsonSerializer.Serialize(new { categories = new[] { new { name = "SECURITY", count = 200 } }, events = bins }));
+        h.Unifi.Route("POST", V2 + "/system-log/all", LogPage(200, Enumerable.Range(0, 200)
+            .Select(i => JsonSerializer.Serialize(new { id = $"entry-{i}", message = new string('x', 300), category = "CLIENT_DEVICES",
+                @event = bins[i % bins.Length].name, severity = "LOW", timestamp = 1794899000000L - i })).ToArray()));
+
+        var (view, _) = await LogAsync(h, new() { ["limit"] = 200 });
+        Assert.InRange(view.GetProperty("items").GetArrayLength(), 1, 199);
+        var counts = view.GetProperty("counts").GetProperty("events").EnumerateArray();
+        Assert.Equal(bins.Reverse().Select(b => (b.name, b.count)),
+            counts.Select(c => (c.GetProperty("name").GetString()!, c.GetProperty("count").GetInt32())));
     }
 
     [Fact]

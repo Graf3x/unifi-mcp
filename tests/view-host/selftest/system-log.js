@@ -193,6 +193,46 @@
     checkWindow();
     t.check(context(t)[0].includes("severity LOW, with a text search"), "case-normalised severity and search presence");
     t.check(!context(t)[0].includes(t.sample.results.historical.query.search), "search text stays private");
+    var low = chip(t, "severity", "LOW");
+    t.equal(low.getAttribute("aria-pressed"), "true", "lowercase severity selects the uppercase chip");
+    t.tap(low);
+    await t.until(function () { return context(t).length === 2; }, "lowercase severity cleared");
+    var cleared = Object.assign({}, t.sample.results.historical.query, { category:"SECURITY" });
+    delete cleared.severity;
+    compareCall(t, 1, cleared);
+  });
+  S.scenario("Event filter allows 200 characters and explains a blocked addition", options("nearFilterLimit"), async function (t) {
+    var q = t.sample.results.nearFilterLimit.query;
+    var blocked = chip(t, "event", "THREAT_BLOCKED");
+    t.check(disabled(blocked), "a 201-character selection is disabled");
+    var hint = t.doc().getElementById(blocked.getAttribute("aria-describedby"));
+    t.check(hint && hint.getClientRects().length && hint.textContent.includes("200 characters"), "visible limit on the disabled chip");
+    t.tap(blocked);
+    t.tap(chip(t, "event", "CLIENT_ROAMED"));
+    await t.until(function () { return context(t).length === 1; }, "200-character selection accepted");
+    compareCall(t, 0, Object.assign({}, q, { event:q.event + ",CLIENT_ROAMED" }));
+    t.tap(t.button("event: " + q.event + " ×"));
+    await t.until(function () { return context(t).length === 2; }, "room after removal");
+    compareCall(t, 1, Object.assign({}, q, { event:"CLIENT_ROAMED" }));
+    t.check(!disabled(chip(t, "event", "THREAT_BLOCKED")) && !t.doc().getElementById(hint.id), "the addition is available again");
+  });
+  S.scenario("Message screen stamps the time the answer was built", Object.assign(options(), {
+    context: { locale:"en-US", timeZone:"UTC" }
+  }), async function (t) {
+    var m = { view:"message", builtAt:"2020-01-02T03:04:00.000Z", message:"Counts unavailable." };
+    t.host.send({ jsonrpc:"2.0", method:"ui/notifications/tool-result", params:{ _meta:{ "unifi-network/view":m } } });
+    await t.until(function () { return t.text("header + p") === m.message; }, "message screen");
+    var when = new Date(m.builtAt).toLocaleString("en-US", { timeZone:"UTC", month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit" });
+    t.equal(t.text(".stamp"), "As of " + when + " (older than 10 minutes)", "message build time");
+  });
+  S.scenario("A numeric string cannot pin a log window", options(), async function (t) {
+    var m = structuredClone(t.sample.results.first);
+    m.to = m.query.until = String(m.to);
+    var fallback = "Read the log in this reply.";
+    t.host.send({ jsonrpc:"2.0", method:"ui/notifications/tool-result", params:{
+      content:[{ type:"text", text:fallback }], _meta:{ "unifi-network/view":m }
+    } });
+    await t.until(function () { return t.text("#app") === fallback; }, "invalid window falls back to the text");
   });
   S.scenario("H34b inline summary at 320 px under a 600 px cap", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true } }, function (t) {
     t.equal(t.$$("button").map(function (b) { return b.textContent; }), ["Open full view"], "one action");

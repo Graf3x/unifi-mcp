@@ -178,11 +178,20 @@
     section.append(el("h2", title), list); filters.append(section); return list;
   }
   function filterButton(list, key, value, text, next, active, clearing) {
-    if (!app.canCallTools() || next.length > 200) { list.append(el("span", text, "chip")); return; }
+    if (!app.canCallTools()) { list.append(el("span", text, "chip")); return; }
     var b = button(text, JSON.stringify([key,value,!!clearing]), function () { request({ key:key, value:next }); });
     b.className = "chip"; b.dataset.filter = key; b.dataset.value = value;
     if (!clearing) b.setAttribute("aria-pressed", String(active));
-    disable(b, busy); list.append(b);
+    var tooLong = next.length > 200;
+    if (tooLong) {
+      var id = key + "-limit";
+      if (!document.getElementById(id)) {
+        var limitHint = el("p", "The " + key + " filter allows 200 characters. Remove a selected value to add another.", "hint");
+        limitHint.id = id; list.after(limitHint);
+      }
+      b.setAttribute("aria-describedby", id);
+    }
+    disable(b, busy || tooLong); list.append(b);
   }
   function drawFilters() {
     filters.replaceChildren();

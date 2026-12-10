@@ -38,9 +38,8 @@ internal sealed record LogView(string SiteId, string BuiltAt, long Seq, LogQuery
         // Try every divisor in descending order. Halving (e.g. 75 to 37) changes the starting offset.
         var next = limit - 1;
         while (next > 1 && original % next != 0) next--;
-        // On a failed fit, group bulky count labels before giving up any events. A thousand UTF-16
-        // code units can occupy up to 6 KB in escaped JSON. Keep short count lists while trying divisors.
-        var bulkyCounts = counts is not null && counts.Categories.Concat(counts.Events).Sum(c => c.Name.Length) > 1000;
+        // On a failed fit, group counts first only when their encoded JSON takes substantial room.
+        var bulkyCounts = counts is not null && Answer.SerializeView(counts).Length > 8_000;
         var smaller = next > 0 && !bulkyCounts ? caps with { LogLimit = next }
             : caps with { LogLimit = limit, LogCounts = Math.Max(1, caps.LogCounts / 2) };
         return new(model, note, NextCaps: smaller);
