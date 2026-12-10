@@ -15,7 +15,9 @@ follow [Semantic Versioning](https://semver.org/).
   named for its kind and the time the data was read, never for a device or client. One download runs at a time: when
   the host does not confirm one, the next waits for its answer. Nothing about the export goes to Claude, and a copy of
   the view that a newer one replaced, or that the host closed, exports nothing. The control follows the host's display
-  mode, and a clipboard answer that comes after the user moved on takes no focus or selection and says nothing.
+  mode. A late clipboard answer for a copy that is no longer current says nothing. A refusal that arrives after the
+  user moved on, to the host, another control or part of the CSV, takes back no focus or selection; the view asks the
+  user to copy from the box instead.
 - `system_log` now shows event counts, filters and older pages in an interactive view. Its new optional `until`
   argument pins the window end shown in the view and in the text's next-page instructions. Category, event and
   severity chips toggle within that window and show when a selection would exceed 200 characters. The view keeps

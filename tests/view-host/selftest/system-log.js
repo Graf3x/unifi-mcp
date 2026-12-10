@@ -361,6 +361,29 @@
     t.equal(shown.map(function (c) { return c[4]; }), [0, 0, 2, 4, 5].map(function (i) { return "Example message " + i; }), "the list shows both pages");
   });
 
+  S.scenario("H37 a late refusal keeps a selection the user narrowed in the box, and a keyboard the host took", options("csv"), async function (t) {
+    var held = C.heldClipboard(t), commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 1 && C.selected(t, t.$("textarea.copy")); }, "the clipboard asked, the box selected");
+    var area = t.$("textarea.copy");
+    area.setSelectionRange(0, 4);
+    held.reject(0);
+    await t.until(function () { return t.text("#status") !== ""; }, "the refusal");
+    t.equal(commands, [], "the copy command would copy only the user's four characters: not run");
+    t.equal([area.selectionStart, area.selectionEnd], [0, 4], "the user's selection stays as they left it");
+    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 2 && C.selected(t, t.$("textarea.copy")); }, "a second copy, all selected");
+    var doc = t.doc();
+    doc.hasFocus = function () { return false; };
+    try {
+      held.reject(1);
+      await t.until(function () { return t.text("#status") !== ""; }, "the second refusal");
+      t.equal(commands, [], "with the keyboard in the host, no copy command");
+      t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "and the user is told to copy it themselves");
+    } finally { delete doc.hasFocus; }
+  });
+
   S.scenario("H37 a late answer from the clipboard acts only for the copy still showing, and keeps the user's focus", options("csv"), async function (t) {
     var held = C.heldClipboard(t), commands = C.exec(t, true), area = t.$("textarea.copy"), find = t.$("input[type=search]") || t.$("input");
     t.tap(t.button("Copy CSV"));

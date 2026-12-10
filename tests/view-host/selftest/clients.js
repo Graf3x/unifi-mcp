@@ -1073,6 +1073,30 @@
     t.equal(C.downloads(t).length, 0, "no download");
   });
 
+  S.scenario("H37 a late refusal keeps a selection the user narrowed in the box, and a keyboard the host took", wide("csv"), async function (t) {
+    await open(t, 900, 620);
+    var held = C.heldClipboard(t), commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 1 && C.selected(t, t.$("textarea.copy")); }, "the clipboard asked, the box selected");
+    var area = t.$("textarea.copy");
+    area.setSelectionRange(0, 4);
+    held.reject(0);
+    await t.until(function () { return t.text("#status") !== ""; }, "the refusal");
+    t.equal(commands, [], "the copy command would copy only the user's four characters: not run");
+    t.equal([area.selectionStart, area.selectionEnd], [0, 4], "the user's selection stays as they left it");
+    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 2 && C.selected(t, t.$("textarea.copy")); }, "a second copy, all selected");
+    var doc = t.doc();
+    doc.hasFocus = function () { return false; };
+    try {
+      held.reject(1);
+      await t.until(function () { return t.text("#status") !== ""; }, "the second refusal");
+      t.equal(commands, [], "with the keyboard in the host, no copy command");
+      t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "and the user is told to copy it themselves");
+    } finally { delete doc.hasFocus; }
+  });
+
   /* A clipboard that answers late (the browser's permission prompt) answers a copy the user may have moved on from: it
      then acts only for the copy still showing, and never takes the focus or the selection the user has since put
      somewhere else. */

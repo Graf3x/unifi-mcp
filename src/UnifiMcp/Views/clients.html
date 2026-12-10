@@ -396,7 +396,7 @@
      there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
      its answer counts only for the copy still current (copying): another copy, the box closing (its rows changed, a new
      answer, teardown) and a move between display modes each end the last one. Even then the page takes back no focus
-     and no selection the user has put elsewhere meanwhile: the user is told to copy from the box. */
+     and no selection the user has put elsewhere meanwhile, nor narrows the one in the box: the user is told to copy from the box. */
   function copy() {
     var text = csvText(), attempt = ++copying;
     copied = text;
@@ -419,10 +419,11 @@
     try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
     writing.then(function () { if (current()) status.textContent = "Copied to the clipboard."; }, fallback);
   }
-  /* Whether the box still has the keyboard, or nothing has it and nothing is selected: else the user moved on. */
+  /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user
+     moved on (to the host, to another control, or to a part of the text), and the page takes none of it back. */
   function untouched() {
-    var active = document.activeElement, selection = document.getSelection();
-    return active === copyBox || ((!active || active === document.body) && (!selection || selection.isCollapsed));
+    return document.hasFocus() && document.activeElement === copyBox &&
+      copyBox.selectionStart === 0 && copyBox.selectionEnd === copyBox.value.length;
   }
   function closeCopy() {
     copying++;

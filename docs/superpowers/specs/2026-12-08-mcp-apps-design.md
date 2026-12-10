@@ -178,7 +178,10 @@ Each decision states what was chosen and why. The plan holds the implementation 
 
 - Built only in the page. Numbers stay numbers.
 - Any other cell that starts with `=`, `+`, `-`, `@`, tab, CR, LF or a full-width `＝ ＋ － ＠` is prefixed with `'`, and
-  every such cell is quoted.
+  every such cell is quoted. The same holds once leading white space, control characters and zero-width or bidi marks
+  are looked past, since a spreadsheet may drop them first.
+- NUL is dropped from every text cell, as a spreadsheet would drop it on reading: `A\0B` and `AB` export alike. This
+  loss is intended.
 - The file has a BOM and CRLF rows. Filenames carry no names.
 - One download at a time. A timed-out download keeps the lock until the host answers.
 
