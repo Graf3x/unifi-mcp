@@ -346,7 +346,8 @@
   function logPage(args) {
     var q = Object.assign({}, args);
     var original = q.limit, offset = q.page * original;
-    var all = q.until === end ? exampleLog : Array.from({ length: q.until === end - 1 ? 120 : 1200 }, function (_, i) { return logEntry(i); });
+    var partial = q.until === end - 4;
+    var all = partial ? exampleLog.slice(0, 7) : q.until === end ? exampleLog : Array.from({ length: q.until === end - 1 ? 120 : 1200 }, function (_, i) { return logEntry(i); });
     function counts(key) {
       var bins = new Map();
       all.forEach(function (e) { bins.set(e[key], (bins.get(e[key]) || 0) + 1); });
@@ -359,7 +360,8 @@
     if (q.until === end - 3 && original === 3 && q.page === 1) { q.limit = 1; q.page = offset; }
     if (q.until === end - 1 && original === 200) { q.limit = 40; q.page = offset / 40; }
     return { view: "log", siteId: q.siteId, query: q, builtAt: BUILT, seq: 1, hours: q.hours, from: q.until - q.hours * 3600000, to: q.until,
-      page: q.page, pages: Math.ceil(matches.length / q.limit), total: matches.length, zone: "UTC", tokens: logTokens,
+      page: q.page, pages: Math.ceil(matches.length / q.limit), partial: partial,
+      total: partial ? (q.page ? Math.min(offset + q.limit, matches.length) : 15) : matches.length, zone: "UTC", tokens: logTokens,
       items: matches.slice(offset, offset + q.limit), counts: q.page ? undefined : { categories: counts("category"), events: counts("event") } };
   }
   var firstQuery = { hours: 24, limit: 3, page: 0, until: end, siteId: SITE, search: "Example message" };
@@ -369,6 +371,8 @@
     summary: logPage(Object.assign({}, firstQuery, { limit:6 })), first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
     shrunk: logPage(Object.assign({}, firstQuery, { until: end - 1, limit: 200 })),
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
+    partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
+    historical: logPage(Object.assign({}, firstQuery, { until:end - 86400000, severity:"low" })),
     many: logPage(Object.assign({}, firstQuery, { until: end - 2, limit: 200 }))
   } };
   window.SAMPLES = { "system-log": logSet, "device-diagnostics": set, "client-path": pathSet, clients: whoSet };

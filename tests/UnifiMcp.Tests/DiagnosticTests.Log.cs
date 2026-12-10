@@ -75,6 +75,56 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public async Task Log_ids_are_stable_distinct_and_bounded_even_in_the_hash_namespace()
+    {
+        await using var h = await StartAsync();
+        var prefix = new string('x', 200);
+        var raw = new[] { prefix + "1", prefix + "2", prefix + "1", "sha256:short", prefix };
+        h.Unifi.Route("POST", V2 + "/system-log/all", LogPage(raw.Length,
+            raw.Select(id => JsonSerializer.Serialize(new { id })).ToArray()));
+        var (view, _) = await LogAsync(h);
+        var ids = view.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("id").GetString()!).ToArray();
+        Assert.All(ids.Take(4), id => Assert.Matches("^sha256:[0-9A-F]{64}$", id));
+        Assert.Equal(ids[0], ids[2]);
+        Assert.Equal(4, ids.Distinct().Count());
+        Assert.Equal(prefix, ids[4]);
+    }
+
+    [Fact]
+    public async Task Log_text_cursor_pages_the_same_window_after_cache_expiry()
+    {
+        var (h, time) = await StartWithClockAsync();
+        await using var cleanup = h;
+        var (_, text) = await LogAsync(h, new() { ["limit"] = 2 });
+        var cursor = System.Text.RegularExpressions.Regex.Match(text, @"More: call again with page=(\d+) and until=(\d+)");
+        Assert.True(cursor.Success, text);
+        var first = LastBody(h, "/system-log/all");
+        time.Advance(ConsoleReads.CacheFor + TimeSpan.FromSeconds(1));
+        await LogAsync(h, new() { ["limit"] = 2, ["page"] = long.Parse(cursor.Groups[1].Value), ["until"] = long.Parse(cursor.Groups[2].Value) });
+        var second = LastBody(h, "/system-log/all");
+        Assert.Equal(1, second.GetProperty("pageNumber").GetInt32());
+        foreach (var field in new[] { "timestampFrom", "timestampTo" })
+            Assert.Equal(first.GetProperty(field).GetInt64(), second.GetProperty(field).GetInt64());
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(-1, false)]
+    public async Task Log_page_guard_checks_the_safe_offset_boundary(int delta, bool refused)
+    {
+        await using var h = await StartAsync();
+        const int limit = 10;
+        long page = (1L << 53) / limit + delta;
+        var (view, text) = await LogAsync(h, new() { ["limit"] = limit, ["page"] = page }, refused);
+        if (refused)
+        {
+            Assert.Contains("page number is too large", text);
+            Assert.Empty(h.Unifi.Requests);
+        }
+        else Assert.Equal(page, view.GetProperty("query").GetProperty("page").GetInt64());
+    }
+
+    [Fact]
     public async Task Log_until_pins_the_window_across_pages()
     {
         var (h, time) = await StartWithClockAsync();
@@ -199,6 +249,25 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public async Task Log_large_count_lists_shrink_before_displacing_event_rows()
+    {
+        await using var h = await StartAsync();
+        var bins = Enumerable.Range(1, 50).Select(i => new { name = new string('界', 188) + i, count = i }).ToArray();
+        h.Unifi.Route("POST", V2 + "/system-log/count", JsonSerializer.Serialize(new { categories = bins, events = bins }));
+        h.Unifi.Route("POST", V2 + "/system-log/all", LogPage(200, Enumerable.Range(0, 200)
+            .Select(i => JsonSerializer.Serialize(new { id = $"entry-{i}", message = "Short event" })).ToArray()));
+        var (view, _) = await LogAsync(h, new() { ["limit"] = 200, ["category"] = "SECURITY" });
+        Assert.Equal(200, view.GetProperty("items").GetArrayLength());
+        foreach (var field in new[] { "categories", "events" })
+        {
+            var counts = view.GetProperty("counts").GetProperty(field).EnumerateArray().ToArray();
+            Assert.InRange(counts.Length, 2, bins.Length - 1);
+            Assert.True(counts[^1].GetProperty("aggregate").GetBoolean());
+            Assert.Equal(bins.Sum(b => b.count), counts.Sum(b => b.GetProperty("count").GetInt32()));
+        }
+    }
+
+    [Fact]
     public async Task Log_with_no_reported_total_labels_the_known_lower_bound()
     {
         await using var h = await StartAsync();
@@ -222,7 +291,7 @@ public partial class DiagnosticTests
         Assert.Equal("log", v.GetProperty("view").GetString());
         Assert.Equal(5, v.GetProperty("items").GetArrayLength()); // largest divisor that fits this escaped text and its wire envelope
         Assert.Equal(200, v.GetProperty("total").GetInt32());
-        Assert.Contains("This view has", text);
+        Assert.Contains("The view shows 5 of 200 events. The user can load older events there.", text);
         Assert.Contains("Showing 200", text);
     }
 
@@ -240,9 +309,14 @@ public partial class DiagnosticTests
             var label = new string('界', wide);
             var row = JsonSerializer.Serialize(new { id = arg, category = label, severity = label, @event = label, message = new string('a', 300) });
             h.Unifi.Route("POST", V2 + "/system-log/all", LogPage(200, Enumerable.Repeat(row, 200).ToArray()));
-            var (view, _) = await LogAsync(h, args);
+            var (view, text) = await LogAsync(h, args);
             Assert.True(view.GetProperty("view").GetString() == "log", $"At {wide} escaped characters per label the log fell back to a message.");
             Assert.NotEmpty(view.GetProperty("items").EnumerateArray());
+            if (wide == 56)
+            {
+                Assert.True(text.Length < 22_000, "The text was cut to make room for the view.");
+                Assert.True(view.GetProperty("items").GetArrayLength() > 1, "The smaller text leaves room for more rows.");
+            }
             time.Advance(TimeSpan.FromSeconds(12));
         }
     }

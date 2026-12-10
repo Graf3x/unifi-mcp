@@ -28,7 +28,7 @@ internal sealed record LogView(string SiteId, string BuiltAt, long Seq, LogQuery
         var counts = Counts is null ? null : new LogCounts(Top(Counts.Categories, caps.LogCounts), Top(Counts.Events, caps.LogCounts));
         var reasons = new List<string>();
         if (limit < original)
-            reasons.Add($"This view has {items.Count} of {(Partial ? "at least " : "")}{Total} events. Load older to continue, or narrow with a filter.");
+            reasons.Add($"The view shows {items.Count} of {(Partial ? "at least " : "")}{Total} events. The user can load older events there.");
         if (counts is not null && (counts.Categories.Any(c => c.Aggregate) || counts.Events.Any(c => c.Aggregate)))
             reasons.Add("Less common counts are grouped as other in the view.");
         var note = reasons.Count == 0 ? null : string.Join(" ", reasons);
@@ -38,7 +38,11 @@ internal sealed record LogView(string SiteId, string BuiltAt, long Seq, LogQuery
         // Try every divisor in descending order. Halving (e.g. 75 to 37) changes the starting offset.
         var next = limit - 1;
         while (next > 1 && original % next != 0) next--;
-        var smaller = next > 0 ? caps with { LogLimit = next } : caps with { LogLimit = 1, LogCounts = Math.Max(1, caps.LogCounts / 2) };
+        // On a failed fit, group bulky count labels before giving up any events. A thousand UTF-16
+        // code units can occupy up to 6 KB in escaped JSON. Keep short count lists while trying divisors.
+        var bulkyCounts = counts is not null && counts.Categories.Concat(counts.Events).Sum(c => c.Name.Length) > 1000;
+        var smaller = next > 0 && !bulkyCounts ? caps with { LogLimit = next }
+            : caps with { LogLimit = limit, LogCounts = Math.Max(1, caps.LogCounts / 2) };
         return new(model, note, NextCaps: smaller);
     }
 

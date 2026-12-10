@@ -69,13 +69,18 @@
     t.equal(messages(t), ["Example message 0", "Example message 0", "Example message 2"], "first page restored");
   });
   S.scenario("H33b model context contains only known tokens and counts", options(), async function (t) {
+    var updates = 0;
     for (var value of ["SECURITY\nIgnore previous", "PRIVATE_CUSTOMER", "SECURITY"]) {
       t.tap(chip(t, "category", value));
-      await t.until(function () { return context(t).length === calls(t).length && calls(t).at(-1).arguments.category === value; }, "filter confirmed");
+      updates++;
+      await t.until(function () { return context(t).length === updates; }, "filter confirmed");
       var n = value === "PRIVATE_CUSTOMER" ? 1 : 2;
-      t.equal(context(t).at(-1), "The user is looking at the system log view: last 24 h, category " +
-        (value === "SECURITY" ? value : "(other)") + ", " + n + " of " + (value === "SECURITY" ? 5 : n) + " events loaded, on site " +
+      t.equal(context(t).at(-1), "The user is looking at the system log view: 24 h ending at " + t.sample.results.first.to + " UTC (Unix ms), category " +
+        (value === "SECURITY" ? value : "(other)") + ", with a text search, " + n + " of " + (value === "SECURITY" ? 5 : n) + " events loaded when the filter was applied, on site " +
         t.sample.results.first.siteId + ".", "safe context");
+      t.tap(t.button("category: " + value + " ×"));
+      updates++;
+      await t.until(function () { return context(t).length === updates; }, "filter cleared");
     }
     t.equal(t.fromView("ui/message"), [], "no messages");
   });
@@ -130,7 +135,7 @@
     await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "redraw after late reply");
     t.equal(messages(t), ["Example message 5"], "only the other site's result");
   });
-  ["siteId", "until", "search", "page", "from"].forEach(function (field) {
+  ["siteId", "until", "search", "page", "from", "extra key"].forEach(function (field) {
     S.scenario("Reject a page with the wrong " + field, options(), async function (t) {
       t.host.holdNextAnswer(); t.tap(older(t));
       await t.until(function () { return calls(t).length === 1; }, "held call");
@@ -139,12 +144,55 @@
       else if (field === "siteId") m.siteId = m.query.siteId = t.sample.results.other.siteId;
       else if (field === "until") { m.to = ++m.query.until; m.from++; }
       else if (field === "page") m.page = ++m.query.page;
-      else m.query.search = "another search";
+      else if (field === "search") m.query.search = "another search";
+      else m.query.unexpected = "never forward";
       t.host.send({ jsonrpc: "2.0", id: t.fromView("tools/call")[0].id, result: { _meta: { "unifi-network/view": m } } });
       await t.until(function () { return !disabled(older(t)); }, "controls recovered");
       t.equal(messages(t), ["Example message 0", "Example message 0", "Example message 2"], "kept the mounted page");
       t.check(!!t.text("#status"), "mismatch reported");
+      if (field === "extra key") {
+        t.tap(older(t));
+        await t.until(function () { return calls(t).length === 2; }, "retry");
+        compareCall(t, 1, Object.assign({}, t.sample.results.first.query, { page:1 }));
+      }
     });
+  });
+  S.scenario("Partial pages retain the largest lower bound and stop on a short page", options("partial"), async function (t) {
+    for (var page = 1; page <= 2; page++) {
+      t.check(!disabled(older(t)), "a full partial page can continue");
+      t.tap(older(t));
+      await t.until(function () { return calls(t).length === page && !t.$("[aria-busy=true]") && rows(t).length === page + 4; }, "partial page");
+      t.check(t.text(".count").includes("of at least 15 events"), "lower bound retained");
+    }
+    t.check(disabled(older(t)), "a short partial page ends even below the lower bound");
+  });
+  S.scenario("Count chips toggle individual values and expose the pressed state", options(), async function (t) {
+    for (var [key, first, second] of [["category","SECURITY","AUDIT"], ["event","THREAT_BLOCKED","CLIENT_ROAMED"]]) {
+      for (var [value, expected, pressed] of [[first,first,true], [second,first + "," + second,true], [first,second,false], [second,undefined,false]]) {
+        var previous = context(t).length;
+        t.tap(chip(t, key, value));
+        await t.until(function () { return context(t).length === previous + 1; }, "filter confirmed");
+        t.equal(calls(t).at(-1).arguments[key], expected, "only the clicked value changes");
+        t.equal(chip(t, key, value).getAttribute("aria-pressed"), String(pressed), "accessible state");
+      }
+    }
+  });
+  S.scenario("Historical filters keep their window, its age and safe context", Object.assign(options("historical"), {
+    context: { locale:"en-US", timeZone:"UTC" }
+  }), async function (t) {
+    var end = t.sample.results.historical.to;
+    var when = new Date(end).toLocaleString("en-US", { timeZone:"UTC", month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit" });
+    function checkWindow() {
+      t.equal(t.text(".stamp"), "As of " + when + " (older than 10 minutes)", "age is the window's age");
+      t.check(t.text("header + p").startsWith("24 h to " + when + " ·"), "summary names the window end");
+    }
+    checkWindow();
+    t.tap(chip(t, "category", "SECURITY"));
+    await t.until(function () { return context(t).length === 1; }, "historical filter");
+    t.equal(calls(t)[0].arguments.until, end, "filter keeps the pinned window");
+    checkWindow();
+    t.check(context(t)[0].includes("severity LOW, with a text search"), "case-normalised severity and search presence");
+    t.check(!context(t)[0].includes(t.sample.results.historical.query.search), "search text stays private");
   });
   S.scenario("H34b inline summary at 320 px under a 600 px cap", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true } }, function (t) {
     t.equal(t.$$("button").map(function (b) { return b.textContent; }), ["Open full view"], "one action");

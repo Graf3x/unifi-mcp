@@ -76,7 +76,8 @@ internal sealed class Answer
 
         var bodyText = answer.ToString();
         var notes = budget.Notes;
-        var textOnly = TextResult(bodyText, fatal, notes);
+        var reserve = ViewFloor;
+        var textOnly = TextResult(bodyText, fatal, notes, reserve: reserve);
         var caps = new ViewCaps();
         var payload = view is null ? (answer.View is { } fixedModel ? new ViewPayload(fixedModel) : null) : view(caps);
         if (payload is null) return TextResult(bodyText, fatal, notes, reserve: 0);
@@ -91,7 +92,21 @@ internal sealed class Answer
             // stop shrinking end the loop.
             var same = previous is not null && json.AsSpan().SequenceEqual(previous) && payload.Narrowing == previousNarrowing;
             var pageFloor = payload.NextCaps == caps;
-            if ((!same || pageFloor) && Fit(json, payload.Narrowing, pageFloor) is { } result) return result;
+            if (!same || pageFloor)
+            {
+                if (Fit(json, payload.Narrowing, out var floorCost, pageFloor) is { } result) return result;
+                if (pageFloor && reserve == ViewFloor && floorCost > reserve)
+                {
+                    // A single event and its exact filter echoes need more than the usual reserve.
+                    // Once the text is cut, search again for the largest page the remaining space can hold.
+                    reserve = floorCost;
+                    textOnly = TextResult(bodyText, fatal, notes, reserve: reserve);
+                    previous = null;
+                    caps = new ViewCaps();
+                    payload = view!(caps);
+                    continue;
+                }
+            }
             // Halve the rows actually present. A sparse list may already be below half the starting cap.
             var next = payload.NextCaps ?? (payload.UsedCaps ?? caps).Halved();
             if (view is null || caps == next) break;
@@ -102,26 +117,22 @@ internal sealed class Answer
         }
 
         const string why = "The view's data was too large to send. Ask about one device, client or network to see it.";
-        return onFatal?.Invoke(why) is { } small && Fit(SerializeView(small), why) is { } fallback
+        return onFatal?.Invoke(why) is { } small && Fit(SerializeView(small), why, out _) is { } fallback
             ? fallback : TextResult(bodyText, fatal, notes, why, reserve: 0);
 
-        CallToolResult? Fit(byte[] json, string? reason, bool pageFloor = false)
+        CallToolResult? Fit(byte[] json, string? reason, out int floorCost, bool pageFloor = false)
         {
+            floorCost = 0;
             if (json.Length > ViewLimit) return null;
-            var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes, reason);
+            var text = reason is null ? textOnly : TextResult(bodyText, fatal, notes, reason, reserve);
             var result = new CallToolResult
             {
                 IsError = fatal, Content = text.Content, Meta = new JsonObject { [ViewResources.ViewMetaKey] = JsonNode.Parse(json) },
             };
             var length = WireLength(result);
             if (length <= ResultBudget) return result;
-            if (!pageFloor) return null;
-
-            // One event plus its exact filter echoes can exceed the ordinary 8 KB reserve. At the last dividing
-            // limit, make room for that measured view rather than returning a message and losing the paging cursor.
-            var bounded = TextResult(bodyText, fatal, notes, reason, reserve: length - WireLength(text));
-            var floor = new CallToolResult { IsError = fatal, Content = bounded.Content, Meta = result.Meta };
-            return WireLength(floor) <= ResultBudget ? floor : null;
+            if (pageFloor) floorCost = length - WireLength(text);
+            return null;
         }
     }
 

@@ -168,7 +168,7 @@ Each decision states what was chosen and why. The plan holds the implementation 
 **D6. Log paging.**
 
 - **Calls.** The view calls `system_log` itself, with the arguments the server echoed, in the tool's own shapes.
-- **The window.** It is pinned with a new optional `until` argument, so pages never shift.
+- **The window.** Older pages and changes to category, event or severity keep the same `until`. A filter change starts at page 0 of that window. The text gives the next page and its `until` together.
 - **Dedupe.** Events are deduplicated by the console's event id. Without an id they are never dropped.
 - **Counts.** They come with every first page for the view. The text keeps today's rule.
 - **Continuing.** "Load older" uses the page and limit the latest answer echoed, so a page shrunk to fit (D5) skips and
@@ -252,7 +252,7 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - **Tables, filters, paging, drill-ins and CSV live in fullscreen.**
 - **Fixed height and a maximum height are honoured separately.**
 
-**D13. Staleness.** Every view shows "As of <time>" from `builtAt`, plus "(older than 10 minutes)" once it is. There is
+**D13. Staleness.** Every view shows "As of <time>" from the pinned window end for log data and from `builtAt` for other results, plus "(older than 10 minutes)" once it is. There is
 no timer. A message screen is a view too. The time is written in `hostContext.locale` and `hostContext.timeZone` where
 the host gives them and the browser knows them, else in the browser's own; "today" is today in that time zone.
 

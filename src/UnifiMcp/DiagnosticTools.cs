@@ -68,7 +68,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
             a.Line(filters.Count == 0 ? "" : " matching " + string.Join(", ", filters.Select(f => $"{f.Item1} '{f.Item2}'")));
             a.Line($"Showing {entries.Count} (page {query.PageNumber} of {Math.Max(pages, 1)}, newest first). Times are console local time ({zone.Name}).");
             if (offset + query.PageSize < total || (reported is null && entries.Count == query.PageSize))
-                a.Line($"More: call again with page={query.PageNumber + 1}, or narrow with category, event, severity or search.");
+                a.Line($"More: call again with page={query.PageNumber + 1} and until={window.To}, or narrow with category, event, severity or search.");
             a.Line().Line(LogTable(entries));
 
             LogCounts? counts = null;
