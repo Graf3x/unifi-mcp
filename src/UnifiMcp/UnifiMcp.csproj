@@ -31,6 +31,7 @@
     <EmbeddedResource Include="Views\client-path.html" LogicalName="views/client-path.html" />
     <EmbeddedResource Include="Views\system-log.html" LogicalName="views/system-log.html" />
     <EmbeddedResource Include="Views\clients.html" LogicalName="views/clients.html" />
+    <EmbeddedResource Include="Views\radios.html" LogicalName="views/radios.html" />
     <EmbeddedResource Include="Views\mcp-app-bridge.js" LogicalName="views/mcp-app-bridge.js" />
     <EmbeddedResource Include="Setup\setup.css" LogicalName="setup/setup.css" />
     <EmbeddedResource Include="Setup\setup.js" LogicalName="setup/setup.js" />

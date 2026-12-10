@@ -34,9 +34,16 @@ internal sealed record Sensor(string Name, double? C);
 
 internal sealed record StorageUse(string Name, double? UsedPct);
 
-/// <summary><c>Radio</c> is the console's band code: <c>ng</c>, <c>na</c>, <c>6e</c>.</summary>
+/// <summary>
+/// <c>Radio</c> is the console's band code: <c>ng</c>, <c>na</c>, <c>6e</c>. The last four are the radios view's
+/// (<see cref="RadiosReading"/>) and absent on the device view: <c>Satisfaction</c> is null when the console has none,
+/// <c>StrongNeighbours</c> when the neighbouring networks could not be read, <c>Flags</c> are
+/// <see cref="DeviceReading.RadioFlags"/>, and <c>SameChannel</c> counts the other online APs with a radio on the same
+/// band and channel (null for a radio with no channel).
+/// </summary>
 internal sealed record RadioFacts(string Radio, long? Channel, long? WidthMhz, double? TxPower, long? Clients, double? ChannelUsePct,
-    double? InterferencePct, double? RetriesPct);
+    double? InterferencePct, double? RetriesPct, double? Satisfaction = null, int? StrongNeighbours = null, IReadOnlyList<string>? Flags = null,
+    int? SameChannel = null);
 
 /// <summary>
 /// <c>State</c> is <c>up</c>, <c>down</c> or <c>disabled</c>. <c>Look</c> is how the view draws it: <c>fault</c>, <c>slow</c>,

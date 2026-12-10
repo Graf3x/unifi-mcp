@@ -273,6 +273,47 @@ public class DeviceReadingTests
         Assert.Empty(Detail().Radios);
     }
 
+    // The thresholds wifi_health_faq has always flagged on: a channel 50 % in use is busy, 30 % interference and 15 %
+    // retries are high, and a satisfaction from 0 to 79 is low. A value on a threshold is flagged, one a tenth under is
+    // not, a missing one never is, and a satisfaction below 0 is the console saying it has none. Numbers sent as text
+    // count as the numbers they are.
+    [Theory]
+    [InlineData("""{"cu_total":50,"cu_interf":30,"tx_retries_pct":15,"satisfaction":79}""", "busy channel|interference|high retries|low satisfaction")]
+    [InlineData("""{"cu_total":49.9,"cu_interf":29.9,"tx_retries_pct":14.9,"satisfaction":80}""", "")]
+    [InlineData("""{"cu_total":71,"cu_interf":55,"tx_retries_pct":22.5,"satisfaction":80}""", "busy channel|interference|high retries")]
+    [InlineData("""{"satisfaction":0}""", "low satisfaction")]
+    [InlineData("""{"satisfaction":-1}""", "")]
+    [InlineData("""{"satisfaction":-0.5}""", "")]
+    [InlineData("""{}""", "")]
+    [InlineData("""{"cu_total":"50","tx_retries_pct":"15.0","satisfaction":"12"}""", "busy channel|high retries|low satisfaction")]
+    [InlineData("""{"cu_interf":30}""", "interference")]
+    [InlineData("""{"cu_total":null,"cu_interf":"high","tx_retries_pct":true}""", "")]
+    public void Radio_flags_match_todays_thresholds(string radio, string flags)
+    {
+        Assert.Equal(flags.Length == 0 ? [] : flags.Split('|'), DeviceReading.RadioFlags(J(radio)));
+        Assert.Equal(["busy channel", "interference", "high retries", "low satisfaction"],
+            [DeviceReading.BusyChannel, DeviceReading.Interference, DeviceReading.HighRetries, DeviceReading.LowSatisfaction]);
+    }
+
+    // A neighbour counts on the radio's channel, heard by this AP, at -80 dBm or louder, each BSSID once; one with no
+    // signal reading is too weak.
+    [Fact]
+    public void Strong_neighbours_count_each_loud_bssid_once()
+    {
+        var ap = J("""{"mac":"aa:00:00:00:00:01"}""");
+        var radio = J("""{"radio":"ng","channel":6}""");
+        var heard = Js(
+            """{"bssid":"ee:00:00:00:00:01","channel":6,"signal":-80,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:02","channel":6,"signal":-60,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:02","channel":6,"signal":-50,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:03","channel":6,"signal":-81,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:04","channel":6,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:05","channel":11,"signal":-40,"ap_mac":"aa:00:00:00:00:01"}""",
+            """{"bssid":"ee:00:00:00:00:06","channel":6,"signal":-40,"ap_mac":"aa:00:00:00:00:09"}""");
+        Assert.Equal(2, DeviceReading.StrongNeighbours(ap, radio, heard));
+        Assert.Equal(-80, DeviceReading.StrongNeighbourDbm);
+    }
+
     // --- what is plugged in where ------------------------------------------------------------------------------------
 
     [Fact]

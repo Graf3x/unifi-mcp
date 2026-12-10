@@ -20,7 +20,7 @@ public class ViewTests
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         Assert.Equal(writes ? 47 : 15, tools.Count);
         var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
-        Assert.Equal(["client_path_faq", "device_diagnostics_faq", "system_log", "who_is_on_network_faq"], withView.Select(t => t.Name).Order());
+        Assert.Equal(["client_path_faq", "device_diagnostics_faq", "system_log", "who_is_on_network_faq", "wifi_health_faq"], withView.Select(t => t.Name).Order());
         foreach (var t in withView)
         {
             var expected = t.Name switch
@@ -28,6 +28,7 @@ public class ViewTests
                 "client_path_faq" => "ui://unifi-network/client-path.html",
                 "system_log" => "ui://unifi-network/system-log.html",
                 "who_is_on_network_faq" => "ui://unifi-network/clients.html",
+                "wifi_health_faq" => "ui://unifi-network/radios.html",
                 _ => Uri,
             };
             Assert.Equal(expected, t.Meta!["ui"]!["resourceUri"]!.GetValue<string>());
@@ -375,6 +376,7 @@ public class ViewTests
     // that would have to agree with C# by spelling.
     [Theory]
     [InlineData("FAULTS")] [InlineData("\"slow link\"")] [InlineData("\"half duplex\"")] [InlineData("=== \"online\"")] [InlineData("function look(")]
+    [InlineData(">= 50")] [InlineData(">= 30")] [InlineData(">= 15")] [InlineData("< 80")] [InlineData("\"busy channel\"")] [InlineData("\"high retries\"")]
     public void The_view_holds_no_device_rules(string rule)
     {
         foreach (var view in ViewResources.Views) Assert.DoesNotContain(rule, ViewResources.Page(view.LogicalName));
@@ -563,6 +565,9 @@ public class ViewTests
     [InlineData(DevicePage, """function current() { return attempt === copying && copyBox.isConnected; }""")]
     [InlineData(ClientsPage, """function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }""")]
     [InlineData(LogPage, """function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }""")]
+    [InlineData(RadiosPage, """if (full()) actions.append(exportControl());""")]
+    [InlineData(RadiosPage, """return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");""")]
+    [InlineData(RadiosPage, """function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }""")]
     public void Export_appears_only_where_the_host_offers_downloads(string page, string expected)
     {
         var text = ViewResources.Embedded(page).ReplaceLineEndings("\n");
@@ -581,6 +586,45 @@ public class ViewTests
     }
 
     private const string LogPage = "views/system-log.html";
+
+    private const string RadiosPage = "views/radios.html";
+
+    // P6d in the radios page, pinned as text. It takes no part in the election and calls no tool. The one thing that
+    // leaves it (D9) is the AP click, built from a MAC and the site's UUID that passed the page's own checks, after the
+    // user's own click, where the host takes messages; sorting and the metric toggle tell the model nothing. The flags,
+    // the worst radios and the shared channels are the server's: the page holds no threshold and ranks nothing itself.
+    [Theory]
+    [InlineData("{ metaKey: META_KEY, displayModes: [\"inline\", \"fullscreen\"] }")]
+    [InlineData("function mac(s) { return typeof s === \"string\" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }")]
+    [InlineData("function uuid(s) { return typeof s === \"string\" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }")]
+    [InlineData("function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id.toLowerCase() : null; }")]
+    [InlineData("function address(s) { return mac(s) ? s.toLowerCase().replace(/-/g, \":\") : null; }")]
+    [InlineData("if (!address(ap.mac) || !app.canMessage() || !site()) return text(\"span\", \"apname\", ap.name);")]
+    [InlineData("send(\"Show device diagnostics for the device with MAC \" + address(ap.mac) + \" on site \" + site() + \".\", b);")]
+    [InlineData("b.addEventListener(\"click\", function (e) { if (!b.hasAttribute(\"data-pending\") && app.isUserEvent(e)) click(e, b); });")]
+    [InlineData("html:not([data-fill]):not([data-display=\"fullscreen\"]) { overflow:hidden; }")]
+    [InlineData("html[data-host-colours=\"1\"] thead, html[data-host-colours=\"1\"] th { background:var(--color-background-primary); }")]
+    [InlineData("@media (any-pointer: coarse) { button { min-width:44px; min-height:44px; } }")]
+    [InlineData("html[data-touch=\"1\"] button { min-width:44px; min-height:44px; }")]
+    public void The_radios_page_sends_only_checked_identifiers(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(RadiosPage));
+
+    [Fact]
+    public void The_radios_page_calls_no_tool_and_ranks_nothing()
+    {
+        var page = ViewResources.Embedded(RadiosPage);
+        // Its radios have a channel field, so the election is ruled out by the one createApp call, pinned above, naming none.
+        Assert.Equal(1, Count(page, "createApp("));
+        foreach (var word in new[] { "CHANNEL", "unifi-network/views/v1", "onSuperseded", "app.elect(", "callTool", "tools/call",
+                     "app.updateContext(", "low satisfaction", "interference\"", "satisfaction <", "cu_total", "flags.length >" })
+            Assert.DoesNotContain(word, page);
+        Assert.Equal(1, Count(page, "app.sendMessage("));
+        Assert.Equal(1, Count(page, "requestDisplayMode("));
+        Assert.Equal(1, Count(page, "setTimeout("));
+        Assert.Contains("}, 60000);", page);
+        foreach (var word in new[] { "preventDefault", "stopPropagation", "stopImmediatePropagation", "returnValue", "mousedown", "pointerdown", "touchstart", "mouseup", "pointerup" })
+            Assert.DoesNotContain(word, page);
+    }
 
     // P4 in the device page, pinned as text: the modes it declares; full screen is the host's word only; two columns only
     // full screen and from 720 px of width; a cap on the height counts only in the conversation and is never a height to

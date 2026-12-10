@@ -188,40 +188,65 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
     [Description("[Composite] Wi-Fi health per access point and radio: channel, width, transmit power, clients, channel utilisation and interference, retry rate and satisfaction, "
                  + "how many neighbouring networks are strong on the same channel, which APs are offline, and recent channel changes and radar events. "
                  + "Problems are flagged (busy channel, interference, high retries). Use for 'why is Wi-Fi slow' or 'which channel should this AP use'.")]
+    [McpMeta("ui", JsonValue = "{\"resourceUri\":\"" + ViewResources.RadiosUri + "\"}")]
     public Task<CallToolResult> WifiHealth(
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        CancellationToken ct = default) => Answer.RunAsync(async a =>
+        CancellationToken ct = default)
     {
-        var site = await reads.SiteAsync(siteId, ct);
-        var devices = await a.Step("Access points", () => site.DevicesAsync(ct));
-        if (devices is null) return;
-        var aps = devices.Where(DeviceReading.IsAccessPoint).ToList();
-        var neighbours = await a.Step("Neighbouring networks", () => site.RogueApsAsync(ct)) ?? [];
-
-        var online = aps.Where(DeviceReading.IsOnline).ToList();
-        a.Line($"## Radios: {online.Count} access point(s) online");
-        a.Line(Answer.Table(["AP", "Band", "Channel", "Width (MHz)", "Tx power", "Clients", "Channel use %", "Interference %", "Retries %", "Satisfaction", "Neighbours on channel (≥ -80 dBm)", "Flags"],
-            online.SelectMany(ap => Items(ap, "radio_table_stats").Select(r =>
+        var stamp = ViewResources.Stamp(time);
+        var query = new RadiosQuery(null);
+        RadiosView Screen(string kind) => new(kind, query.SiteId, stamp.BuiltAt, stamp.Seq, query);
+        Func<ViewCaps, ViewPayload>? build = null;
+        return Answer.RunAsync(async a =>
+        {
+            const int maxArgument = 200;
+            if (siteId?.Length > maxArgument) throw new UnifiError($"The siteId argument must be at most {maxArgument} characters.");
+            var site = await reads.SiteAsync(siteId, ct);
+            query = new RadiosQuery(site.Id);
+            var devices = await a.Step("Access points", () => site.DevicesAsync(ct));
+            if (devices is null)
             {
-                var strong = neighbours.Where(n => Text(n, "ap_mac") == Text(ap, "mac") && Text(n, "channel") == Text(r, "channel") && (Dbl(n, "signal") ?? -100) >= -80).Select(n => Text(n, "bssid")).Distinct().Count();
-                var flags = new List<string>();
-                if ((Dbl(r, "cu_total") ?? 0) >= 50) flags.Add("busy channel");
-                if ((Dbl(r, "cu_interf") ?? 0) >= 30) flags.Add("interference");
-                if ((Dbl(r, "tx_retries_pct") ?? 0) >= 15) flags.Add("high retries");
-                if (Dbl(r, "satisfaction") is >= 0 and < 80) flags.Add("low satisfaction");
-                return new[] { Text(ap, "name"), Band(Text(r, "radio")), Text(r, "channel"), Text(r, "bw"), Text(r, "tx_power"), Text(r, "num_sta"), Text(r, "cu_total"), Text(r, "cu_interf"),
-                    Text(r, "tx_retries_pct"), Dbl(r, "satisfaction") is >= 0 ? Text(r, "satisfaction") : "", $"{strong} neighbour(s)", string.Join(", ", flags) };
-            }))));
-        var offline = aps.Where(a => !DeviceReading.IsOnline(a)).ToList();
-        if (offline.Count > 0)
-            a.Line($"**Not online ({offline.Count}):** " + string.Join(", ", offline.Select(a => $"{Text(a, "name")} ({Text(a, "model")}, {DeviceReading.StateName(a)})"))).Line();
+                build = _ => new(Screen("message") with { Message = "The access points could not be read, so there are no radios to show." });
+                return;
+            }
+            var aps = devices.Where(DeviceReading.IsAccessPoint).ToList();
+            var heard = await a.Step("Neighbouring networks", () => site.RogueApsAsync(ct));
 
-        var zone = await site.TimeZoneAsync(ct);
-        var events = await a.Step("Radio events", () => site.SystemLogAsync(
-            LogQuery(24, 15, 0, [], ["AP_CHANGED_CHANNELS", "AP_DETECTED_RADAR"], [], null), ct));
-        if (events?.Json is { } ev)
-            a.Line($"## Channel changes and radar, last 24 h ({Long(ev, "total_element_count") ?? 0})").Line(LogTable(Items(ev, "data").Take(15).ToList(), zone.Zone));
-    });
+            // The text's table and the view are written from the same radios, flagged in one place (DeviceReading.RadioFlags).
+            var online = aps.Where(DeviceReading.IsOnline).ToList();
+            var radios = RadiosReading.Read(online, heard);
+            a.Line($"## Radios: {online.Count} access point(s) online");
+            a.Line(Answer.Table(["AP", "Band", "Channel", "Width (MHz)", "Tx power", "Clients", "Channel use %", "Interference %", "Retries %", "Satisfaction", $"Neighbours on channel (≥ {DeviceReading.StrongNeighbourDbm} dBm)", "Flags"],
+                online.SelectMany((ap, i) => Items(ap, "radio_table_stats").Select((r, j) =>
+                {
+                    var facts = radios[i].Radios[j];
+                    return new[] { Text(ap, "name"), Band(Text(r, "radio")), Text(r, "channel"), Text(r, "bw"), Text(r, "tx_power"), Text(r, "num_sta"), Text(r, "cu_total"), Text(r, "cu_interf"),
+                        Text(r, "tx_retries_pct"), facts.Satisfaction is not null ? Text(r, "satisfaction") : "", $"{facts.StrongNeighbours ?? 0} neighbour(s)", string.Join(", ", facts.Flags!) };
+                }))));
+            var offline = aps.Where(a => !DeviceReading.IsOnline(a)).ToList();
+            if (offline.Count > 0)
+                a.Line($"**Not online ({offline.Count}):** " + string.Join(", ", offline.Select(a => $"{Text(a, "name")} ({Text(a, "model")}, {DeviceReading.StateName(a)})"))).Line();
+
+            var zone = await site.TimeZoneAsync(ct);
+            var events = await a.Step("Radio events", () => site.SystemLogAsync(
+                LogQuery(24, RadiosReading.MaxEvents, 0, [], ["AP_CHANGED_CHANNELS", "AP_DETECTED_RADAR"], [], null), ct));
+            List<LogEntry>? entries = null;
+            long? eventTotal = null;
+            if (events?.Json is { } ev)
+            {
+                entries = Entries(Items(ev, "data").Take(RadiosReading.MaxEvents), zone.Zone);
+                eventTotal = Long(ev, "total_element_count") ?? 0;
+                a.Line($"## Channel changes and radar, last 24 h ({eventTotal})").Line(LogTable(entries));
+            }
+
+            var notes = new List<string>();
+            if (heard is null) notes.Add("Neighbouring networks could not be read, so no neighbour counts are shown.");
+            if (entries is null) notes.Add("Radio events could not be read.");
+            var screen = Screen("radios");
+            var tiles = offline.Select(DeviceReading.Tile).ToList();
+            build = caps => RadiosReading.Fit(screen, radios, tiles, entries, eventTotal, notes, caps);
+        }, view: caps => build?.Invoke(caps), onFatal: msg => Screen("message") with { Message = ViewText.Clip(msg, ViewText.Note) });
+    }
 
     [McpServerTool(Name = "client_diagnostics_faq", Title = "Client diagnostics", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Composite] Everything about one client: identity and vendor, its IP and any fixed-IP reservation, how it connects (switch and exact port with link speed, "

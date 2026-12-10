@@ -95,6 +95,11 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 - In full screen, the client table, the system log's loaded events and a device's ports export as CSV. Where the host
   saves files the view hands it the file; elsewhere it puts the CSV in a box to copy. Cells that would run as a
   spreadsheet formula are written as text, and the export never reaches Claude.
+- `wifi_health_faq` shows how many access points are online and offline inline, plus up to three of the worst-flagged
+  radios. In full screen it compares every radio band by band: channel, width, and a bar for channel use (with
+  interference), retries or clients. It also shows the server's flags, which APs share a channel, the offline APs,
+  and recent radio events. The radios sort by AP, channel or the chosen reading, and export as CSV. An AP with a MAC
+  can ask Claude for its device diagnostics. The text answer is unchanged, and other hosts get it as before.
 - `system_log` shows recent high-severity events and category counts inline. Open the full view to filter by
   category, event or severity, load older events, or find text in the events already loaded. Each page keeps the
   original site and time window. Text callers can pass the same `until` (Unix milliseconds) to pin their own pages.

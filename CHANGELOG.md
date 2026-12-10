@@ -7,6 +7,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `wifi_health_faq` shows its radios in an interactive view. In the conversation it shows the count of online and
+  offline access points and up to three worst radios: the server ranks them by flag count, then by channel use. In
+  full screen there is a table per band with channel, width and a bar for channel use (interference drawn inside
+  it), retries or clients. The table also has the flags, the APs that share a channel, the offline APs and up to 15
+  recent radio events. The radios sort by AP, channel or the chosen reading and export as CSV. An AP with a checked
+  MAC asks Claude for its device diagnostics on the answer's site. The view holds up to 100 APs and says how many it
+  left out. The text answer is byte for byte what it was, and a `siteId` over 200 characters gets a short message
+  before anything is read.
 - In full screen, the client table, the loaded system log events and a device's ports export as CSV: "Export CSV"
   where the host saves files, else "Copy CSV", which puts the CSV in a box, selected, and on the clipboard where the
   browser allows. The client export holds the rows as filtered and sorted, the log export the events left by the find
