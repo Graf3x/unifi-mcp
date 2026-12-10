@@ -92,6 +92,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   the device it connects through, or network, without asking the console again. A client with a MAC can be sent to
   Claude to trace its path or diagnose it. Large networks show how many clients the view holds and how to narrow the
   request; the text lists them all. Other hosts get the same answer as text.
+- In full screen, the client table, the system log's loaded events and a device's ports export as CSV. Where the host
+  saves files the view hands it the file; elsewhere it puts the CSV in a box to copy. Cells that would run as a
+  spreadsheet formula are written as text, and the export never reaches Claude.
 - `system_log` shows recent high-severity events and category counts inline. Open the full view to filter by
   category, event or severity, load older events, or find text in the events already loaded. Each page keeps the
   original site and time window. Text callers can pass the same `until` (Unix milliseconds) to pin their own pages.
@@ -1269,7 +1272,9 @@ checks in both themes and prints a pass/fail table; keep its tab in the foregrou
 10 s lock. The page can also send a host's colours and a safe area, withdraw them, and load the view at 320 px as a
 host on a phone would, saying the user touches the screen. It plays a host's display modes as well: full screen (as
 large as the window, or a 400 px side panel), a host that refuses the mode or never answers, a cap of 600 px on the
-inline height, and a view that starts full screen as an entry point does. `?selftest=1&input=real` adds the checks
+inline height, and a view that starts full screen as an entry point does. With downloadFile ticked it takes the CSV
+exports (the file is in its log), and can answer that a download didn't finish, never answer one, or answer `-32601`
+though it declared downloads. `?selftest=1&input=real` adds the checks
 that need a real click or key press, from a person or a browser driver.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to

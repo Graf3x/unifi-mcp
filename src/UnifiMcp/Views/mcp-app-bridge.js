@@ -2,7 +2,7 @@
    frames this page. It knows nothing about what the view shows. */
 
 /* How long each request waits for the host's answer, in ms. One that runs out rejects with code "timeout", and its late
-   answer is dropped. */
+   answer is dropped; a download's late answer only frees the next download (D7). */
 var TIMEOUTS = {
   "ui/initialize": 15000, "tools/call": 60000, "ui/message": 60000, "ui/update-model-context": 10000,
   "ui/request-display-mode": 10000, "ui/download-file": 600000,
@@ -63,6 +63,29 @@ function token(value, known) {
   return typeof value === "string" && Array.isArray(known) && known.indexOf(value) >= 0 ? value : "(other)";
 }
 
+/* What makes a spreadsheet take a cell for a formula, or for something other than the text it holds (D7): a leading =,
+   +, - or @, their full-width forms ＝ ＋ － ＠ (U+FF1D, U+FF0B, U+FF0D, U+FF20), and a leading tab, CR or LF. */
+var FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
+
+/* A CSV file of these rows under these headers (D7). Pure. A spreadsheet that opens it shows each cell as the text the
+   view showed, and evaluates none of them:
+   - a finite number is written as it is, so -61 stays a number;
+   - every other cell is its text (null and undefined are empty), with a ' before it when it starts as FORMULA says, so
+     the string "-61" and "=1+1" stay text; and it is always in quotes, with each " in it doubled, so a comma, a quote
+     or a line break stays inside the cell.
+   The file starts with a byte order mark, so names in any script read right, and every row ends with CRLF. */
+function csv(headers, rows) {
+  function cell(value) {
+    if (typeof value === "number" && isFinite(value)) return String(value);
+    var text = String(value === null || value === undefined ? "" : value);
+    return "\"" + (FORMULA.test(text) ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";
+  }
+  function line(row) {
+    return (Array.isArray(row) ? row : []).map(cell).join(",") + "\r\n";
+  }
+  return "\uFEFF" + [headers].concat(Array.isArray(rows) ? rows : []).map(line).join("");
+}
+
 /* Keep the first occurrence of each supplied identity. Rows without one can legitimately be identical. */
 function dedupe(rows) {
   var seen = new Set();
@@ -104,9 +127,11 @@ function createApp(info, options) {
   function answer(id, result) { post({ jsonrpc: "2.0", id: id, result: result }); }
   function refuse(id, code, message) { post({ jsonrpc: "2.0", id: id, error: { code: code, message: message } }); }
   function failure(code, message) { var error = new Error(message); error.code = code; return error; }
-  function request(method, params) {
+  /* lock, when given, is told the request's id: a download's lock, which its late answer frees (downloadFile). */
+  function request(method, params, lock) {
     return new Promise(function (resolve, reject) {
       var id = nextId++;
+      if (lock) lock.id = id;
       var timer = has(TIMEOUTS, method) ? setTimeout(function () {
         if (!pending.has(id)) return;
         pending.delete(id);
@@ -118,18 +143,32 @@ function createApp(info, options) {
   }
   /* The host's answer to one of ours, matched by its exact id (a Map: "1" is not 1). An answer is a result, or an error
      with an integer code and a string message, never both; anything else is no answer and is dropped, and the
-     request's timeout still runs. A JSON-RPC error keeps its numeric code. */
+     request's timeout still runs. A JSON-RPC error keeps its numeric code. An answer to a request that is no longer
+     waiting (never asked, or timed out) is dropped too, except that the late answer to a download frees the lock it
+     still holds (D7): nothing else comes of it, a -32601 included. */
   function settle(message) {
-    var waiting = pending.get(message.id);
-    if (!waiting) return; // never asked, or already timed out
     var hasResult = message.result !== undefined, hasError = message.error !== undefined;
     if (hasResult === hasError) return;
     if (hasError && !(isObject(message.error) && Number.isInteger(message.error.code) && typeof message.error.message === "string")) return;
+    var waiting = pending.get(message.id);
+    if (!waiting) {
+      if (download && download.id === message.id) free(download);
+      return;
+    }
     pending.delete(message.id);
     clearTimeout(waiting.timer);
     if (hasResult) return waiting.resolve(message.result);
     if (message.error.code === -32601) off[waiting.method] = true;
     waiting.reject(failure(message.error.code, message.error.message));
+  }
+  /* One download at a time (D7). The lock is held from the request until the host answers it, even once the request has
+     timed out: the host's save dialog may still be open then, and a second request would race it. Only the host's
+     answer, in time or late, frees it. */
+  var download = null;
+  function free(lock) {
+    if (download !== lock) return;
+    download = null;
+    lock.release();
   }
   function emit(kind, value) { handlers[kind].slice().forEach(function (fn) { fn(value); }); }
 
@@ -474,11 +513,15 @@ function createApp(info, options) {
     var offered = context && context.availableDisplayModes;
     return Array.isArray(offered) && offered.indexOf(mode) >= 0;
   }
-  /* Why a request that acts for the user (it reaches the model, or moves the view) may not go, or null when it may:
-     never from a copy a newer one superseded, and never before the user has acted. Every request of that kind goes
-     through here, whatever its capability. P6c's downloadFile (ui/download-file, which hands the user a file) must too:
-     refusal() below asks this only for what reaches the model, so a download gated by refusal(method, false) alone would
-     go from a superseded copy (D2, D7). */
+  /* Whether to draw a control that saves a file: the host declared downloads ([T] hostCapabilities.downloadFile, an
+     object) and has not answered the method -32601 since. No host is let off this one: COMPAT does not cover it. */
+  function canDownload() { return phase === "ready" && !off["ui/download-file"] && isObject(capabilities().downloadFile); }
+  /* Why a request that acts for the user (it reaches the model, moves the view, or hands the user a file) may not go, or
+     null when it may: never from a copy a newer one superseded, and never before the user has acted. Every request of
+     that kind goes through here, whatever its capability.
+     downloadFile (ui/download-file, which hands the user a file) goes through here too, before its capability is
+     asked: refusal() below asks this only for what reaches the model, so a download gated by refusal(method, false)
+     alone would go from a superseded copy (D2, D7). */
   function untimely() {
     if (superseded) return failure("superseded", "Another copy is active.");
     if (!acted) return failure("no-gesture", "Nothing reaches the model, and nothing moves the view, before the user acts.");
@@ -510,6 +553,8 @@ function createApp(info, options) {
     canMessage: function () { return allowed("ui/message"); },
     /* Whether to draw a control that asks for this display mode. */
     canDisplay: canDisplay,
+    /* Whether to draw a control that saves a file; where there is none, the page offers the text to copy instead. */
+    canDownload: canDownload,
     callTool: function (name, args) {
       var refused = refusal("tools/call", false);
       return refused ? Promise.reject(refused) : request("tools/call", { name: name, arguments: args });
@@ -542,7 +587,35 @@ function createApp(info, options) {
         return { mode: result.mode };
       });
     },
+    /* Hands the user a file (ui/download-file): name is the file's name, letters, digits, ".", "_" and "-" ending in
+       .csv, and text the CSV (D7). Only from the user's own action and never from a superseded copy (untimely(), asked
+       first), one at a time (code "busy"), only where the host offers downloads, and with a name of that shape (code
+       "invalid"). The host asks the user before it saves anything.
+       Resolves { ok } once the host answered: ok is false when the host says the download did not finish (isError:
+       refused, cancelled or failed; it does not say which). A JSON-RPC error rejects with its numeric code, and -32601
+       also turns downloads off (canDownload). A request the host does not answer in time rejects with code "timeout";
+       the host's dialog may still be open, so the lock stays, and the error's released resolves once the host's late
+       answer frees it. Until then every download is "busy". */
+    downloadFile: function (name, text) {
+      var refused = untimely() || (download ? failure("busy", "A download is still waiting for the host's answer.") : null) ||
+        (canDownload() ? null : unsupported("ui/download-file")) ||
+        (typeof name === "string" && /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,95}\.csv$/.test(name) && typeof text === "string" ? null
+          : failure("invalid", "A download needs a plain .csv file name and the text of the file."));
+      if (refused) return Promise.reject(refused);
+      var lock = { id: null };
+      lock.released = new Promise(function (resolve) { lock.release = resolve; });
+      download = lock;
+      return request("ui/download-file", { contents: [{ type: "resource", resource: { uri: "file:///" + name, mimeType: "text/csv", text: text } }] }, lock)
+        .then(function (result) {
+          free(lock);
+          return { ok: isObject(result) && !result.isError };
+        }, function (error) {
+          if (error.code === "timeout") error.released = lock.released;
+          else free(lock);
+          throw error;
+        });
+    },
   };
 }
 /* DOM-free helpers, open to the development host's table cases; later phases add to it. */
-createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe };
+createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe, csv: csv };

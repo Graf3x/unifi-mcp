@@ -57,6 +57,9 @@
   button[aria-pressed="true"] { border-color:var(--blue); font-weight:600; }
   button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   input { width:25rem; padding:.4rem; }
+  textarea.copy { width:100%; min-height:6em; padding:.4rem; resize:vertical; color:inherit; background:var(--surface);
+    border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
+  textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   label { display:grid; gap:.2rem; }
   .highlights li,.categories li { min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .skeleton { min-height:38px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
@@ -136,7 +139,13 @@
   count.setAttribute("role", "status"); events.setAttribute("aria-label", "Loaded events");
   var older = button("Load older", "older", function () { request(null); });
   var hint = el("p", "", "hint"), note = el("p", "", "hint");
-  detail.append(filters, label, count, events, older, hint);
+  /* CSV (D7), full screen only (D12): the loaded events the find box leaves. exporting: a download is waiting for the
+     host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
+     fills, and copied: the text it holds. */
+  var exports = el("div", null, "exports"), copyBox = el("textarea", null, "copy"), exporting = false, copied = null;
+  copyBox.readOnly = true; copyBox.rows = 6; copyBox.spellcheck = false; copyBox.hidden = true;
+  copyBox.setAttribute("aria-label", "The loaded events as CSV, to copy");
+  detail.append(filters, label, count, exports, copyBox, events, older, hint);
   var toggle = button("Open full view", "toggle", function (event) {
     if (!app.canDisplay("fullscreen")) { expanded = !expanded; draw(); return; }
     var current = generation;
@@ -153,10 +162,16 @@
     var rows = counts && counts[key];
     return Array.isArray(rows) ? rows.filter(function (r) { return r && typeof r.name === "string" && whole(r.count); }) : [];
   }
+  /* The loaded events the find box leaves, in their order. */
+  function shown() {
+    var needle = find.value.trim().toLowerCase();
+    return loaded.filter(function (e) {
+      return !needle || [e.time,e.severity,e.category,e.event,e.message].some(function (v) { return typeof v === "string" && v.toLowerCase().includes(needle); });
+    });
+  }
   function drawRows() {
     var needle = find.value.trim().toLowerCase(), fragment = document.createDocumentFragment();
-    loaded.forEach(function (e) {
-      if (needle && ![e.time,e.severity,e.category,e.event,e.message].some(function (v) { return typeof v === "string" && v.toLowerCase().includes(needle); })) return;
+    shown().forEach(function (e) {
       var row = el("li"), meta = el("div", null, "meta");
       meta.append(el("span", e.time), el("span", e.severity || "?", high(e) ? "badge alert" : "badge"), el("span", e.category), el("span", e.event));
       row.append(meta, el("p", e.message, "message")); fragment.append(row);
@@ -165,7 +180,66 @@
     events.replaceChildren(fragment);
     count.textContent = "This view has " + loaded.length + " of " + total() + " events." + (needle ? " " + visible + " match your search." : "");
     if (!visible) events.append(el("li", needle ? "No loaded events match." : "No events."));
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the list shows
   }
+
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* The events the list shows, as drawn, with each one's UTC time beside the console's. Built here and handed to the
+     user only: never to the model. */
+  function csvText() {
+    return csv(["Time", "UTC", "Severity", "Category", "Event", "Message"], shown().map(function (e) {
+      return [e.time, e.at, e.severity, e.category, e.event, e.message];
+    }));
+  }
+  /* unifi-log-<yyyyMMdd-HHmm>.csv, the time the server read the latest page (builtAt, UTC): no name of anything in it. */
+  function fileName() {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-log" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. */
+  function download() {
+    if (exporting) return;
+    var current = generation;
+    function say(text) { if (current === generation) status.textContent = text; }
+    function done() { exporting = false; draw(); }
+    exporting = true;
+    status.textContent = "";
+    draw();
+    app.downloadFile(fileName(), csvText()).then(function (r) {
+      say(r.ok ? "Download started." : "The download didn't finish.");
+      done();
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+      done();
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. */
+  function copy() {
+    var text = csvText();
+    copied = text;
+    copyBox.value = text;
+    copyBox.hidden = false;
+    status.textContent = "";
+    function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    function fallback() {
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      status.textContent = done ? "Copied to the clipboard." : "Press Ctrl+C (or Cmd+C) to copy.";
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
+    try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { status.textContent = "Copied to the clipboard."; }, fallback);
+  }
+  function closeCopy() { copied = null; copyBox.hidden = true; copyBox.value = ""; }
   function high(e) { return e.severity === "HIGH" || e.severity === "VERY_HIGH"; }
   function total() { return (model.partial ? "at least " : "") + model.total.toLocaleString(); }
   function values(key) {
@@ -237,6 +311,10 @@
     toggle.textContent = app.canDisplay("fullscreen") ? "Open full view" : expanded ? "Show less" : "Show all";
     if (open) {
       drawFilters(); drawRows();
+      exports.hidden = !full;
+      exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));
+      if (exports.firstChild.textContent === "Export CSV") disable(exports.firstChild, exporting);
+      copyBox.hidden = !full || copied === null;
       older.hidden = !app.canCallTools();
       disable(older, busy || !canContinue() || loaded.length >= MAX);
       hint.textContent = !app.canCallTools() ? "This host can't fetch more here; ask Claude." :
@@ -299,7 +377,7 @@
     return block ? block.text : "The answer is in the text of this reply.";
   }
   function reset() {
-    generation++; clearTimeout(timer); busy = expanded = false; model = counts = null; loaded = [];
+    generation++; clearTimeout(timer); busy = expanded = false; model = counts = null; loaded = []; closeCopy();
     disable(toggle, false); find.value = ""; status.textContent = ""; root.removeAttribute("aria-busy"); app.elect(null);
   }
   app.onContext(function (c) { if (context.displayMode !== c.displayMode) expanded = false; context = c; draw(); });

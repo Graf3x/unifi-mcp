@@ -106,6 +106,51 @@
     byHand: function (name, why) { manual.push({ name: name, why: why }); },
     /* Table cases on one of createApp.pure's functions: rows of [arguments, expected]. */
     table: function (name, rows) { tables.push({ name: name, rows: rows }); },
+    /* What the CSV scenarios share (H35-H37). */
+    csv: {
+      TIMED_OUT: "The download couldn't be confirmed. If a save dialog is open, finish or close it.",
+      /* The file name D7 gives a kind of export read at builtAt: unifi-<kind>-<yyyyMMdd-HHmm>.csv, in UTC. */
+      name: function (kind, builtAt) {
+        var d = new Date(builtAt);
+        function two(n) { return String(n).padStart(2, "0"); }
+        return "unifi-" + kind + "-" + d.getUTCFullYear() + two(d.getUTCMonth() + 1) + two(d.getUTCDate()) + "-" + two(d.getUTCHours()) + two(d.getUTCMinutes()) + ".csv";
+      },
+      /* The view's downloads, and the file of the i-th, as the host received it. */
+      downloads: function (t) { return t.fromView("ui/download-file"); },
+      file: function (t, i) { return t.fromView("ui/download-file")[i].params.contents[0].resource; },
+      /* The real csv, from the frame's own bridge. */
+      build: function (t, headers, rows) { return t.frame.contentWindow.createApp.pure.csv(headers, rows); },
+      /* The sample's hostile cells, as a file must hold them: the formula ones prefixed with ', the plain ones only
+         quoted, " doubled in both; the BOM first, and CRLF last. rows: the file's row count, header included. */
+      safe: function (t, text, cells, rows) {
+        function quoted(c) { return "\"" + c.replace(/"/g, "\"\"") + "\""; }
+        t.check(text.charAt(0) === "\uFEFF", "the BOM comes first");
+        t.check(text.slice(-2) === "\r\n", "the last row ends in CRLF");
+        t.equal(text.split("\r\n").length - 1, rows, "a CRLF ends each row, and none is inside a cell");
+        cells.formula.forEach(function (c) { t.check(text.indexOf("\"'" + quoted(c).slice(1)) >= 0, "prefixed and quoted: " + JSON.stringify(c)); });
+        cells.plain.forEach(function (c) {
+          t.check(text.indexOf(quoted(c)) >= 0 && text.indexOf("\"'" + quoted(c).slice(1)) < 0, "only quoted: " + JSON.stringify(c));
+        });
+      },
+      /* The frame's clipboard, replaced: writeText records what it is given and succeeds (works) or is refused. */
+      clipboard: function (t, works) {
+        var written = [], win = t.frame.contentWindow;
+        Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: works === null ? undefined : {
+          writeText: function (text) { written.push(text); return works ? win.Promise.resolve() : win.Promise.reject(new win.Error("Write permission denied.")); },
+        } });
+        return written;
+      },
+      /* document.execCommand, replaced: records the command and answers works. */
+      exec: function (t, works) {
+        var calls = [];
+        t.doc().execCommand = function (command) { calls.push(command); return works; };
+        return calls;
+      },
+      /* A box of CSV as its value reads: the browser turns CRLF, and a lone CR, into LF. */
+      value: function (text) { return text.replace(/\r\n?/g, "\n"); },
+      /* Whether the box holds the focus with all its text selected. */
+      selected: function (t, box) { return t.doc().activeElement === box && box.selectionStart === 0 && box.selectionEnd === box.value.length && box.value.length > 0; },
+    },
   };
 
   var first = { builtAt: "2026-12-08T10:00:00.001Z", seq: 1, instance: "0000000000000001" };
@@ -263,6 +308,46 @@
       [{ id: "1", text: "same" }, { id: "2", text: "same" }, {}, {}, { id: "" }, { id: "" }]]
   ]);
   window.SelfTest.table("token", [[["errors", ["errors"]], "errors"], [["PRIVATE_CUSTOMER", ["errors"]], "(other)"], [[null, []], "(other)"]]);
+
+  /* csv (D7), byte for byte: the BOM, then the header row, then one row per entry, each ending in CRLF. A finite number
+     is written as it is; every other cell is quoted with " doubled, and prefixed with ' when it starts with = + - @, a
+     tab, CR or LF, or their full-width forms. one(cell) is a file with a header "v" and that one cell. */
+  var HEAD = "\uFEFF\"v\"\r\n";
+  function one(cell, line) { return [[["v"], [[cell]]], HEAD + line + "\r\n"]; }
+  window.SelfTest.table("csv", [
+    one("=HYPERLINK(\"http://example.com\",\"x\")", "\"'=HYPERLINK(\"\"http://example.com\"\",\"\"x\"\")\""),
+    one("+1", "\"'+1\""),
+    one("-cmd", "\"'-cmd\""),
+    one("@SUM(A1)", "\"'@SUM(A1)\""),
+    one("\tTab first", "\"'\tTab first\""),
+    one("\rCR first", "\"'\rCR first\""),
+    one("\nLF first", "\"'\nLF first\""),
+    one("\uFF1D1+1", "\"'\uFF1D1+1\""),
+    one("\uFF0B1", "\"'\uFF0B1\""),
+    one("\uFF0D1", "\"'\uFF0D1\""),
+    one("\uFF20x", "\"'\uFF20x\""),
+    one("say \"hi\"", "\"say \"\"hi\"\"\""),
+    one("a,b", "\"a,b\""),
+    one("two\nlines", "\"two\nlines\""),
+    one("two\r\nlines", "\"two\r\nlines\""),
+    one(-61, "-61"),
+    one("-61", "\"'-61\""),
+    one(0, "0"),
+    one(4.25, "4.25"),
+    one(NaN, "\"NaN\""),
+    one(Infinity, "\"Infinity\""),
+    one(-Infinity, "\"'-Infinity\""),
+    one(null, "\"\""),
+    one(undefined, "\"\""),
+    one(true, "\"true\""),
+    one("", "\"\""),
+    one(" =1", "\" =1\""),
+    one("a=b", "\"a=b\""),
+    one("'=1", "\"'=1\""), // a cell that already starts with ' is not a formula: only quoted
+    [[["=h", "b"], [[1, "x"], [2], "not a row", null]], "\uFEFF\"'=h\",\"b\"\r\n1,\"x\"\r\n2\r\n\r\n\r\n"],
+    [[["h"], null], "\uFEFF\"h\"\r\n"],
+    [[["h"], []], "\uFEFF\"h\"\r\n"],
+  ]);
 
   /* --- the run ----------------------------------------------------------------------------------------------------- */
 

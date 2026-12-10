@@ -11,6 +11,14 @@
   function stamp(msAgo) { return new Date(Date.now() - (msAgo || 0)).toISOString(); }
   var BUILT = stamp(0), seq = 0;
   var SITE = "11111111-1111-1111-1111-111111111111", BRANCH = "22222222-2222-2222-2222-222222222222";
+  /* Cells a spreadsheet would run or split (D7), for the CSV samples: "formula" ones must come out prefixed with ', the
+     "plain" ones only quoted. Each set carries them as csvCells. */
+  var CSV_CELLS = {
+    formula: ["=HYPERLINK(\"http://example.com\",\"x\")", "+1", "-cmd", "@SUM(A1)", "\tTab first", "\rCR first", "\nLF first",
+      "\uFF1D1+1", "\uFF0B1", "\uFF0D1", "\uFF20x", "-61"],
+    plain: ["say \"hi\"", "a,b", "two\nlines"],
+  };
+  function csvCells() { return CSV_CELLS.formula.concat(CSV_CELLS.plain); }
   function at(model, msAgo) {
     var copy = {};
     Object.keys(model).forEach(function (k) { copy[k] = model[k]; });
@@ -86,6 +94,13 @@
     up(1, 100, 1000, { name: "Desk", look: "slow", flags: ["slow link"], connected: [client("desk", 11)], connectedCount: 1 }),
     up(2, 1000, 1000), port(3), port(4), port(5),
   ]);
+  var csvPorts = csvCells().map(function (name, i) { return up(i + 1, 1000, 1000, { name: name }); });
+  csvPorts[0].txErrors = -61;
+  csvPorts[1].poeW = 4.25;
+  csvPorts[2].flags = ["errors", "=1+1"];
+  csvPorts[2].look = "fault";
+  csvPorts[3] = port(4, { name: csvPorts[3].name });
+  var csvSwitch = device({ name: "=Export Switch", mac: "aa:00:00:00:00:08", model: "US16", ip: "192.168.1.8" }, csvPorts);
   var hallAp = device({ name: "Hall AP", mac: "aa:00:00:00:00:01", model: "U6P", type: "uap", ip: "192.168.1.20", firmware: "8.8.14",
     uptimeSeconds: 86400, cpuPct: 7.5, memoryPct: 30.1, temperatureC: undefined,
     uplink: { type: "wire", deviceName: "Core Switch", remotePort: "1", speedMbps: 1000 } }, []);
@@ -107,11 +122,12 @@
     messageOnly: { view: "message", builtAt: BUILT, seq: ++seq, message: "No device matches 'toaster'. Devices: Garage AP, Core Switch, Gateway, Hall AP." },
     down: { view: "message", builtAt: BUILT, seq: ++seq, message: "The console answered 503 to GET /api/s/default/stat/device: service unavailable" },
     hostileMacs: { view: "devices", siteId: SITE, builtAt: BUILT, seq: ++seq, devices: [tile(gateway), tile(hostileMac)] },
-    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp, hostileMac: hostileMac, // portless: an AP, whose answer lists no ports
+    named: { core: core, big: big, flex: flex, gateway: gateway, hostile: hostile, portless: hallAp, hostileMac: hostileMac, csv: csvSwitch, // portless: an AP, whose answer lists no ports
              stale: at(core, 20 * 60000), yesterday: at(core, 24 * 3600000) },
     byMac: {},
   };
   [core, big, flex, gateway, hostile, hallAp].forEach(function (m) { set.byMac[m.device.mac] = m; });
+  set.csvCells = CSV_CELLS;
   set.results = { devices: set.devices, message: set.message, messageOnly: set.messageOnly, hostileMacs: set.hostileMacs };
   set.devices.query = set.hostileMacs.query = { siteId: SITE };
   set.message.siteId = set.messageOnly.siteId = set.down.siteId = SITE;
@@ -319,6 +335,7 @@
     m.unmatchedLabel = "No matching network";
     m.notes = ["N".repeat(299) + "…", "Second note " + "s".repeat(280), "Third note"];
   });
+  whoResults.csv = who(function (m) { csvCells().forEach(function (name, i) { m.clients[i].name = name; }); });
   whoResults.dupes = who(function (m) { m.clients[1].mac = m.clients[0].mac; });
   /* Two networks with one name and two VLANs (or two names the view cut to the same length): a chip is the pair. */
   whoResults.twins = who(function (m) {
@@ -326,7 +343,7 @@
     m.networks[1].count = 10; m.networkTotal = 5;
     m.clients.forEach(function (c, i) { if (c.network === "IoT" && i >= 28) c.vlan = 21; });
   });
-  var whoSet = { results: whoResults, at: at, tools: {}, input: function (m) {
+  var whoSet = { results: whoResults, at: at, csvCells: CSV_CELLS, tools: {}, input: function (m) {
     var args = Object.assign({}, m.query);
     if (args.siteId === SITE) delete args.siteId; // asked on the default site
     return args;
@@ -365,7 +382,10 @@
       items: matches.slice(offset, offset + q.limit), counts: q.page ? undefined : { categories: counts("category"), events: counts("event") } };
   }
   var firstQuery = { hours: 24, limit: 3, page: 0, until: end, siteId: SITE, search: "Example message" };
-  var logSet = { at: at, input: function (m) {
+  var csvLog = logPage(Object.assign({}, firstQuery, { limit: 20 }));
+  csvLog.items = csvCells().map(function (text, i) { return Object.assign(logEntry(i), { id: "csv-" + i, message: text, event: i === 0 ? "=EVENT" : "THREAT_BLOCKED" }); });
+  csvLog.total = csvLog.items.length; csvLog.pages = 1;
+  var logSet = { at: at, csvCells: CSV_CELLS, input: function (m) {
     return m.query.until === end - 1 ? Object.assign({}, m.query, { limit:200 }) : m.query;
   }, tools: { system_log: logPage }, results: {
     summary: logPage(Object.assign({}, firstQuery, { limit:6 })), first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
@@ -374,7 +394,8 @@
     partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
     historical: logPage(Object.assign({}, firstQuery, { until:end - 86400000, severity:"low" })),
     nearFilterLimit: logPage(Object.assign({}, firstQuery, { event:"E".repeat(186) })),
-    many: logPage(Object.assign({}, firstQuery, { until: end - 2, limit: 200 }))
+    many: logPage(Object.assign({}, firstQuery, { until: end - 2, limit: 200 })),
+    csv: csvLog
   } };
   window.SAMPLES = { "system-log": logSet, "device-diagnostics": set, "client-path": pathSet, clients: whoSet };
 })();

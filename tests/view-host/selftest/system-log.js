@@ -249,6 +249,107 @@
     t.check(pos.top >= 0 && pos.bottom < 600, "collapse is above the clipping edge");
     t.tap(less); t.check(!t.$("input") && !!t.button("Show all"), "summary restored");
   });
+  /* --- CSV (H35-H37) ------------------------------------------------------------------------------------------------ */
+
+  var C = S.csv;
+  var CSV_HEAD = ["Time", "UTC", "Severity", "Category", "Event", "Message"];
+  function csvRows(items) { return items.map(function (e) { return [e.time, e.at, e.severity, e.category, e.event, e.message]; }); }
+  function exportButton(t) { return t.button("Export CSV"); }
+  function sentOut(t) { return t.fromView("ui/message").concat(t.fromView("ui/update-model-context"), t.fromView("tools/call"), t.fromView("ui/download-file")); }
+
+  S.scenario("H35 Export CSV hands the host the loaded events as safe CSV, and only full screen", options("csv", { downloadFile: true }), async function (t) {
+    var model = t.sample.results.csv, before = sentOut(t).length;
+    t.check(!!exportButton(t) && !t.button("Copy CSV"), "Export CSV where the host saves files");
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "Download started." && !disabled(exportButton(t)); }, "the host's answer");
+    t.equal(C.downloads(t).length, 1, "one download");
+    var file = C.file(t, 0);
+    t.equal(file.uri, "file:///" + C.name("log", model.builtAt), "named for the kind and the time read, in UTC");
+    t.equal(file.mimeType, "text/csv", "CSV");
+    t.equal(file.text, C.build(t, CSV_HEAD, csvRows(model.items)), "every loaded event, byte for byte");
+    C.safe(t, file.text, t.sample.csvCells, model.items.length + 1);
+    t.check(file.text.indexOf("\"'=EVENT\"") > 0, "an event token is a cell like any other");
+    t.equal(sentOut(t).length - before, 1, "the download is all that went out");
+    t.equal(context(t).filter(function (s) { return s.indexOf("HYPERLINK") >= 0; }), [], "no cell reaches the model");
+    t.host.display("inline");
+    await t.until(function () { return t.doc().documentElement.dataset.display === "inline"; }, "the inline card");
+    t.check(!exportButton(t) || exportButton(t).offsetParent === null, "no CSV control inline (D12)");
+  });
+
+  S.scenario("H35 the events opened in place have no CSV control (D12)", { sample: "csv", width: 320, flags: { max600: true, downloadFile: true } }, async function (t) {
+    t.tap(t.button("Show all"));
+    await t.until(function () { return t.$("input"); }, "the expanded list");
+    t.check(!exportButton(t) || exportButton(t).offsetParent === null, "no Export CSV inline");
+    t.check(!t.button("Copy CSV") || t.button("Copy CSV").offsetParent === null, "no Copy CSV inline");
+  });
+
+  S.scenario("H35 the export holds the events the find box leaves", options("csv", { downloadFile: true }), async function (t) {
+    var model = t.sample.results.csv, find = t.$("input[type=search]") || t.$("input");
+    t.type(find, "first", false);
+    await t.until(function () { return rows(t).length === 3; }, "the three events the find box leaves");
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the host's answer");
+    var kept = model.items.filter(function (e) { return /first/i.test(e.message); });
+    t.equal(C.file(t, 0).text, C.build(t, CSV_HEAD, csvRows(kept)), "only those three");
+    t.check(context(t).join("\n").indexOf("first") < 0, "the find box's text stays out of the model's context");
+  });
+
+  S.scenario("H36 the lock outlives a timeout until the host's late answer; isError says the download didn't finish", Object.assign(options("csv", { downloadFile: true, downloadnever: true }), { clock: 0.002 }), async function (t) {
+    t.tap(exportButton(t));
+    await t.until(function () { return C.downloads(t).length === 1; }, "the request");
+    t.check(disabled(exportButton(t)), "locked while the host has not answered");
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === C.TIMED_OUT; }, "the timeout's sentence");
+    t.check(disabled(exportButton(t)), "still locked after the timeout");
+    t.tap(exportButton(t));
+    await t.sleep(60);
+    t.equal(C.downloads(t).length, 1, "no second request");
+    t.flags.downloadnever = false;
+    t.flags.downloaderror = true;
+    t.host.send({ jsonrpc: "2.0", id: C.downloads(t)[0].id, result: {} });
+    await t.until(function () { return !disabled(exportButton(t)); }, "the late answer frees it");
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "The download didn't finish." && !disabled(exportButton(t)); }, "isError's sentence");
+    t.equal(C.downloads(t).length, 2, "two requests in all");
+  });
+
+  S.scenario("H36 -32601 turns Export CSV into Copy CSV", options("csv", { downloadFile: true, downloadmissing: true }), async function (t) {
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "the copy control");
+    t.check(!exportButton(t), "Export CSV is gone");
+  });
+
+  S.scenario("H37 with no downloads, Copy CSV puts the same bytes on the clipboard and in a selected box", options("csv"), async function (t) {
+    var model = t.sample.results.csv, before = sentOut(t).length;
+    t.check(!!t.button("Copy CSV") && !exportButton(t), "only Copy CSV");
+    var written = C.clipboard(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the clipboard's answer");
+    var expected = C.build(t, CSV_HEAD, csvRows(model.items));
+    t.equal(written, [expected], "the clipboard gets the file's bytes, BOM and CRLF included");
+    var area = t.$("textarea.copy");
+    t.check(!!area && !area.hidden && area.readOnly, "a read-only box shows the CSV");
+    t.equal(area.value, C.value(expected), "the box holds the same text, as a box's value reads it");
+    t.check(C.selected(t, area), "the box has the focus, with all of it selected");
+    t.equal(sentOut(t).length, before, "nothing went out");
+    C.clipboard(t, false);
+    var commands = C.exec(t, false);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Press Ctrl+C (or Cmd+C) to copy."; }, "both refused: the user copies");
+    t.equal(commands, ["copy"], "the copy command was tried");
+    t.check(C.selected(t, area), "still selected");
+    t.type(t.$("input[type=search]") || t.$("input"), "first", false);
+    await t.until(function () { return area.hidden; }, "the box to close once the events shown change");
+  });
+
+  S.real("H36 a real click on Export CSV hands the host the file", options("csv", { downloadFile: true }), "click Export CSV", async function (t) {
+    t.prompt("click Export CSV");
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the user's own export", 60000);
+    t.prompt(null);
+    t.equal(C.downloads(t).length, 1, "one download");
+    t.equal(C.file(t, 0).text, C.build(t, CSV_HEAD, csvRows(t.sample.results.csv.items)), "the file");
+  });
+
   S.real("H32 a real filter click and page keep the search in the tool call", options(), "click the SECURITY category, then Load older", async function (t) {
     t.prompt("click the SECURITY category");
     await t.until(function () { return context(t).length === 1; }, "real chip click", 60000);

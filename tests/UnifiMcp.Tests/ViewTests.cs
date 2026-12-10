@@ -191,7 +191,7 @@ public class ViewTests
     [InlineData("styled.forEach(function (name) { root.style.removeProperty(name); });")]
     [InlineData("root.setAttribute(\"data-theme\", theme);\n    root.style.colorScheme = theme;")]
     [InlineData("Math.min(100, Math.max(0, insets[side]))")]
-    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe };")]
+    [InlineData("createApp.pure = { safeStyleValue: safeStyleValue, resolvedAlpha: resolvedAlpha, younger: younger, token: token, dedupe: dedupe, csv: csv };")]
     public void The_bridge_filters_what_a_host_may_style(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
 
@@ -487,8 +487,8 @@ public class ViewTests
     // from a superseded copy, never before the user has acted, and only from the user's own click, which the page hands
     // over: an earlier press somewhere else does not let a script's click move the view. An answer that names no mode
     // is refused. What the host says of the height is kept apart: a fixed height fills the frame, a cap is only a cap,
-    // and both count only full screen. Whatever acts for the user goes through untimely(), and the bridge says so where
-    // P6c will add downloadFile (D2, D7).
+    // and both count only full screen. Whatever acts for the user goes through untimely(), downloadFile included (D2,
+    // D7).
     [Theory]
     [InlineData("var modes = options && Array.isArray(options.displayModes) ? options.displayModes.slice() : null;")]
     [InlineData("appCapabilities: modes ? { availableDisplayModes: modes } : {}")]
@@ -500,7 +500,7 @@ public class ViewTests
     [InlineData("var refused = untimely() || (own(event) ? null : failure(\"no-gesture\", \"Only the user's own click or key moves the view.\")) ||")]
     [InlineData("(canDisplay(mode) ? null : unsupported(\"ui/request-display-mode\"));")]
     [InlineData("if (!isObject(result) || typeof result.mode !== \"string\") throw failure(\"invalid\", \"The host's answer to ui/request-display-mode names no mode.\");")]
-    [InlineData("P6c's downloadFile (ui/download-file, which hands the user a file) must too")]
+    [InlineData("downloadFile (ui/download-file, which hands the user a file) goes through here too")]
     [InlineData("return request(\"ui/request-display-mode\", { mode: mode }).then(function (result) {")]
     [InlineData("root.dataset.display = full ? \"fullscreen\" : \"inline\";")]
     [InlineData("if (full && stated(box.height)) root.dataset.fill = \"1\";")]
@@ -508,6 +508,67 @@ public class ViewTests
     [InlineData("else delete root.dataset.fill;")]
     public void The_bridge_asks_for_a_display_mode_only_when_it_may(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
+
+    // P6c in the bridge, pinned as text (D7). The CSV: a finite number as it is, every other cell quoted with its quotes
+    // doubled, and a ' before a cell that a spreadsheet would read as a formula or as something other than its text
+    // (= + - @, a leading tab, CR or LF, and the full-width ＝ ＋ － ＠); a byte order mark first, and CRLF after every
+    // row. The download: one embedded text/csv resource named file:///<name>; asked of untimely() before anything else,
+    // so a superseded copy or a page the user has not touched hands out no file; one at a time; only where the host
+    // declared downloads and has not answered -32601 since; and a timed-out request keeps the lock until the host's late
+    // answer arrives, which frees it.
+    [Theory]
+    [InlineData("""var FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;""")]
+    [InlineData("""if (typeof value === "number" && isFinite(value)) return String(value);""")]
+    [InlineData("""var text = String(value === null || value === undefined ? "" : value);""")]
+    [InlineData("""return "\"" + (FORMULA.test(text) ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";""")]
+    [InlineData("""return (Array.isArray(row) ? row : []).map(cell).join(",") + "\r\n";""")]
+    [InlineData("""return "\uFEFF" + [headers].concat(Array.isArray(rows) ? rows : []).map(line).join("");""")]
+    [InlineData("""var refused = untimely() || (download ? failure("busy", "A download is still waiting for the host's answer.") : null) ||""")]
+    [InlineData("""(canDownload() ? null : unsupported("ui/download-file")) ||""")]
+    [InlineData("""function canDownload() { return phase === "ready" && !off["ui/download-file"] && isObject(capabilities().downloadFile); }""")]
+    [InlineData("""request("ui/download-file", { contents: [{ type: "resource", resource: { uri: "file:///" + name, mimeType: "text/csv", text: text } }] }, lock)""")]
+    [InlineData("""return { ok: isObject(result) && !result.isError };""")]
+    [InlineData("""if (error.code === "timeout") error.released = lock.released;""")]
+    [InlineData("""if (download && download.id === message.id) free(download);""")]
+    public void The_bridge_exports_csv_safely_one_download_at_a_time(string expected) =>
+        Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName).ReplaceLineEndings("\n"));
+
+    // The bridge sends ui/download-file from one place, and no view sends it itself.
+    [Fact]
+    public void Only_the_bridge_sends_a_download()
+    {
+        Assert.Equal(1, Count(ViewResources.Embedded(ViewResources.BridgeName), "request(\"ui/download-file\""));
+        foreach (var view in ViewResources.Views) Assert.DoesNotContain("ui/download-file", ViewResources.Embedded(view.LogicalName));
+    }
+
+    // P6c in the pages (D7, D10, D12): the client table, the log and the device's ports export as CSV in full screen only;
+    // "Export CSV" where the host offers downloads (canDownload: declared, and not answered -32601 since), else "Copy
+    // CSV", which fills a box to copy from and tries the clipboard. Each page asks the bridge for one download at a time
+    // and says how it ended in the words D7 and the plan give it. The path view has no table to export.
+    [Theory]
+    [InlineData(ClientsPage, """if (full()) actions.append(exportControl());""")]
+    [InlineData(ClientsPage, """return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");""")]
+    [InlineData(LogPage, """exports.hidden = !full;""")]
+    [InlineData(LogPage, """exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));""")]
+    [InlineData(DevicePage, """if (fullscreen()) bar.appendChild(exportButton(model));""")]
+    [InlineData(DevicePage, """var button = el("button", "action export", app.canDownload() ? "Export CSV" : "Copy CSV");""")]
+    public void Export_appears_only_where_the_host_offers_downloads(string page, string expected)
+    {
+        var text = ViewResources.Embedded(page).ReplaceLineEndings("\n");
+        Assert.Contains(expected, text);
+        Assert.Equal(1, Count(text, "app.downloadFile("));
+        foreach (var said in new[]
+        {
+            "\"Download started.\"", "\"The download didn't finish.\"",
+            "\"The download couldn't be confirmed. If a save dialog is open, finish or close it.\"",
+            "\"Press Ctrl+C (or Cmd+C) to copy.\"", "navigator.clipboard", "document.execCommand(\"copy\")", ".released.then(",
+        })
+            Assert.Contains(said, text);
+        Assert.DoesNotContain("Export CSV", ViewResources.Embedded("views/client-path.html"));
+        Assert.DoesNotContain("downloadFile", ViewResources.Embedded("views/client-path.html"));
+    }
+
+    private const string LogPage = "views/system-log.html";
 
     // P4 in the device page, pinned as text: the modes it declares; full screen is the host's word only; two columns only
     // full screen and from 720 px of width; a cap on the height counts only in the conversation and is never a height to
@@ -527,7 +588,7 @@ public class ViewTests
     [InlineData("html[data-fill=\"most\"] body { max-height: var(--most-height); }")]
     [InlineData("html[data-display=\"fullscreen\"] .columns { display: grid;")]
     [InlineData("if (button.hasAttribute(\"aria-disabled\")) return;")]
-    [InlineData("root.querySelectorAll(\"#refresh, .buttons button, .full\").forEach(updateAction);")]
+    [InlineData("root.querySelectorAll(\"#refresh, .buttons button, .full, .export\").forEach(updateAction);")]
     public void The_device_view_lays_itself_out_for_the_display_mode(string expected) =>
         Assert.Contains(expected, ViewResources.Embedded(DevicePage));
 

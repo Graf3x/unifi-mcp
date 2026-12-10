@@ -62,6 +62,9 @@
   button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   input { padding:.4em .6em; width:26rem; }
   input::placeholder { color:var(--muted); opacity:1; }
+  textarea.copy { width:100%; min-height:6em; padding:.4em .6em; resize:vertical; color:inherit; background:var(--surface);
+    border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
+  textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   .chips { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; min-width:0; width:100%; }
   .chip { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
     border:1px solid var(--border); border-radius:999px; padding:.2em .7em; background:var(--surface); }
@@ -134,6 +137,10 @@
      read out. quiet is true while the page redraws, so a commit the browser makes then is not the user's, and typed is
      the box's text as last committed or cleared, so leaving the box with that text tells no one. */
   var search = null, controls = null, count = null, box = null, quiet = false, typed = "";
+  /* CSV (D7), full screen only (D12): the rows the table shows, in its order. exporting: a download is waiting for the
+     host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
+     fills, a node that stays (so it keeps its selection), and copied: the text it holds. */
+  var exporting = false, copyBox = null, copied = null;
 
   function element(tag, text, cls) {
     var node = document.createElement(tag);
@@ -152,6 +159,7 @@
     b.toggleAttribute("data-pending", value);
     if (value) b.setAttribute("aria-disabled", "true");
     else b.removeAttribute("aria-disabled");
+    return b;
   }
   /* D9: what may leave the page. A MAC and a UUID are sent only when they are exactly one, in one spelling; a count or
      a VLAN only as a whole number. Names, addresses and the filter's text are drawn, and never sent. */
@@ -181,6 +189,7 @@
     model = m; expanded = false; sortKey = null; sortDown = false; chip = null; allChips = false; selected = null; announced = null; reveal = false;
     if (search) search.value = "";
     typed = "";
+    closeCopy();
     var seen = {};
     rows = (Array.isArray(m.clients) ? m.clients : []).filter(item).map(function (c, i) {
       var address = mac(c.mac) ? c.mac.toLowerCase().replace(/-/g, ":") : null, id = uuid(c.id) ? c.id.toLowerCase() : null;
@@ -339,7 +348,75 @@
     count.textContent = shown === rows.length && rows.length === total && !partial ? plural(total, "client")
       : "Showing " + shown + " of " + plural(rows.length, "client") + (rows.length < total || partial ? " in this view; " + least(total) + " in total" : "");
     clear.hidden = !filtering() && chip === null;
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the table shows
     fit();
+  }
+
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* The rows the table shows, in its order, every column as drawn but the network's VLAN, which gets a column of its own
+     as a number. Built here and handed to the user only: never to the model. */
+  function csvText() {
+    return csv(["Name", "IP", "MAC", "Type", "Network", "VLAN", "Via"], visible().map(function (r) {
+      return [r.name, r.ip, r.mac, r.type, r.network === null ? label : r.network, r.vlan, r.via];
+    }));
+  }
+  /* unifi-clients-<yyyyMMdd-HHmm>.csv, the time the server read the list (builtAt, UTC): no name of anything in it. */
+  function fileName() {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-clients" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  /* "Export CSV" where the host saves files, else "Copy CSV". */
+  function exportControl() {
+    return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. */
+  function download() {
+    if (exporting) return;
+    var from = navigation;
+    function say(text) { if (from === navigation) status.textContent = text; }
+    function done() { exporting = false; draw(); }
+    exporting = true;
+    status.textContent = "";
+    draw();
+    app.downloadFile(fileName(), csvText()).then(function (r) {
+      say(r.ok ? "Download started." : "The download didn't finish.");
+      done();
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+      done();
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. */
+  function copy() {
+    var text = csvText();
+    copied = text;
+    copyBox.value = text;
+    copyBox.hidden = false;
+    status.textContent = "";
+    function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    function fallback() {
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      status.textContent = done ? "Copied to the clipboard." : "Press Ctrl+C (or Cmd+C) to copy.";
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
+    try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { status.textContent = "Copied to the clipboard."; }, fallback);
+  }
+  function closeCopy() {
+    copied = null;
+    if (!copyBox) return;
+    copyBox.hidden = true;
+    copyBox.value = "";
   }
   /* An expanded card may pass the host's cap in the conversation, where the host cuts it off: say so above the table. */
   function fit() {
@@ -369,6 +446,12 @@
     count = element("p", null, "count subtle");
     count.setAttribute("role", "status");
     box = element("div", null, "tablebox");
+    copyBox = element("textarea", null, "copy");
+    copyBox.readOnly = true;
+    copyBox.rows = 6;
+    copyBox.spellcheck = false;
+    copyBox.hidden = true;
+    copyBox.setAttribute("aria-label", "The table as CSV, to copy");
   }
   /* Puts nodes into parent in this order, removing the rest; a node already there is never taken off, so the nodes that
      stay keep their state. Those that stay are always in this order, so none of them moves. */
@@ -385,7 +468,9 @@
     cut = element("p", "The host may cut this card off below. Filter the table, or ask Claude about one network.", "cut subtle");
     cut.hidden = true;
     add(cut);
+    if (full()) actions.append(exportControl());
     if (actions.childNodes.length) add(actions);
+    if (full()) add(copyBox);
     notes.forEach(function (n) { add(element("p", n, "note subtle")); });
     asked();
     clear = action("clear", "Clear filters", function (e) { search.value = ""; typed = ""; chip = null; draw(); search.focus({ preventScroll:true }); announce(e); });

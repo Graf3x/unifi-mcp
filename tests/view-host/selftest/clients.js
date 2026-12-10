@@ -564,7 +564,8 @@
     t.check(html.scrollHeight > 260 && style(t, html).overflowY === "visible" && style(t, t.doc().body).overflowY === "auto", "so the page scrolls, and nothing is hidden");
     t.frame.contentWindow.scrollTo(0, html.scrollHeight);
     await t.sleep(60);
-    t.check(t.frame.contentWindow.scrollY > 0 && table.getBoundingClientRect().bottom <= 260, "down to the end of the table");
+    // Within half a pixel: the window scrolls in whole pixels, and full screen's Export CSV row is a fraction of one tall.
+    t.check(t.frame.contentWindow.scrollY > 0 && table.getBoundingClientRect().bottom <= 260.5, "down to the end of the table: " + table.getBoundingClientRect().bottom);
   });
   S.scenario("H34 full screen with no height stated: the document scrolls, and nothing is hidden", wide("all"), async function (t) {
     t.frame.style.height = "400px";
@@ -909,6 +910,158 @@
     t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result({ view: "clients", siteId: SITE, query: { siteId: SITE }, clients: "none" }) });
     await t.sleep(80);
     t.equal(t.text("#app"), "Unrelated long answer", "nor a client list that is not a list");
+  });
+
+  /* --- CSV (H35-H37) ------------------------------------------------------------------------------------------------ */
+
+  var C = S.csv;
+  var CSV_HEAD = ["Name", "IP", "MAC", "Type", "Network", "VLAN", "Via"];
+  var APP_LINE = 'var app = createApp({ name: "unifi-clients", version: "1" }, { metaKey: META_KEY, displayModes: ["inline", "fullscreen"] });';
+  var EXPOSE = [[APP_LINE, APP_LINE + " window.selftestApp = app;"]]; // the bridge's own refusals, asked directly
+  /* The answer's clients as the table holds them: every column as drawn, the network's VLAN in a column of its own as a
+     number, and no network by the answer's label. */
+  function csvRow(model, c) {
+    return [typeof c.name === "string" && c.name ? c.name : "?", c.ip || "", c.mac || "", c.type || "", typeof c.network === "string" ? c.network : model.unmatchedLabel,
+      Number.isSafeInteger(c.vlan) && c.vlan >= 0 ? c.vlan : null, c.via || ""];
+  }
+  function locked(button) { return !!button && button.getAttribute("aria-disabled") === "true"; }
+  function refusal(promise) { return promise.then(function () { return "resolved"; }, function (e) { return e.code; }); }
+  /* What went to the model: no cell of the file may be in it. */
+  function told(t) { return messages(t).concat(contexts(t)).join("\n"); }
+
+  S.scenario("H35 Export CSV hands the host every row as safe CSV, only full screen, and tells the model nothing", wide("csv", { downloadFile: true }), async function (t) {
+    t.check(!t.button("Export CSV") && !t.button("Copy CSV"), "no CSV control inline (D12)");
+    await open(t, 900, 620);
+    var model = t.sample.results.csv, before = sent(t).length;
+    t.check(!!t.button("Export CSV") && !t.button("Copy CSV"), "Export CSV where the host saves files, and no Copy CSV");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "Download started." && !locked(t.button("Export CSV")); }, "the host's answer");
+    t.equal(C.downloads(t).length, 1, "one download");
+    var params = C.downloads(t)[0].params, file = C.file(t, 0);
+    t.equal(Object.keys(params), ["contents"], "the request carries the file alone");
+    t.equal(params.contents.length, 1, "one file");
+    t.equal(params.contents[0].type, "resource", "an embedded resource");
+    t.equal(Object.keys(file).sort(), ["mimeType", "text", "uri"], "its uri, type and text");
+    t.equal(file.uri, "file:///" + C.name("clients", model.builtAt), "named for the kind and the time read, in UTC, and nothing else");
+    t.equal(file.mimeType, "text/csv", "CSV");
+    t.equal(file.text, C.build(t, CSV_HEAD, model.clients.map(function (c) { return csvRow(model, c); })), "every row as the table holds it, byte for byte");
+    C.safe(t, file.text, t.sample.csvCells, model.clients.length + 1);
+    t.check(file.text.indexOf(",\"Main\",1,\"") > 0 && file.text.indexOf(",\"IoT\",20,\"") > 0, "a VLAN is a number: unquoted");
+    t.check(file.text.indexOf("\"Laptop VPN\",\"172.16.0.5\",\"\",\"VPN\",\"No matching network\",\"\",\"\"\r\n") > 0, "no VLAN is an empty quoted cell");
+    t.equal(sent(t).length - before, 1, "the download is all that went out");
+    t.check(told(t).indexOf("HYPERLINK") < 0 && told(t).indexOf("SUM(A1)") < 0, "no cell reaches the model");
+  });
+
+  S.scenario("H35 a table opened in place, where the host has no full screen, has no CSV control (D12)", inline("csv", 760, { fullscreen: false, downloadFile: true }), async function (t) {
+    t.tap(t.button("Show all"));
+    await t.until(function () { return t.$("table"); }, "the table in place");
+    t.check(!t.button("Export CSV") && !t.button("Copy CSV") && !t.$("textarea.copy:not([hidden])"), "no Export CSV or Copy CSV inline");
+  });
+
+  S.scenario("H35 the export holds the rows the table shows, in its order", wide("csv", { downloadFile: true }), async function (t) {
+    await open(t, 900, 620);
+    var model = t.sample.results.csv;
+    t.type(box(t), "Sensor", false);
+    t.tap(sortButton(t, "IP"));
+    t.tap(sortButton(t, "IP"));
+    await t.until(function () { return rows(t).length === 14 && sorts(t)[1] === "descending"; }, "the filtered rows, sorted by IP descending");
+    var shownNames = names(t);
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the host's answer");
+    var byName = {};
+    model.clients.forEach(function (c) { byName[c.name] = c; });
+    t.equal(C.file(t, 0).text, C.build(t, CSV_HEAD, shownNames.map(function (n) { return csvRow(model, byName[n]); })), "the 14 rows shown, in the order shown");
+    t.equal(told(t).indexOf("Sensor"), -1, "the typed text stays out of the model's context");
+  });
+
+  S.scenario("H36 one download at a time: a timed-out one keeps the lock until the host's late answer", Object.assign(wide("csv", { downloadFile: true, downloadnever: true }), { clock: 0.002, patch: EXPOSE }), async function (t) {
+    await open(t, 900, 620);
+    var before = sent(t).length;
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return C.downloads(t).length === 1; }, "the request");
+    t.check(locked(t.button("Export CSV")), "Export CSV is locked while the host has not answered");
+    t.tap(t.button("Export CSV"));
+    t.equal(await refusal(t.frame.contentWindow.selftestApp.downloadFile("unifi-clients.csv", "a")), "busy", "the bridge refuses a second download while one waits");
+    await t.until(function () { return t.text("#status") === C.TIMED_OUT; }, "the download to time out (600 s at the test's clock)");
+    t.check(locked(t.button("Export CSV")), "still locked once the wait ran out: the host's dialog may be open");
+    t.tap(t.button("Export CSV"));
+    t.equal(await refusal(t.frame.contentWindow.selftestApp.downloadFile("unifi-clients.csv", "a")), "busy", "and the bridge still refuses one");
+    await t.sleep(60);
+    t.equal(C.downloads(t).length, 1, "no second request, before or after the timeout");
+    t.flags.downloadnever = false;
+    t.host.send({ jsonrpc: "2.0", id: C.downloads(t)[0].id, result: {} });
+    await t.until(function () { return !locked(t.button("Export CSV")); }, "the host's late answer frees the next download");
+    t.equal(await refusal(t.frame.contentWindow.selftestApp.downloadFile("../unifi-clients.csv", "a")), "invalid", "a file name with a path is refused");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "Download started." && C.downloads(t).length === 2; }, "a second download, once freed");
+    t.equal(sent(t).length - before, 2, "nothing but the two downloads went out");
+  });
+
+  S.scenario("H36 a download the host says didn't finish says so, and frees the button", wide("csv", { downloadFile: true, downloaderror: true }), async function (t) {
+    await open(t, 900, 620);
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "The download didn't finish." && !locked(t.button("Export CSV")); }, "isError's sentence");
+    t.equal(C.downloads(t).length, 1, "one request");
+    t.check(!!t.button("Export CSV"), "the host still saves files: Export CSV stays");
+  });
+
+  S.scenario("H36 a host that declared downloads but has no such method: Copy CSV takes Export's place", wide("csv", { downloadFile: true, downloadmissing: true }), async function (t) {
+    await open(t, 900, 620);
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "-32601's sentence and the copy control");
+    t.check(!t.button("Export CSV"), "Export CSV is gone");
+    var written = C.clipboard(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the copy");
+    t.equal(written.length, 1, "the clipboard got the file");
+    t.equal(C.downloads(t).length, 1, "no second download asked of a host without the method");
+  });
+
+  S.scenario("H37 with no downloads, Copy CSV puts the same bytes on the clipboard and in a selected box", wide("csv"), async function (t) {
+    t.check(!t.button("Copy CSV"), "no CSV control inline (D12)");
+    await open(t, 900, 620);
+    var model = t.sample.results.csv, before = sent(t).length;
+    t.check(!!t.button("Copy CSV") && !t.button("Export CSV"), "only Copy CSV");
+    var written = C.clipboard(t, true), commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the clipboard's answer");
+    var expected = C.build(t, CSV_HEAD, model.clients.map(function (c) { return csvRow(model, c); }));
+    t.equal(written, [expected], "the clipboard gets the file's bytes, BOM and CRLF included");
+    C.safe(t, written[0], t.sample.csvCells, model.clients.length + 1);
+    t.equal(commands, [], "no fallback when the clipboard took it");
+    var area = t.$("textarea.copy");
+    t.check(!!area && !area.hidden && area.readOnly, "a read-only box shows the CSV");
+    t.equal(area.value, C.value(expected), "the box holds the same text, as a box's value reads it");
+    t.check(C.selected(t, area), "the box has the focus, with all of it selected");
+    t.equal(sent(t).length, before, "nothing went out: no download, and nothing to the model");
+    t.type(box(t), "Sensor", false);
+    await t.until(function () { return area.hidden && area.value === ""; }, "the box to close once the rows change under it");
+  });
+
+  S.scenario("H37 a clipboard that refuses: the page tries the copy command, then asks for Ctrl+C", wide("csv"), async function (t) {
+    await open(t, 900, 620);
+    var written = C.clipboard(t, false), commands = C.exec(t, false);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Press Ctrl+C (or Cmd+C) to copy."; }, "the last fallback's sentence");
+    t.equal(written.length, 1, "the clipboard was tried first");
+    t.equal(commands, ["copy"], "then the copy command");
+    t.check(C.selected(t, t.$("textarea.copy")), "the text stays selected for the user to copy");
+    C.clipboard(t, null);
+    commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the copy command's success, where there is no clipboard");
+    t.equal(commands, ["copy"], "the copy command, once");
+    t.equal(C.downloads(t).length, 0, "no download");
+  });
+
+  S.real("H36 a real click on Export CSV hands the host the file", wide("csv", { startfull: true, downloadFile: true }), "click Export CSV", async function (t) {
+    await t.until(function () { return t.button("Export CSV"); }, "the full-screen table");
+    t.prompt("click Export CSV");
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the user's own export", 60000);
+    t.prompt(null);
+    t.equal(C.downloads(t).length, 1, "one download");
+    t.equal(C.file(t, 0).uri, "file:///" + C.name("clients", t.sample.results.csv.builtAt), "its name");
+    t.equal(contexts(t).concat(messages(t)), [], "nothing to the model");
   });
 
   S.real("H30 a real click on a column header sorts and tells the model once", wide("all", { startfull: true }), "click the IP column header", async function (t) {

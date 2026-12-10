@@ -3448,6 +3448,120 @@
     });
   });
 
+  /* --- CSV (H35-H37): every port of the device, full screen only ------------------------------------------------- */
+
+  var C = S.csv;
+  var PORTS_HEAD = ["Port", "Name", "State", "Speed (Mb)", "Max speed (Mb)", "Duplex", "PoE (W)", "Receive errors", "Send errors", "Drops", "Link downs", "STP", "Flags", "Connected"];
+  var DEVICE_APP = 'var app = createApp({ name: "unifi-device-diagnostics", version: "1" }, { metaKey: META_KEY, channel: CHANNEL, displayModes: ["inline", "fullscreen"] });';
+  var EXPOSE_APP = [[DEVICE_APP, DEVICE_APP + " window.selftestApp = app;"]];
+  function portRows(model) {
+    function n(v) { return typeof v === "number" && isFinite(v) ? v : null; }
+    return model.device.ports.map(function (p) {
+      return [n(p.index), p.name, p.state === "up" ? "up" : p.state === "disabled" ? "disabled" : "no link", n(p.speedMbps), n(p.maxSpeedMbps), p.duplex, n(p.poeW),
+        n(p.rxErrors), n(p.txErrors), n(p.drops), n(p.linkDowns), p.stp, (p.flags || []).join("; "), n(p.connectedCount) !== null ? p.connectedCount : (p.connected || []).length];
+    });
+  }
+  function outward(t) { return t.fromView("ui/message").concat(t.fromView("ui/update-model-context"), t.fromView("tools/call"), t.fromView("ui/download-file")); }
+
+  S.scenario("H35 Export CSV hands the host every port as safe CSV, only full screen, and tells the model nothing", { sample: "csv", flags: modes({ downloadFile: true }) }, async function (t) {
+    t.check(!t.button("Export CSV") && !t.button("Copy CSV"), "no CSV control inline (D12)");
+    t.settings.full = { width: 900, height: 600 };
+    t.host.display("fullscreen");
+    await t.until(function () { return t.button("Export CSV"); }, "Export CSV, full screen");
+    var model = t.sample.results.csv, before = outward(t).length;
+    t.check(!t.button("Copy CSV"), "no Copy CSV where the host saves files");
+    t.check(t.button("Export CSV").parentNode === t.$(".bar"), "in the device's header");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return said(t) === "Download started." && !locked(t.button("Export CSV")); }, "the host's answer");
+    t.equal(C.downloads(t).length, 1, "one download");
+    var file = C.file(t, 0);
+    t.equal(file.uri, "file:///" + C.name("ports", model.builtAt), "named for the kind and the time read, in UTC: not the device");
+    t.equal(file.mimeType, "text/csv", "CSV");
+    t.equal(file.text, C.build(t, PORTS_HEAD, portRows(model)), "every port, byte for byte");
+    C.safe(t, file.text, t.sample.csvCells, model.device.ports.length + 1);
+    t.check(file.text.indexOf("\r\n1,\"'=HYPERLINK") > 0, "the first row starts with its port number, unquoted");
+    t.check(file.text.indexOf(",0,-61,0,0,\"forwarding\"") > 0, "a negative count is a number: unquoted and unprefixed");
+    t.check(file.text.indexOf(",4.25,") > 0, "a fraction is a number");
+    t.check(file.text.indexOf(",\"errors; =1+1\",") > 0, "the flags are one cell");
+    t.equal(outward(t).length - before, 1, "the download is all that went out");
+    t.check(contexts(t).join("\n").indexOf("HYPERLINK") < 0, "no cell reaches the model");
+  });
+
+  S.scenario("H36 a host that declared downloads but has no such method: Copy CSV takes Export's place, and the keyboard with it", { sample: "csv", flags: modes({ downloadFile: true, downloadmissing: true, startfull: true }) }, async function (t) {
+    var button = t.button("Export CSV");
+    button.focus();
+    t.tap(button);
+    await t.until(function () { return said(t) === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "the copy control");
+    t.check(!t.button("Export CSV"), "Export CSV is gone");
+    t.check(t.doc().activeElement === t.button("Copy CSV"), "the keyboard is on Copy CSV");
+    var written = C.clipboard(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return said(t) === "Copied to the clipboard."; }, "the copy");
+    t.equal(written, [C.build(t, PORTS_HEAD, portRows(t.sample.results.csv))], "the clipboard has the file");
+    t.equal(C.downloads(t).length, 1, "no second download");
+  });
+
+  S.scenario("H36 one download at a time on the device too, and isError says so", Object.assign({ sample: "csv", flags: modes({ downloadFile: true, downloadnever: true, startfull: true }) }, { clock: 0.002 }), async function (t) {
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return C.downloads(t).length === 1; }, "the request");
+    t.check(locked(t.button("Export CSV")), "locked while the host has not answered");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return said(t) === C.TIMED_OUT; }, "the timeout's sentence");
+    t.check(locked(t.button("Export CSV")), "still locked after the timeout");
+    t.flags.downloadnever = false;
+    t.flags.downloaderror = true;
+    t.host.send({ jsonrpc: "2.0", id: C.downloads(t)[0].id, result: {} });
+    await t.until(function () { return !locked(t.button("Export CSV")); }, "the late answer frees it");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return said(t) === "The download didn't finish." && !locked(t.button("Export CSV")); }, "isError's sentence");
+    t.equal(C.downloads(t).length, 2, "two requests in all");
+  });
+
+  S.scenario("H37 with no downloads, Copy CSV puts the same bytes on the clipboard and in a selected box under the header", { sample: "csv", flags: modes({ startfull: true }) }, async function (t) {
+    var model = t.sample.results.csv, before = outward(t).length;
+    t.check(!!t.button("Copy CSV") && !t.button("Export CSV"), "only Copy CSV");
+    var written = C.clipboard(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return said(t) === "Copied to the clipboard."; }, "the clipboard's answer");
+    var expected = C.build(t, PORTS_HEAD, portRows(model));
+    t.equal(written, [expected], "the clipboard gets the file's bytes, BOM and CRLF included");
+    var area = t.$("textarea.copy");
+    t.check(!!area && area.readOnly && area.previousElementSibling === t.$(".bar"), "a read-only box under the header");
+    t.equal(area.value, C.value(expected), "the box holds the same text, as a box's value reads it");
+    t.check(C.selected(t, area), "the box has the focus, with all of it selected");
+    t.equal(outward(t).length, before, "nothing went out");
+    C.clipboard(t, null);
+    var commands = C.exec(t, false);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return said(t) === "Press Ctrl+C (or Cmd+C) to copy."; }, "no clipboard and no copy command: the user copies");
+    t.equal(commands, ["copy"], "the copy command was tried");
+    t.check(C.selected(t, t.$("textarea.copy")), "still selected");
+    t.host.display("inline");
+    await t.until(function () { return !t.$("textarea.copy") && !t.button("Copy CSV"); }, "inline: the box and the control go");
+  });
+
+  S.scenario("H36 a superseded copy hands the user no file: Export is locked, and the bridge refuses (D2)", { sample: "csv", flags: modes({ downloadFile: true, startfull: true }), patch: EXPOSE_APP }, async function (t) {
+    var app = t.frame.contentWindow.selftestApp;
+    t.equal(await app.downloadFile("unifi-ports.csv", "a").then(function () { return "resolved"; }, function (e) { return e.code; }), "no-gesture", "before the user acts, the bridge refuses");
+    var copy = await t.copy(later(t.sample.results.csv));
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield", 1000);
+    var button = t.button("Export CSV");
+    t.check(!!button && !button.disabled && locked(button), "Export CSV stays focusable and is locked");
+    t.tap(button);
+    await t.sleep(60);
+    t.equal(await app.downloadFile("unifi-ports.csv", "a").then(function () { return "resolved"; }, function (e) { return e.code; }), "superseded", "after the user's press, the bridge still refuses: superseded");
+    t.equal(C.downloads(t).length, 0, "no ui/download-file from the superseded copy");
+    t.check(!!copy.doc.querySelector("button.export") && copy.doc.querySelector("button.export").getAttribute("aria-disabled") !== "true", "the newer copy's Export stays live");
+  });
+
+  S.real("H36 a real click on Export CSV hands the host the file", { sample: "csv", flags: modes({ downloadFile: true, startfull: true }) }, "click Export CSV", async function (t) {
+    t.prompt("click Export CSV");
+    await t.until(function () { return said(t) === "Download started."; }, "the user's own export", 60000);
+    t.prompt(null);
+    t.equal(C.downloads(t).length, 1, "one download");
+    t.equal(C.file(t, 0).text, C.build(t, PORTS_HEAD, portRows(t.sample.results.csv)), "the file");
+  });
+
   /* --- real input (?input=real): the bridge as served, each gesture path on its own ---------------------------- */
 
   S.real("real input: Tab away during Refresh keeps the new keyboard position", { sample: "core", flags: ALL, clock: 0.2 },

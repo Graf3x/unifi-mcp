@@ -54,6 +54,9 @@
   .action { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
   .action:hover:not(:disabled, [aria-disabled="true"]) { border-color: var(--blue); }
   .action[aria-disabled="true"] { cursor: default; border: 1px dashed var(--muted); }
+  textarea.copy { display: block; width: 100%; min-height: 6em; margin: 0 0 8px; padding: .4em .6em; resize: vertical; color: inherit;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 6px; font: 12.5px/1.45 var(--font-mono, ui-monospace, Consolas, monospace); }
+  textarea.copy:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
   .tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: var(--border-radius-md, 8px); padding: 10px 12px; }
   button.tile:hover:not(:disabled) { border-color: var(--blue); }
@@ -248,7 +251,7 @@
     statusLine.appendChild(announcement);
   }
   function updateAction(button) {
-    if (superseded || (button.id === "refresh" && refreshing)) button.setAttribute("aria-disabled", "true");
+    if (superseded || (button.id === "refresh" && refreshing) || (button.classList.contains("export") && exporting)) button.setAttribute("aria-disabled", "true");
     else button.removeAttribute("aria-disabled");
     if (superseded) button.setAttribute("aria-describedby", notice.id);
     else button.removeAttribute("aria-describedby");
@@ -257,7 +260,7 @@
     superseded = older;
     root.classList.toggle("superseded", older);
     updateNotice();
-    root.querySelectorAll("#refresh, .buttons button, .full").forEach(updateAction);
+    root.querySelectorAll("#refresh, .buttons button, .full, .export").forEach(updateAction);
     if (!electing) refit(); // the notice takes height from a fitted card, or gives it back
   });
   /* The tiles on screen that open a device, as { mac, button }. A screen makes its tiles before replace() puts it up,
@@ -419,8 +422,9 @@
   }
   /* A redraw replaces every node, so the keyboard's place is carried over to the node that stands for the one it was
      on, by what that one is and never by where it was. focusHeld says where it is, null when it is not in the view: on
-     a port (by its index), on a tile (by its device's MAC), on "Show all", "Show less" or a full-screen control (by its
-     kind), or on another button (by its words: Back, Refresh, Ask Claude why). refocus puts it back:
+     a port (by its index), on a tile (by its device's MAC), on "Show all", "Show less", a full-screen control, the CSV
+     control or the box of CSV to copy (by its kind), or on another button (by its words: Back, Refresh, Ask Claude
+     why). refocus puts it back:
      - a port: on that port's new button, or on "Show all" when the short list leaves the port out;
      - a tile: on that device's new tile, or on "Show all" when the tile was left out to fit a cap;
      - "Show all", which only a short list has: on the first port or tile once the list is whole;
@@ -437,7 +441,8 @@
     var port = on(portButtons), tile = on(tileButtons);
     if (port) return { port: port.port.index };
     if (tile) return { tile: tile.mac };
-    var kind = ["more", "less", "full"].filter(function (name) { return node.classList.contains(name); })[0];
+    if (node === copyBox) return { kind: "copy" };
+    var kind = ["more", "less", "full", "export"].filter(function (name) { return node.classList.contains(name); })[0];
     return kind ? { kind: kind } : { words: node.textContent };
   }
   function refocus(held) {
@@ -447,6 +452,7 @@
     if (held.port !== undefined) node = button(portButtons, function (e) { return e.port.index === held.port; }) || more;
     else if (held.tile !== undefined) node = button(tileButtons, function (e) { return e.mac === held.tile; }) || more;
     else if (held.kind === "more") node = more || top;
+    else if (held.kind === "copy") node = copyBox.isConnected ? copyBox : root.querySelector("button.export");
     else if (held.kind) node = root.querySelector("button." + held.kind) || (held.kind === "less" ? more : null);
     else node = Array.prototype.filter.call(root.querySelectorAll("button"), function (b) { return b.textContent === held.words; })[0];
     if (!node) node = button(portButtons, function (e) { return e.button.getAttribute("aria-pressed") === "true"; }) || top ||
@@ -833,6 +839,99 @@
     if (buttons.childNodes.length > 0) panel.appendChild(buttons);
   }
 
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* Full screen only (D12), on a device with ports: every port of it, "Export CSV" where the host saves files, else "Copy
+     CSV", which puts the CSV in a box under the header (copyBox, holding copied) and on the clipboard if the browser lets
+     the page. Built here and handed to the user only: never to the model. Like the other controls it is locked in a
+     superseded copy (D2), and the bridge refuses a download from one too. exporting: a download is waiting for the
+     host's answer, late or not, so no other may start (the bridge holds the same lock). */
+  var exporting = false, copied = null, copyBox = el("textarea", "copy");
+  copyBox.readOnly = true;
+  copyBox.rows = 6;
+  copyBox.spellcheck = false;
+  copyBox.setAttribute("aria-label", "The ports as CSV, to copy");
+  function portsCsv(model) {
+    function number(value) { return known(value) ? value : null; }
+    return csv(["Port", "Name", "State", "Speed (Mb)", "Max speed (Mb)", "Duplex", "PoE (W)", "Receive errors", "Send errors", "Drops", "Link downs", "STP", "Flags", "Connected"],
+      list(model.device.ports).map(function (p) {
+        return [number(p.index), p.name, stateWord(p), number(p.speedMbps), number(p.maxSpeedMbps), p.duplex, number(p.poeW), number(p.rxErrors), number(p.txErrors),
+          number(p.drops), number(p.linkDowns), p.stp, list(p.flags).join("; "), known(p.connectedCount) ? p.connectedCount : list(p.connected).length];
+      }));
+  }
+  /* unifi-ports-<yyyyMMdd-HHmm>.csv, the time the server read the device (builtAt, UTC): no name of anything in it. */
+  function fileName(model) {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-ports" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  function exportButton(model) {
+    var button = el("button", "action export", app.canDownload() ? "Export CSV" : "Copy CSV");
+    button.type = "button";
+    updateAction(button);
+    button.addEventListener("click", function (event) {
+      if (button.hasAttribute("aria-disabled") || !app.isUserEvent(event)) return;
+      if (button.textContent === "Export CSV") download(model);
+      else copy(model);
+    });
+    return button;
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. A
+     sentence shows only on the screen it was asked from. */
+  function download(model) {
+    if (exporting) return;
+    var token = navigation;
+    function say(text, tone) { if (token === navigation) setStatus(text, tone); }
+    function done() {
+      exporting = false;
+      root.querySelectorAll(".export").forEach(updateAction);
+    }
+    exporting = true;
+    setStatus("");
+    root.querySelectorAll(".export").forEach(updateAction);
+    app.downloadFile(fileName(model), portsCsv(model)).then(function (r) {
+      done();
+      say(r.ok ? "Download started." : "The download didn't finish.", r.ok ? "plain" : undefined);
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      done();
+      if (!app.canDownload() && state.model) { var held = focusHeld(); draw(state.model, false); refocus(held); } // "Copy CSV" takes its place, focus with it
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. */
+  function copy(model) {
+    var text = portsCsv(model);
+    copied = text;
+    copyBox.value = text;
+    if (!copyBox.isConnected) {
+      var bar = root.querySelector(":scope > .bar");
+      root.insertBefore(copyBox, bar ? bar.nextSibling : root.firstChild);
+    }
+    setStatus("");
+    function select() { copyBox.focus({ preventScroll: true }); copyBox.select(); }
+    function fallback() {
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      if (done) setStatus("Copied to the clipboard.", "plain");
+      else setStatus("Press Ctrl+C (or Cmd+C) to copy.", "plain");
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
+    try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { setStatus("Copied to the clipboard.", "plain"); }, fallback);
+  }
+  function closeCopy() {
+    copied = null;
+    copyBox.value = "";
+    copyBox.remove();
+  }
+
   /* announce: the user's own click opened this device (a tile or a candidate), so the model is told what shows.
      fit: how much is left out so that the screen fits under a cap on its height (D12), 0 when nothing is, which is
      always so without a cap. From 1 the page's own pick of a port is closed (a port the user picked stays open). Then:
@@ -850,6 +949,7 @@
     fit = fit || 0;
     if (ports.length === 0) {
       state.selectedPort = null;
+      closeCopy();
       if (canFull()) bar.appendChild(fullButton(FULL));
       if (missing) nodes.push(el("p", "panel", "Port " + model.query.port + " is not on this device."));
       replace(nodes);
@@ -986,6 +1086,10 @@
     }
     // One control for full screen: at the foot of a short list ("Open full view"), else in the header.
     if (canFull() && !collapsed) bar.appendChild(fullButton(FULL));
+    if (fullscreen()) bar.appendChild(exportButton(model));
+    // The copy box stays under the header while it holds these ports as they show; else it goes.
+    if (copied !== null && (!fullscreen() || portsCsv(model) !== copied)) closeCopy();
+    if (copied !== null) nodes.splice(1, 0, copyBox);
     replace(nodes);
     portButtons = buttons;
     lowFull = low;
@@ -1022,6 +1126,7 @@
   }
   function show(model, announce) {
     state.model = model;
+    closeCopy(); // a new answer: the box held the last one
     var mac = model.view === "device" && model.device && model.device.mac;
     var site = model.siteId;
     var tiles = model.view === "devices" && isSite(site);
@@ -1039,6 +1144,7 @@
 
   function showText(text) {
     state.model = null;
+    closeCopy();
     app.elect(null);
     setStatus("");
     replace([el("pre", "", text || "The answer had no text.")]);

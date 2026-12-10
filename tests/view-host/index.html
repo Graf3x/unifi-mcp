@@ -69,6 +69,9 @@ runs the scripted checks. The page reads the view and the shared bridge and spli
   <label><input type="checkbox" id="messagenever"> never answer ui/message</label>
   <label><input type="checkbox" id="moderefuse"> modes refused (answer ui/request-display-mode with the current mode)</label>
   <label><input type="checkbox" id="modenever"> never answer ui/request-display-mode</label>
+  <label><input type="checkbox" id="downloaderror"> downloads fail (answer ui/download-file with isError)</label>
+  <label><input type="checkbox" id="downloadnever"> never answer ui/download-file (a save dialog left open)</label>
+  <label><input type="checkbox" id="downloadmissing"> declare downloadFile, then answer ui/download-file -32601</label>
   <label><input type="checkbox" id="slow"> answer tools/call after 3 s</label>
   <label><input type="checkbox" id="toolsnever"> never answer tools/call</label>
   <label><input type="checkbox" id="inputonly"> send tool-input, hold the result</label>
@@ -102,7 +105,7 @@ window.ViewHost = (function () {
      then how it behaves. It declares nothing by default (D10): a method whose capability is off gets -32601, so a view
      that forgets a gate shows here. */
   var OFFERS = ["serverTools", "message", "messagenotext", "updateModelContext", "downloadFile", "inline", "fullscreen", "falsecaps"];
-  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "sidepanel", "moderefuse", "modenever", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
+  var BEHAVIOUR = ["refuse", "down", "textonly", "nomessage", "messagenever", "sidepanel", "moderefuse", "modenever", "downloaderror", "downloadnever", "downloadmissing", "slow", "toolsnever", "inputonly", "initrefuse", "initnever", "inithold", "initbad"];
   /* What the host's context carries beyond the theme: its style variables, a safe area, a phone, a cap on the inline
      height, and a view that starts full screen. */
   var CONTEXT = ["hostcolours", "safearea", "phone", "max600", "startfull"];
@@ -332,8 +335,10 @@ window.ViewHost = (function () {
         else answer(m.id, {});
       } else if (m.method === "ui/update-model-context" && flags.updateModelContext) {
         answer(m.id, {});
-      } else if (m.method === "ui/download-file" && flags.downloadFile) {
-        answer(m.id, {});
+      } else if (m.method === "ui/download-file" && flags.downloadFile && !flags.downloadmissing) {
+        // The file itself is in the log (m.params.contents): this host saves nothing.
+        if (flags.downloadnever) return; // the view's own timeout ends its wait, and the late answer (sent by hand) frees it
+        answer(m.id, flags.downloaderror ? { isError: true } : {});
       } else if (m.method === "ui/request-display-mode" && modes(flags).length > 0) {
         // The answer is the mode the view is in afterwards ([R]): the one asked for when the host grants it, else the
         // one it was in. A granted move is then made, and the view told of it in a host-context-changed.
