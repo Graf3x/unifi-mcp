@@ -146,6 +146,41 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public async Task Radios_view_claims_no_shared_channel_without_a_band_or_a_channel()
+    {
+        // Three APs on channel 11 that leave out the band: the readings cannot say the radios are on one band, so none
+        // claims to share its channel. Two that name the band still do, and a band with no channel shares nothing.
+        static string Bandless(int i, string radio) => $$"""
+            {"_id":"b{{i}}","mac":"aa:00:00:00:00:b{{i}}","type":"uap","model":"U6L","name":"Bandless {{i}}","state":1,
+             "radio_table_stats":[{{radio}}]}
+            """;
+        await using var h = await StartAsync();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(
+            Bandless(1, """{"channel":11,"bw":20}"""), Bandless(2, """{"radio":"","channel":11,"bw":20}"""), Bandless(3, """{"radio":" ","channel":11}"""),
+            Bandless(4, """{"radio":"ng","channel":11}"""), Bandless(5, """{"radio":"ng","channel":11}"""), Bandless(6, """{"radio":"ng"}"""), Switch, Gateway));
+        var (view, _) = await RadiosAsync(h);
+        int? Same(int i) => ViewRadios(view).Where(x => x.Ap.GetProperty("name").GetString() == $"Bandless {i}")
+            .Select(x => x.Radio.TryGetProperty("sameChannel", out var s) ? s.GetInt32() : (int?)null).Single();
+        Assert.Equal([null, null, null, 1, 1, null], Enumerable.Range(1, 6).Select(Same));
+    }
+
+    [Fact]
+    public async Task Radios_view_keeps_an_unknown_event_total_unknown()
+    {
+        // A console that leaves out total_element_count: the view says nothing of a total, and the text keeps its zero.
+        await using var h = await StartAsync();
+        h.Unifi.Route("POST", $"{V2}/system-log/all", $$"""{"data":[{{Roam}},{{Threat}}],"page_number":0}""");
+        var (view, text) = await RadiosAsync(h);
+        Assert.Equal(2, view.GetProperty("events").GetArrayLength());
+        Assert.False(view.TryGetProperty("eventTotal", out _));
+        Assert.Contains("## Channel changes and radar, last 24 h (0)" + Environment.NewLine, text);
+
+        var (counted, countedText) = await RadiosAsync("seed");
+        Assert.Equal(3, counted.GetProperty("eventTotal").GetInt64());
+        Assert.Contains("## Channel changes and radar, last 24 h (3)" + Environment.NewLine, countedText);
+    }
+
+    [Fact]
     public async Task Radios_view_lists_offline_aps()
     {
         var (view, text) = await RadiosAsync("plugs");

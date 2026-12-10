@@ -67,6 +67,14 @@
   .worst { list-style:none; padding:0; display:grid; gap:4px; }
   .worst li { padding:.35rem .6rem; border:1px solid var(--border); border-left:3px solid var(--orange); border-radius:6px; background:var(--surface); }
   .worst .where { font-weight:600; }
+  /* Under a cap the inline card gives up height a step at a time (squeeze): each worst radio's line cut to two lines,
+     then one, then the note to one, then radios left out, last first, behind a "+N more" line. The words stay whole
+     for a screen reader, and the full view has them all. */
+  .worst[data-lines] li:not(.more) { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; }
+  .worst[data-lines="2"] li:not(.more) { -webkit-line-clamp:2; }
+  .worst[data-lines="1"] li:not(.more) { -webkit-line-clamp:1; }
+  .worst li.more { padding:0 .6rem; border:0; background:none; color:var(--muted); }
+  .note[data-lines="1"] { -webkit-line-clamp:1; }
   .flags { display:flex; flex-wrap:wrap; gap:4px; list-style:none; padding:0; }
   .flag { display:inline-block; border:1px solid var(--orange); color:var(--orange); border-radius:999px; padding:0 .55em; font-size:12.5px; }
   .shared { display:block; color:var(--orange); font-size:12.5px; }
@@ -263,21 +271,36 @@
     if (aps.length < total) parts.push(aps.length + " in this view");
     return parts.join(" · ");
   }
+  /* How many radio events: the site's total where the console gave one, else as many as this view holds. */
+  function eventCount() {
+    var n = events.length;
+    return eventTotal === null ? plural(n, "recent event") : eventTotal > n ? n + " of " + eventTotal : String(n);
+  }
   function where(w) { return w.name + " · " + bandName(w.band) + (w.channel === null ? "" : " · channel " + w.channel); }
-  function summary() {
+  /* The inline card. squeeze: how far it gives way to fit under the host's cap (draw), 0 when it need not. */
+  function summary(squeeze) {
     add(element("p", countsLine(), "summary"));
     if (worst.length) {
       add(element("h2", "Worst radios"));
-      var list = element("ul", null, "worst");
-      worst.forEach(function (w) {
+      var list = element("ul", null, "worst"), kept = Math.max(0, worst.length - Math.max(0, squeeze - 3));
+      if (squeeze >= 1) list.dataset.lines = squeeze >= 2 ? "1" : "2";
+      worst.slice(0, kept).forEach(function (w) {
         var li = element("li");
         li.append(element("span", where(w), "where"), document.createTextNode(" — " + w.flags.join(", ")));
         list.append(li);
       });
+      if (kept < worst.length) list.append(element("li", "+" + (worst.length - kept) + " more", "more"));
       add(list);
     } else if (total > 0) add(element("p", "No radio is flagged.", "subtle"));
-    if (notes.length) add(element("p", notes[0], "note subtle"));
+    if (!rows.length && events && events.length) add(element("p", "Channel changes and radar, last 24 h: " + eventCount(), "subtle"));
+    if (notes.length) {
+      var note = element("p", notes[0], "note subtle");
+      if (squeeze >= 3) note.dataset.lines = "1";
+      add(note);
+    }
   }
+  /* The last step of the ladder moves the actions above the summary, so they stay in sight whatever is cut below. */
+  function squeezeMost() { return worst.length + 4; }
 
   /* The AP's name; where the host takes messages, a button that asks Claude for that AP's device diagnostics. */
   function apNode(ap, key) {
@@ -486,12 +509,18 @@
     copyBox.hidden = true;
     copyBox.value = "";
   }
+  /* The host's cap on the card's height in the conversation (D12), null when it states none or the view is full screen.
+     The page's height, the safe area's padding included, is what the bridge reports, so that is what must fit. */
+  function cap() {
+    var most = context.containerDimensions && context.containerDimensions.maxHeight;
+    return !full() && Number.isFinite(most) && most > 0 ? most : null;
+  }
+  function tooTall() { var most = cap(); return most !== null && document.body.offsetHeight > most; }
   /* An expanded card may pass the host's cap in the conversation, where the host cuts it off: say so above the radios. */
   function fit() {
     if (!cut) return;
-    var cap = context.containerDimensions && context.containerDimensions.maxHeight;
     cut.hidden = true;
-    cut.hidden = !(expanded && !full() && Number.isFinite(cap) && cap > 0 && document.body.offsetHeight > cap);
+    cut.hidden = !(expanded && tooTall());
   }
   /* The nodes that stay, made once. */
   function lasting() {
@@ -556,7 +585,7 @@
       parts.push(list);
     }
     if (events) {
-      parts.push(element("h2", "Channel changes and radar, last 24 h (" + (eventTotal === null ? events.length : eventTotal) + ")"));
+      parts.push(element("h2", "Channel changes and radar, last 24 h (" + eventCount() + ")"));
       if (!events.length) parts.push(element("p", "No events.", "subtle"));
       else {
         var log = element("ul", null, "events");
@@ -568,7 +597,7 @@
     add(box);
   }
   function toggle(actions) {
-    if (full() || (!rows.length && !offline.length)) return;
+    if (full() || (!rows.length && !offline.length && !(events && events.length))) return;
     if (!expanded && app.canDisplay("fullscreen")) {
       actions.append(action("toggle", "Open full view", function (event, b) {
         var from = navigation;
@@ -596,14 +625,32 @@
     if (own) html.dataset.band = "own";
     else delete html.dataset.band;
   }
-  /* Draws the answer again. A redraw of the same answer keeps the scroll of the radios' box; a new answer starts at the
-     top. Focus stays on the control that had it, found again by its key. */
-  function draw() {
-    if (!model) return;
-    band();
-    var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
-    var same = last === model, held = box && box.isConnected ? box.scrollTop : 0;
-    last = model;
+  /* Brings a radio's row (an AP's line, for one not online) into sight in whatever scrolls the radios, below the header
+     that stays over the rows, and only as far as needed. Done here, not by scrollIntoView, which would scroll the host's
+     page around the frame too. */
+  function reveal(node) {
+    var item = node.closest("tr") || node.closest("li") || node, table = item.closest("table");
+    var head = table ? table.querySelector("thead").getBoundingClientRect().height : 0;
+    /* The body scrolls in its own box only when the root does not let it: while html's overflow is visible the browser
+       gives the body's overflow to the viewport, so the document is what scrolls (full screen under a stated cap). */
+    function scrolls(n) {
+      if (n === document.body && getComputedStyle(document.documentElement).overflowY === "visible") return false;
+      return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto";
+    }
+    var scroller = scrolls(box) ? box : scrolls(document.body) ? document.body : document.scrollingElement || document.documentElement;
+    var top = 0, bottom = document.documentElement.clientHeight;
+    if (scroller === box || scroller === document.body) {
+      var s = scroller.getBoundingClientRect();
+      top = s.top + scroller.clientTop; bottom = top + scroller.clientHeight;
+    }
+    top += head;
+    var r = item.getBoundingClientRect();
+    var by = r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : r.top < top ? r.top - top : 0;
+    if (by) scroller.scrollTop += by;
+  }
+  /* One drawing of the answer, the inline card squeezed as far as squeeze says (summary). Returns whether it drew the
+     radios in detail. */
+  function compose(squeeze) {
     cut = null;
     out = [];
     var head = element("header");
@@ -616,20 +663,43 @@
       toggle(actions);
       if (full() || expanded) { details(actions); detailed = true; }
       else {
-        summary();
-        if (actions.childNodes.length) add(actions);
+        var first = squeeze >= squeezeMost();
+        if (first && actions.childNodes.length) add(actions);
+        summary(squeeze);
+        if (!first && actions.childNodes.length) add(actions);
       }
     }
     place(root, out);
     out = [];
-    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
-    if (detailed) box.scrollTop = same ? held : 0;
-    fit();
-    if (focused) {
-      var next = Array.from(root.querySelectorAll("button")).find(function (n) { return n.dataset.key === focused; });
-      if (next && next !== document.activeElement) next.focus({ preventScroll:true });
-    }
+    return detailed;
   }
+  /* Draws the answer again. Inline under a cap, the card is drawn, measured, and drawn again a step tighter while it is
+     too tall and a step is left (D12), so that its action stays in sight. A redraw of the same answer keeps the scroll
+     of the radios' box. Focus stays on the control that had it, found again by its key; when a new answer still has
+     the radio whose AP had focus, the box keeps its scroll and brings that radio into sight, else it starts at the top. */
+  var drawnWidth = null;
+  function draw() {
+    if (!model) return;
+    band();
+    var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
+    var same = last === model, held = box && box.isConnected ? box.scrollTop : 0;
+    last = model;
+    var squeeze = 0, detailed = compose(squeeze);
+    if (!detailed && model.view !== "message") while (squeeze < squeezeMost() && tooTall()) compose(++squeeze);
+    drawnWidth = window.innerWidth;
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
+    var next = focused ? Array.from(root.querySelectorAll("button")).find(function (n) { return n.dataset.key === focused; }) : null;
+    var row = detailed && !same && !!next && box.contains(next);
+    if (detailed) box.scrollTop = same || row ? held : 0;
+    fit();
+    if (next && next !== document.activeElement) next.focus({ preventScroll:true });
+    if (row) reveal(next);
+  }
+  /* A narrower or wider frame wraps the inline card anew, so under a cap it is fitted again. Only a change of width: the
+     host sets the frame's height to each height the page reports, and that echo must not draw it again. */
+  window.addEventListener("resize", function () {
+    if (model && !full() && !expanded && cap() !== null && window.innerWidth !== drawnWidth) draw();
+  });
   /* The system's theme can change a light-dark() host ground with no context from the host; the bridge restyles first. */
   var scheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
   if (scheme && scheme.addEventListener) scheme.addEventListener("change", band);

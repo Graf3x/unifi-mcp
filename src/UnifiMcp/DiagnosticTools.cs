@@ -235,8 +235,8 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
             if (events?.Json is { } ev)
             {
                 entries = Entries(Items(ev, "data").Take(RadiosReading.MaxEvents), zone.Zone);
-                eventTotal = Long(ev, "total_element_count") ?? 0;
-                a.Line($"## Channel changes and radar, last 24 h ({eventTotal})").Line(LogTable(entries));
+                eventTotal = Long(ev, "total_element_count"); // the view keeps an unknown total unknown; the text says 0, as it always has
+                a.Line($"## Channel changes and radar, last 24 h ({eventTotal ?? 0})").Line(LogTable(entries));
             }
 
             var notes = new List<string>();

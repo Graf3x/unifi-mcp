@@ -7,8 +7,9 @@ namespace UnifiMcp;
 /// The data of the wifi_health_faq view. <see cref="View"/> is <c>radios</c> or <c>message</c>. <see cref="Aps"/> are
 /// the online access points in the text's order, each with the radios the text's table lists; <see cref="Total"/> counts
 /// every online AP, <see cref="OfflineTotal"/> every AP that is not online, and <see cref="EventTotal"/> every channel
-/// change and radar event in the window, not only those this copy holds. <see cref="Worst"/> are the server's worst
-/// radios. <see cref="Events"/> is null when the events could not be read, and <see cref="Notes"/> says what is missing.
+/// change and radar event in the window, not only those this copy holds (null when the console did not say how many).
+/// <see cref="Worst"/> are the server's worst radios. <see cref="Events"/> is null when the events could not be read,
+/// and <see cref="Notes"/> says what is missing.
 /// </summary>
 internal sealed record RadiosView(string View, string? SiteId, string BuiltAt, long Seq, RadiosQuery Query, IReadOnlyList<ApRadios>? Aps = null,
     IReadOnlyList<DeviceTile>? Offline = null, IReadOnlyList<WorstRadio>? Worst = null, IReadOnlyList<LogEntry>? Events = null, int Total = 0,
@@ -44,23 +45,26 @@ internal static class RadiosReading
 
     /// <summary>
     /// Every online AP's radios. <paramref name="neighbours"/> is null when they could not be read; then no radio has a
-    /// neighbour count. A radio shares its channel with each other online AP that has a radio on the same band and channel.
+    /// neighbour count. A radio shares its channel with each other online AP that has a radio on the same band and channel;
+    /// a radio whose band or channel is unknown has no same-channel count, and is counted by no other radio.
     /// </summary>
     public static List<ApRadios> Read(IReadOnlyList<JsonElement> online, IReadOnlyList<JsonElement>? neighbours)
     {
         var tables = online.Select(ap => Items(ap, "radio_table_stats")).ToList();
         var onAir = tables.Select(t => t.Select(r => (Band: Text(r, "radio"), Channel: Long(r, "channel")))
-            .Where(x => x.Channel is not null).ToHashSet()).ToList();
+            .Where(x => Known(x.Band, x.Channel)).ToHashSet()).ToList();
         return online.Select((ap, i) => new ApRadios(Text(ap, "name"), Text(ap, "mac"), Text(ap, "model"), tables[i].Select(r =>
         {
             var band = Text(r, "radio");
             var channel = Long(r, "channel");
-            int? same = channel is null ? null : onAir.Where((set, j) => j != i && set.Contains((band, channel))).Count();
+            int? same = !Known(band, channel) ? null : onAir.Where((set, j) => j != i && set.Contains((band, channel))).Count();
             return new RadioFacts(band, channel, Long(r, "bw"), Dbl(r, "tx_power"), Long(r, "num_sta"), Dbl(r, "cu_total"), Dbl(r, "cu_interf"),
                 Dbl(r, "tx_retries_pct"), DeviceReading.Satisfaction(r), neighbours is null ? null : DeviceReading.StrongNeighbours(ap, r, neighbours),
                 DeviceReading.RadioFlags(r), same);
         }).ToList())).ToList();
     }
+
+    private static bool Known(string band, long? channel) => channel is not null && !string.IsNullOrWhiteSpace(band);
 
     /// <summary>
     /// The flagged radios, worst first: the most flags, then the busier channel (a radio with no channel-use reading

@@ -8,14 +8,17 @@ follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `wifi_health_faq` shows its radios in an interactive view. In the conversation it shows the count of online and
-  offline access points and up to three worst radios: the server ranks them by flag count, then by channel use. In
-  full screen there is a table per band with channel, width and a bar for channel use (interference drawn inside
-  it), retries or clients. The table also has the flags, the APs that share a channel, the offline APs and up to 15
-  recent radio events. The radios sort by AP, channel or the chosen reading and export as CSV. An AP with a checked
-  MAC asks Claude for its device diagnostics on the answer's site. The view holds up to 100 APs and says how many it
-  left out. The text answer is byte for byte what it was, except for a one-line note at its head when the view leaves
-  access points or radios out or cuts names. A `siteId` over 200 characters gets a short message before anything is
-  read.
+  offline access points and up to three worst radios: the server ranks them by flag count, then by channel use. Under
+  the host's height cap the card cuts those lines short, then leaves the last out with a "+N more" line, so its button
+  stays in sight; when only radio events are there, it still opens to them. In full screen there is a table per band
+  with channel, width and a bar for channel use (interference drawn inside it), retries or clients. The table also has
+  the flags, the APs that share a channel (only where the band and the channel are both known), the offline APs and up
+  to 15 recent radio events, headed with the console's total or, when it gives none, as recent events. The radios sort
+  by AP, channel or the chosen reading and export as CSV. An AP with a checked MAC asks Claude for its device
+  diagnostics on the answer's site; when a new answer still has the AP that had focus, that row is brought into sight.
+  The view holds up to 100 APs and says how many it left out. The text answer is byte for byte what it was, except for
+  a one-line note at its head when the view leaves access points or radios out or cuts names. A `siteId` over 200
+  characters gets a short message before anything is read.
 - In full screen, the client table, the loaded system log events and a device's ports export as CSV: "Export CSV"
   where the host saves files, else "Copy CSV", which puts the CSV in a box, selected, and on the clipboard where the
   browser allows. The client export holds the rows as filtered and sorted, the log export the events left by the find

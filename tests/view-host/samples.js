@@ -476,6 +476,36 @@
     m.worst.forEach(function (w, i) { w.apName = m.aps[i].name; });
     m.notes = ["N".repeat(299) + "…", "Second note " + "s".repeat(280)];
   });
+  /* Three worst radios with names the server cut to 64 characters, each in a wide script, four flags each, and the
+     narrowing note: tall in a narrow card. */
+  radioResults.crowded = radios(function (m) {
+    var all = ["busy channel", "interference", "high retries", "low satisfaction"];
+    m.aps = [0, 1, 2].map(function (i) {
+      return { name: "无线接入点" + i + "号".repeat(57) + "…", mac: "aa:00:00:00:00:3" + i, model: "U6-Pro",
+        radios: [radio("ng", 1 + 5 * i, 20, { channelUsePct: 90 - i, interferencePct: 40, retriesPct: 20, satisfaction: 50, flags: all })] };
+    });
+    m.worst = m.aps.map(function (a) { return { apMac: a.mac, apName: a.name, radio: "ng", channel: a.radios[0].channel, flags: all }; });
+    m.total = 3;
+    m.notes = ["The view cuts names to 64 characters; this text has them in full."];
+  });
+  /* No AP online or offline, but the radar went off: the events are all there is. */
+  radioResults["events-only"] = radios(function (m) {
+    m.aps = []; m.offline = []; m.worst = []; m.total = 0; m.offlineTotal = 0; m.eventTotal = 39;
+    m.events = Array.from({ length: 15 }, function (_, i) {
+      return { at: new Date(end - (i + 1) * 600000).toISOString(), time: "2026-12-09 0" + (9 - Math.floor(i / 6)) + ":" + String(50 - i % 6 * 10).padStart(2, "0") + ":00",
+        severity: "MEDIUM", category: "UNIFI_DEVICES", event: "AP_DETECTED_RADAR", message: "Office AP detected radar on channel " + (52 + 4 * (i % 4)) + "." };
+    });
+  });
+  /* The console said nothing of how many events there were. */
+  radioResults.uncounted = radios(function (m) { delete m.eventTotal; });
+  /* Fifty APs, one radio each, on one band: a table taller than any frame. */
+  radioResults.fifty = radios(function (m) {
+    m.aps = Array.from({ length: 50 }, function (_, i) {
+      return { name: "AP " + (i + 1), mac: "aa:00:00:00:02:" + (i < 16 ? "0" : "") + i.toString(16), model: "U6-Lite",
+        radios: [radio("ng", 1 + i % 3 * 5, 20, { clients: i, channelUsePct: i })] };
+    });
+    m.total = 50; m.worst = [];
+  });
   radioResults.csv = radios(function (m) {
     m.aps = csvCells().map(function (name, i) {
       return { name: name, mac: "aa:00:00:00:01:" + (i < 16 ? "0" : "") + i.toString(16), model: "U6-Lite",

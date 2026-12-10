@@ -149,6 +149,63 @@
       t.check(!t.$("table"), "no table");
     });
   });
+  /* The action and every line above it stand inside the frame: the cap is the frame's height, safe area included. */
+  function inside(t, cap) {
+    var b = t.button("Open full view");
+    return !!b && b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().bottom <= cap && t.doc().body.offsetHeight <= cap;
+  }
+  function worstLines(t) { return t.$$("ul.worst li:not(.more)"); }
+  S.scenario("H41b at 320 px three long worst radios, the note and a 40 px safe area fit under the cap, the action in sight", inline("crowded", 320, { safearea: true }), async function (t) {
+    var m = t.sample.results.crowded;
+    await t.sleep(60);
+    t.check(inside(t, 600), "Open full view is whole inside 600 px: body " + t.doc().body.offsetHeight + ", button " + (t.button("Open full view") && t.button("Open full view").getBoundingClientRect().bottom));
+    t.equal(worstLines(t).map(function (li) { return li.querySelector(".where").textContent.split(" · ")[0]; }), m.worst.map(function (w) { return w.apName; }), "all three worst radios, each named");
+    t.check(worstLines(t).every(function (li) { return li.textContent.indexOf("low satisfaction") > 0; }), "each with its flags in its words, for a screen reader");
+    t.equal(t.$$(".note").map(text), m.notes, "the narrowing note");
+    t.check(!t.$("ul.worst li.more"), "nothing left out");
+    t.check(fits(t, 320), "no sideways scroll");
+  });
+  S.scenario("H41b at 600 px the same worst radios are drawn whole", inline("crowded", 600, { safearea: true }), async function (t) {
+    await t.sleep(60);
+    t.check(inside(t, 600), "the action in sight");
+    t.check(worstLines(t).length === 3 && worstLines(t).every(function (li) { return li.scrollHeight <= li.clientHeight + 1; }), "no line is cut where they fit");
+  });
+  S.scenario("H41b under a tighter cap the worst radios give way, last first, and say how many; the action stays in sight", inline("crowded", 320, { safearea: true }), async function (t) {
+    var m = t.sample.results.crowded;
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: 330 } });
+    await t.until(function () { return t.$("ul.worst li.more"); }, "a radio left out");
+    t.check(inside(t, 330), "the action is whole under 330 px: body " + t.doc().body.offsetHeight);
+    var kept = worstLines(t).length;
+    t.check(kept < 3, "fewer lines: " + kept);
+    t.equal(t.text("ul.worst li.more"), "+" + (3 - kept) + " more", "and how many more");
+    t.equal(worstLines(t).map(function (li) { return li.querySelector(".where").textContent.split(" · ")[0]; }), m.worst.slice(0, kept).map(function (w) { return w.apName; }), "the worst first");
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: 180 } });
+    await t.until(function () { var b = t.button("Open full view"); return b && b.getBoundingClientRect().top >= 0 && b.getBoundingClientRect().bottom <= 180; }, "the action whole under 180 px, though the card is not");
+    t.check(t.button("Open full view").compareDocumentPosition(t.$(".summary")) & Node.DOCUMENT_POSITION_FOLLOWING, "above the summary when nothing else is left to leave out");
+    t.host.contextChanged({ containerDimensions: { width: 320, maxHeight: 600 } });
+    await t.until(function () { return !t.$("ul.worst li.more"); }, "room again");
+    t.equal(worstLines(t).length, 3, "every worst radio back");
+    t.check(inside(t, 600), "and the action in sight");
+    t.equal(sent(t).length, 0, "nothing sent");
+  });
+  S.scenario("Recent radio events with no AP: the card opens to them, full screen or in place", inline("events-only"), async function (t) {
+    t.equal(t.text(".summary"), "0 access points online · 0 not online", "the counts");
+    t.equal(t.$$("button").map(text), ["Open full view"], "a way to the events");
+    t.settings.full = { width: 800, height: 620 };
+    t.tap(t.button("Open full view"));
+    await t.until(function () { return t.$$("ul.events li").length === 15; }, "the events full screen");
+    t.equal(t.$$("h2").map(text).pop(), "Channel changes and radar, last 24 h (15 of 39)", "how many of how many");
+    t.host.contextChanged({ availableDisplayModes: ["inline"], displayMode: "inline" });
+    await t.until(function () { return t.button("Show all"); }, "no full screen: Show all");
+    t.tap(t.button("Show all"));
+    await t.until(function () { return t.$$("ul.events li").length === 15; }, "the events in place");
+    t.equal(sent(t).length, 0, "nothing sent");
+  });
+  S.scenario("Events the console did not count are counted as shown", wide("uncounted"), async function (t) {
+    await open(t, 900, 620);
+    t.equal(t.$$("h2").map(text).pop(), "Channel changes and radar, last 24 h (2 recent events)", "no total the console did not give");
+    t.equal(t.$$("ul.events li").length, 2, "the events");
+  });
   S.scenario("Inline: no flagged radio, no AP online, a message and an old answer", inline("quiet"), async function (t) {
     t.equal(t.text(".summary"), "4 access points online · 2 not online", "the counts");
     t.equal(t.$$("ul.worst li").length, 0, "no worst radio");
@@ -301,6 +358,42 @@
     t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(next) });
     await t.until(function () { return names(t, "5 GHz")[0] === "Garden AP"; }, "the new order");
     t.check(t.doc().activeElement === rowsOf(t, "5 GHz")[2].querySelector("button.apname"), "focus is on the same AP's same radio, in its new place");
+  });
+  /* Whether the node is in sight in the radios' box, below its table's header that stays over the rows (the header
+     cells stick where the table is a table, so their box is where the header is drawn). */
+  function seen(t, node) {
+    var box = t.$(".radiobox").getBoundingClientRect(), r = node.getBoundingClientRect();
+    var head = node.closest("table").querySelector("th").getBoundingClientRect();
+    return r.top >= Math.max(box.top, head.bottom) - 1 && r.bottom <= box.bottom + 1;
+  }
+  S.scenario("A new answer that moves the focused AP along the table brings it into sight under the header", wide("fifty"), async function (t) {
+    await open(t, 900, 620);
+    var box = t.$(".radiobox");
+    apButton(t, "AP 41").focus();
+    await t.sleep(30);
+    t.check(box.scrollTop > 0 && seen(t, apButton(t, "AP 41")), "AP 41 in sight, the box scrolled: " + box.scrollTop);
+    /* AP 41 (the 41st) moved to place "to" in a new answer: a few rows on, to the last row, and to the first. */
+    async function move(to, what) {
+      var next = t.sample.at(t.sample.results.fifty, 0), aps = next.aps.slice(), ap = aps.splice(40, 1)[0];
+      aps.splice(to, 0, ap);
+      next.aps = aps;
+      t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(next) });
+      await t.until(function () { return names(t, "2.4 GHz")[to] === "AP 41"; }, "AP 41 " + what);
+      await t.sleep(30);
+      t.check(t.doc().activeElement === apButton(t, "AP 41"), "focus on AP 41, " + what);
+      t.check(seen(t, apButton(t, "AP 41")), "and AP 41 in sight below the header, " + what + ": " + apButton(t, "AP 41").getBoundingClientRect().top + ", box " + box.scrollTop);
+    }
+    await move(42, "two rows down");
+    await move(49, "in the last row");
+    await move(0, "in the first row");
+
+    box.scrollTop = 2000;
+    t.button("Retries").focus();
+    t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(t.sample.at(t.sample.results.fifty, 0)) });
+    await t.until(function () { return names(t, "2.4 GHz")[40] === "AP 41"; }, "the first order again");
+    await t.sleep(30);
+    t.equal(box.scrollTop, 0, "focus outside the table: a new answer starts at the top");
+    t.check(t.doc().activeElement === t.button("Retries"), "and focus stays where the user had it");
   });
   S.scenario("Two copies of the radios are both live: no election", wide("mesh"), async function (t) {
     var other = await t.copy(t.sample.at(t.sample.results.mesh, 0));
