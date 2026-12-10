@@ -38,6 +38,8 @@ internal static class RadiosReading
     public const int MaxWorst = 3;
     public const int MaxEvents = 15;
     public const int MaxNotes = 5;
+    /// <summary>Radios per AP in the view: real access points have at most four, so a console sending more is odd.</summary>
+    public const int MaxRadios = 8;
     private const int BandLength = 16;
 
     /// <summary>
@@ -85,6 +87,8 @@ internal static class RadiosReading
         var parts = new List<string>();
         if (kept.Count < aps.Count)
             parts.Add($"This view has {kept.Count} of {aps.Count} access points online, the first in this text's order.");
+        if (kept.Any(a => a.Radios.Count > MaxRadios))
+            parts.Add($"This view has at most {MaxRadios} radios per access point, the first in this text's order.");
         if (keptOffline.Count < offline.Count)
             parts.Add($"This view has {keptOffline.Count} of {offline.Count} access points that are not online.");
         if (kept.Any(a => a.Name.Length > ViewText.Name) || keptOffline.Any(d => d.Name.Length > ViewText.Name)
@@ -104,9 +108,10 @@ internal static class RadiosReading
         return new(model, narrowing, caps with { Aps = Math.Max(kept.Count, keptOffline.Count) });
     }
 
-    /// <summary>The view's copy of an AP: name and model cut, the MAC canonical or dropped, every number finite.</summary>
+    /// <summary>The view's copy of an AP: name and model cut, the MAC canonical or dropped, at most <see cref="MaxRadios"/>
+    /// radios, every number finite.</summary>
     private static ApRadios ForView(ApRadios ap) => new(ViewText.Clip(ap.Name, ViewText.Name), PathReading.NormalizeMac(ap.Mac),
-        ViewText.Clip(ap.Model, ViewText.Name), ap.Radios.Select(r => r with
+        ViewText.Clip(ap.Model, ViewText.Name), ap.Radios.Take(MaxRadios).Select(r => r with
         {
             Radio = ViewText.Clip(r.Radio, BandLength), TxPower = Finite(r.TxPower), ChannelUsePct = Finite(r.ChannelUsePct),
             InterferencePct = Finite(r.InterferencePct), RetriesPct = Finite(r.RetriesPct), Satisfaction = Finite(r.Satisfaction),

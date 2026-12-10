@@ -183,6 +183,33 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public void Radios_view_breaks_a_full_tie_by_the_texts_order()
+    {
+        static ApRadios Ap(string name, double? use, int flags) => new(name, null, "U7", [new RadioFacts("ng", 6, 20, null, 1, use, null, null,
+            Flags: new[] { "busy channel", "interference", "high retries" }.Take(flags).ToList())]);
+        // B and C tie with A on flag count and channel use; D has fewer flags; E ties on both but comes last.
+        var aps = new[] { Ap("A", 70, 2), Ap("B", 70, 2), Ap("C", 70, 2), Ap("D", 90, 1), Ap("E", 70, 2) };
+        Assert.Equal(["A", "B", "C"], RadiosReading.Worst(aps).Select(w => w.Ap.Name));
+        Assert.Equal(["E", "A", "B"], RadiosReading.Worst(new[] { aps[4], aps[0], aps[1] }).Select(w => w.Ap.Name));
+    }
+
+    [Fact]
+    public void Radios_view_keeps_at_most_eight_radios_per_ap_and_says_so()
+    {
+        var radios = Enumerable.Range(1, 3000).Select(i => new RadioFacts("ng", i, 20, null, 1, 10, null, null, Flags: [])).ToList();
+        var aps = Enumerable.Range(1, 20).Select(i => new ApRadios($"AP {i}", $"aa:00:00:00:00:{i:x2}", "U7", radios)).ToList();
+        var screen = new RadiosView("radios", Harness.SiteId, "2026-12-08T10:00:00.000Z", 1, new RadiosQuery(Harness.SiteId));
+        var fit = RadiosReading.Fit(screen, aps, [], [], 0, [], new ViewCaps());
+        var model = (RadiosView)fit.Model;
+        Assert.All(model.Aps!, a => Assert.Equal(RadiosReading.MaxRadios, a.Radios.Count));
+        Assert.Equal([1L, 2L, 3L, 4L, 5L, 6L, 7L, 8L], model.Aps![0].Radios.Select(r => r.Channel!.Value));
+        Assert.Contains("This view has at most 8 radios per access point, the first in this text's order.", fit.Narrowing);
+
+        var real = RadiosReading.Fit(screen, [new ApRadios("AP", null, "U7", radios.Take(4).ToList())], [], [], 0, [], new ViewCaps());
+        Assert.Null(real.Narrowing);
+    }
+
+    [Fact]
     public async Task Radios_view_says_why_it_has_no_radios()
     {
         var (view, text) = await RadiosAsync("no-devices");

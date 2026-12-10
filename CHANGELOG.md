@@ -13,8 +13,9 @@ follow [Semantic Versioning](https://semver.org/).
   it), retries or clients. The table also has the flags, the APs that share a channel, the offline APs and up to 15
   recent radio events. The radios sort by AP, channel or the chosen reading and export as CSV. An AP with a checked
   MAC asks Claude for its device diagnostics on the answer's site. The view holds up to 100 APs and says how many it
-  left out. The text answer is byte for byte what it was, and a `siteId` over 200 characters gets a short message
-  before anything is read.
+  left out. The text answer is byte for byte what it was, except for a one-line note at its head when the view leaves
+  access points or radios out or cuts names. A `siteId` over 200 characters gets a short message before anything is
+  read.
 - In full screen, the client table, the loaded system log events and a device's ports export as CSV: "Export CSV"
   where the host saves files, else "Copy CSV", which puts the CSV in a box, selected, and on the clipboard where the
   browser allows. The client export holds the rows as filtered and sorted, the log export the events left by the find
