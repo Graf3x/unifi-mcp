@@ -506,6 +506,14 @@
     });
     m.total = 50; m.worst = [];
   });
+  /* The same fifty APs with a 5 GHz radio each: two tall tables, the second far down the box. */
+  radioResults.fiftyTwo = radios(function (m) {
+    m.aps = Array.from({ length: 50 }, function (_, i) {
+      return { name: "AP " + (i + 1), mac: "aa:00:00:00:02:" + (i < 16 ? "0" : "") + i.toString(16), model: "U6-Lite",
+        radios: [radio("ng", 1 + i % 3 * 5, 20, { clients: i, channelUsePct: i }), radio("na", 36 + 4 * (i % 4), 40, { clients: i, channelUsePct: i })] };
+    });
+    m.total = 50; m.worst = [];
+  });
   radioResults.csv = radios(function (m) {
     m.aps = csvCells().map(function (name, i) {
       return { name: name, mac: "aa:00:00:00:01:" + (i < 16 ? "0" : "") + i.toString(16), model: "U6-Lite",

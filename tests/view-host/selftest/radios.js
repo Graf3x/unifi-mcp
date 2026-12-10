@@ -395,6 +395,22 @@
     t.equal(box.scrollTop, 0, "focus outside the table: a new answer starts at the top");
     t.check(t.doc().activeElement === t.button("Retries"), "and focus stays where the user had it");
   });
+  S.scenario("A new answer while a sort button has focus starts at the top, whichever band's table it heads", wide("fiftyTwo"), async function (t) {
+    await open(t, 900, 620);
+    var box = t.$(".radiobox");
+    for (var band of ["2.4 GHz", "5 GHz"]) {
+      box.scrollTop = 2000;
+      sortButton(t, band, "AP").focus();
+      var reversed = t.sample.at(t.sample.results.fiftyTwo, 0);
+      reversed.aps = reversed.aps.slice().reverse();
+      t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(reversed) });
+      await t.until(function () { return names(t, "2.4 GHz")[0] === "AP 50"; }, "the order reversed");
+      await t.sleep(30);
+      t.equal(box.scrollTop, 0, "focus on the " + band + " AP sort button: a new answer starts at the top");
+      t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(t.sample.at(t.sample.results.fiftyTwo, 0)) });
+      await t.until(function () { return names(t, "2.4 GHz")[0] === "AP 1"; }, "the first order again");
+    }
+  });
   S.scenario("Two copies of the radios are both live: no election", wide("mesh"), async function (t) {
     var other = await t.copy(t.sample.at(t.sample.results.mesh, 0));
     await t.sleep(120);

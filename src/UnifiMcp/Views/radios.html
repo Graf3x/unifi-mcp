@@ -68,8 +68,8 @@
   .worst li { padding:.35rem .6rem; border:1px solid var(--border); border-left:3px solid var(--orange); border-radius:6px; background:var(--surface); }
   .worst .where { font-weight:600; }
   /* Under a cap the inline card gives up height a step at a time (squeeze): each worst radio's line cut to two lines,
-     then one, then the note to one, then radios left out, last first, behind a "+N more" line. The words stay whole
-     for a screen reader, and the full view has them all. */
+     then one, then the note to one, then radios left out, last first, behind a "+N more" line. A cut line stays whole
+     for a screen reader; the radios left out are only in the full view, which the "+N more" line points to. */
   .worst[data-lines] li:not(.more) { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; }
   .worst[data-lines="2"] li:not(.more) { -webkit-line-clamp:2; }
   .worst[data-lines="1"] li:not(.more) { -webkit-line-clamp:1; }
@@ -689,7 +689,7 @@
     drawnWidth = window.innerWidth;
     if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
     var next = focused ? Array.from(root.querySelectorAll("button")).find(function (n) { return n.dataset.key === focused; }) : null;
-    var row = detailed && !same && !!next && box.contains(next);
+    var row = detailed && !same && !!next && box.contains(next) && !next.closest("thead"); // an AP, not a sort button
     if (detailed) box.scrollTop = same || row ? held : 0;
     fit();
     if (next && next !== document.activeElement) next.focus({ preventScroll:true });
