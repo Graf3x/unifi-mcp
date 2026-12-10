@@ -361,6 +361,18 @@
     t.equal(shown.map(function (c) { return c[4]; }), [0, 0, 2, 4, 5].map(function (i) { return "Example message " + i; }), "the list shows both pages");
   });
 
+  S.scenario("H37 with no clipboard, the click copies at once, even where the host's frame reports no focus", options("csv"), async function (t) {
+    C.clipboard(t, null);
+    var commands = C.exec(t, true), doc = t.doc();
+    doc.hasFocus = function () { return false; };
+    try {
+      t.tap(t.button("Copy CSV"));
+      await t.until(function () { return t.text("#status") !== ""; }, "the answer");
+      t.equal(commands, ["copy"], "the copy command, once");
+      t.equal(t.text("#status"), "Copied to the clipboard.", "the user is told it is copied");
+    } finally { delete doc.hasFocus; }
+  });
+
   S.scenario("H37 a late refusal keeps a selection the user narrowed in the box, and a keyboard the host took", options("csv"), async function (t) {
     var held = C.heldClipboard(t), commands = C.exec(t, true);
     t.tap(t.button("Copy CSV"));

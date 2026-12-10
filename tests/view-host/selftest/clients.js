@@ -1073,6 +1073,19 @@
     t.equal(C.downloads(t).length, 0, "no download");
   });
 
+  S.scenario("H37 with no clipboard, the click copies at once, even where the host's frame reports no focus", wide("csv"), async function (t) {
+    await open(t, 900, 620);
+    C.clipboard(t, null);
+    var commands = C.exec(t, true), doc = t.doc();
+    doc.hasFocus = function () { return false; };
+    try {
+      t.tap(t.button("Copy CSV"));
+      await t.until(function () { return t.text("#status") !== ""; }, "the answer");
+      t.equal(commands, ["copy"], "the copy command, once");
+      t.equal(t.text("#status"), "Copied to the clipboard.", "the user is told it is copied");
+    } finally { delete doc.hasFocus; }
+  });
+
   S.scenario("H37 a late refusal keeps a selection the user narrowed in the box, and a keyboard the host took", wide("csv"), async function (t) {
     await open(t, 900, 620);
     var held = C.heldClipboard(t), commands = C.exec(t, true);
