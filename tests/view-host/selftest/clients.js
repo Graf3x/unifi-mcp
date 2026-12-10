@@ -952,6 +952,25 @@
     t.check(told(t).indexOf("HYPERLINK") < 0 && told(t).indexOf("SUM(A1)") < 0, "no cell reaches the model");
   });
 
+  /* The file as the host gets it, in UTF-8 bytes written out by hand: a name with a literal quote first, a comma, CRLF,
+     accented and CJK letters and an emoji outside the BMP comes through whole. */
+  S.scenario("H35 the file's bytes match a fixture written by hand, an emoji outside the BMP included", wide("csv", { downloadFile: true }), async function (t) {
+    var model = JSON.parse(JSON.stringify(t.sample.results.csv));
+    model.clients = [{ name: "\"Zo\u00EB, \u6771\u4EAC\r\n\uD83D\uDE00", ip: "10.0.0.9", mac: "aa:bb:cc:00:00:09", type: "Wi-Fi", network: "IoT", vlan: 20, via: "" }];
+    model.total = 1; model.networks = [Object.assign({}, model.networks[1], { count: 1 })]; model.networkTotal = 1;
+    delete model.unmatched; delete model.notes;
+    t.host.send({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result(model) });
+    await open(t, 900, 620);
+    await t.until(function () { return rows(t).length === 1; }, "the one client");
+    t.tap(t.button("Export CSV"));
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the host's answer");
+    t.equal(C.hex(C.file(t, 0).text), "EF BB BF " +
+      "22 4E 61 6D 65 22 2C 22 49 50 22 2C 22 4D 41 43 22 2C 22 54 79 70 65 22 2C 22 4E 65 74 77 6F 72 6B 22 2C 22 56 4C 41 4E 22 2C 22 56 69 61 22 0D 0A " + // the header
+      "22 22 22 5A 6F C3 AB 2C 20 E6 9D B1 E4 BA AC 0D 0A F0 9F 98 80 22 2C " + // """Zoë, 東京 CRLF 😀",
+      "22 31 30 2E 30 2E 30 2E 39 22 2C 22 61 61 3A 62 62 3A 63 63 3A 30 30 3A 30 30 3A 30 39 22 2C 22 57 69 2D 46 69 22 2C 22 49 6F 54 22 2C 32 30 2C 22 22 0D 0A",
+      "the bytes, BOM, quotes, CRLF and the emoji's four bytes included");
+  });
+
   S.scenario("H35 a table opened in place, where the host has no full screen, has no CSV control (D12)", inline("csv", 760, { fullscreen: false, downloadFile: true }), async function (t) {
     t.tap(t.button("Show all"));
     await t.until(function () { return t.$("table"); }, "the table in place");
@@ -1052,6 +1071,45 @@
     await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the copy command's success, where there is no clipboard");
     t.equal(commands, ["copy"], "the copy command, once");
     t.equal(C.downloads(t).length, 0, "no download");
+  });
+
+  /* A clipboard that answers late (the browser's permission prompt) answers a copy the user may have moved on from: it
+     then acts only for the copy still showing, and never takes the focus or the selection the user has since put
+     somewhere else. */
+  S.scenario("H37 a late answer from the clipboard acts only for the copy still showing, and keeps the user's focus", wide("csv"), async function (t) {
+    await open(t, 900, 620);
+    var held = C.heldClipboard(t), commands = C.exec(t, true), area = t.$("textarea.copy");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 1; }, "the clipboard asked");
+    box(t).focus();
+    t.type(box(t), "Sensor", false);
+    await t.until(function () { return area.hidden && area.value === ""; }, "the box closes once the rows change under it");
+    held.reject(0);
+    await t.sleep(60);
+    t.equal(commands, [], "a refusal for a box that closed runs no copy command");
+    t.equal(t.text("#status"), "", "and says nothing");
+    t.check(t.doc().activeElement === box(t), "the filter box keeps the focus");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 2 && C.selected(t, area); }, "a second copy, of the rows now shown");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 3; }, "a third, which supersedes the second");
+    held.resolve(1);
+    await t.sleep(60);
+    t.equal(t.text("#status"), "", "a success for a copy that a newer one replaced says nothing");
+    box(t).focus();
+    held.reject(2);
+    await t.until(function () { return t.text("#status") !== ""; }, "the current copy's refusal");
+    t.equal(commands, [], "the copy command would copy the user's own selection: not run");
+    t.check(t.doc().activeElement === box(t), "the filter box keeps the focus");
+    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 4; }, "a fourth copy");
+    t.host.display("inline");
+    await t.until(function () { return !t.button("Copy CSV"); }, "inline");
+    held.reject(3);
+    await t.sleep(60);
+    t.equal(commands, [], "a refusal after the view left full screen runs no copy command");
+    t.equal(t.text("#status"), "", "and says nothing");
   });
 
   S.real("H36 a real click on Export CSV hands the host the file", wide("csv", { startfull: true, downloadFile: true }), "click Export CSV", async function (t) {

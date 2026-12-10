@@ -3554,6 +3554,96 @@
     t.check(!!copy.doc.querySelector("button.export") && copy.doc.querySelector("button.export").getAttribute("aria-disabled") !== "true", "the newer copy's Export stays live");
   });
 
+  /* At 600 px with no cap, and no full screen the view may ask for, the layout ("face") and the full-screen control
+     (none) are the same in both modes: only the mode itself says whether the CSV control belongs. The host moves the
+     view both ways, and once with a fresh result drawn full screen. A control left over from full screen does nothing. */
+  S.scenario("H35 the host's own move between modes at 600 px adds and removes Export CSV, and an old one does nothing (D12)", { sample: "csv", width: 600, flags: modes({ downloadFile: true, fullscreen: false }) }, async function (t) {
+    t.check(!t.button("Export CSV") && !t.button("Full screen"), "inline: no CSV control, and no full-screen control to ask with");
+    t.settings.full = { width: 600, height: 600 };
+    t.host.display("fullscreen");
+    await t.until(function () { return t.button("Export CSV"); }, "Export CSV once the host shows the view full screen");
+    var stale = t.button("Export CSV");
+    t.host.display("inline");
+    await t.until(function () { return !t.button("Export CSV"); }, "Export CSV gone once the host shows the view inline");
+    t.tap(stale);
+    await t.sleep(60);
+    t.equal(C.downloads(t).length, 0, "the old control, clicked inline, asks for no download");
+    t.host.display("fullscreen");
+    await t.until(function () { return t.button("Export CSV"); }, "full screen again");
+    t.host.sendResult();
+    await t.until(function () { return t.button("Export CSV") && t.button("Export CSV") !== stale; }, "a fresh result drawn full screen");
+    stale = t.button("Export CSV");
+    t.host.display("inline");
+    await t.until(function () { return !t.button("Export CSV"); }, "Export CSV gone inline after the fresh result too");
+    t.tap(stale);
+    await t.sleep(60);
+    t.equal(C.downloads(t).length, 0, "and that old control does nothing either");
+  });
+
+  /* The click checks the mode itself: with the redraw on a change of mode taken out (patch), a control drawn full screen
+     stays on the page inline, and a click on it still asks for no download. */
+  S.scenario("H35 Export CSV checks the mode when clicked: a control still on the page inline asks for nothing (D12)", { sample: "csv", width: 600, flags: modes({ downloadFile: true, fullscreen: false }),
+    patch: [["return [shownIn(), layout(),", "return [layout(),"]] }, async function (t) {
+    t.settings.full = { width: 600, height: 600 };
+    t.host.display("fullscreen");
+    t.host.sendResult();
+    await t.until(function () { return t.button("Export CSV"); }, "Export CSV, drawn full screen");
+    t.host.display("inline");
+    await t.until(function () { return t.doc().documentElement.dataset.display === "inline"; }, "inline, with no redraw");
+    t.check(!!t.button("Export CSV"), "the patched page leaves the control on the page");
+    t.tap(t.button("Export CSV"));
+    await t.sleep(60);
+    t.equal(C.downloads(t).length, 0, "a click inline asks for no download");
+  });
+
+  S.scenario("H37 a late answer from the clipboard acts only for the current copy, never for a superseded view, and keeps the user's focus", { sample: "csv", flags: modes({ startfull: true }) }, async function (t) {
+    var held = C.heldClipboard(t), commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 2; }, "two copies asked of the clipboard");
+    held.reject(0);
+    await t.sleep(60);
+    t.equal(commands, [], "the first copy's refusal, once a second replaced it, runs no copy command");
+    t.equal(said(t), "", "and says nothing");
+    held.resolve(1);
+    await t.until(function () { return said(t) === "Copied to the clipboard."; }, "the current copy's success");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 3; }, "a third copy");
+    t.port(2).focus();
+    held.reject(2);
+    await t.until(function () { return said(t) !== ""; }, "its refusal");
+    t.equal(commands, [], "the copy command would copy the user's own selection: not run");
+    t.check(t.doc().activeElement === t.port(2), "port 2 keeps the focus");
+    t.equal(said(t), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 4; }, "a fourth copy");
+    await t.copy(later(t.sample.results.csv));
+    await t.until(function () { return yielded(t.doc()); }, "the older copy to yield", 1000);
+    held.reject(3);
+    await t.sleep(60);
+    t.equal(commands, [], "a refusal after a newer copy superseded the view runs no copy command");
+    t.check(said(t).indexOf("Ctrl+C") < 0 && said(t).indexOf("Copied") < 0, "and says nothing of the copy: " + said(t));
+  });
+
+  S.scenario("H37 teardown ends Copy CSV: the control locks, a pending copy is dropped, and a click copies nothing", { sample: "csv", flags: modes({ startfull: true }) }, async function (t) {
+    var held = C.heldClipboard(t), commands = C.exec(t, true);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 1; }, "a copy asked of the clipboard");
+    var teardown = t.host.request("ui/resource-teardown", {});
+    await t.until(function () { return t.replyTo(teardown); }, "the teardown answer");
+    var button = t.button("Copy CSV");
+    t.check(!button || locked(button), "Copy CSV is locked or gone");
+    t.check(!t.$("textarea.copy"), "the box of CSV is gone");
+    if (button) t.tap(button);
+    await t.sleep(60);
+    t.equal(held.written.length, 1, "a click after teardown puts nothing on the clipboard");
+    held.reject(0);
+    await t.sleep(60);
+    t.equal(commands, [], "the pending copy's refusal runs no copy command");
+    t.equal(said(t), "", "and says nothing");
+    t.equal(C.downloads(t).length, 0, "no download");
+  });
+
   S.real("H36 a real click on Export CSV hands the host the file", { sample: "csv", flags: modes({ downloadFile: true, startfull: true }) }, "click Export CSV", async function (t) {
     t.prompt("click Export CSV");
     await t.until(function () { return said(t) === "Download started."; }, "the user's own export", 60000);

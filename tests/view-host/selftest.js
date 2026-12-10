@@ -87,7 +87,7 @@
     return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
   }
 
-  var scenarios = [], reals = [], manual = [], tables = [];
+  var scenarios = [], reals = [], manual = [], tables = [], fixtures = [];
   window.SelfTest = {
     contrast: contrast,
     /* A scripted check. options: { sample, width, flags, hostName, context, clock, patch, coarse, start, trusted }; start(t) says when the
@@ -106,6 +106,8 @@
     byHand: function (name, why) { manual.push({ name: name, why: why }); },
     /* Table cases on one of createApp.pure's functions: rows of [arguments, expected]. */
     table: function (name, rows) { tables.push({ name: name, rows: rows }); },
+    /* A check on createApp.pure that a table cannot state: fn(pure) returns what is wrong, [] when nothing is. */
+    fixture: function (name, fn) { fixtures.push({ name: name, fn: fn }); },
     /* What the CSV scenarios share (H35-H37). */
     csv: {
       TIMED_OUT: "The download couldn't be confirmed. If a save dialog is open, finish or close it.",
@@ -145,6 +147,24 @@
         var calls = [];
         t.doc().execCommand = function (command) { calls.push(command); return works; };
         return calls;
+      },
+      /* The frame's clipboard, replaced by one whose writeText waits: it records what it is given, and the scenario
+         settles the i-th call later (resolve(i) or reject(i)), as a browser does once the user answers its prompt. */
+      heldClipboard: function (t) {
+        var win = t.frame.contentWindow, held = { written: [], settle: [] };
+        Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: {
+          writeText: function (text) {
+            held.written.push(text);
+            return new win.Promise(function (resolve, reject) { held.settle.push({ resolve: resolve, reject: reject }); });
+          },
+        } });
+        held.resolve = function (i) { held.settle[i || 0].resolve(); };
+        held.reject = function (i) { held.settle[i || 0].reject(new win.Error("Write permission denied.")); };
+        return held;
+      },
+      /* A text's UTF-8 bytes, as two-digit hex separated by spaces: what a file of it holds. */
+      hex: function (text) {
+        return Array.prototype.map.call(new TextEncoder().encode(text), function (b) { return (b < 16 ? "0" : "") + b.toString(16).toUpperCase(); }).join(" ");
       },
       /* A box of CSV as its value reads: the browser turns CRLF, and a lone CR, into LF. */
       value: function (text) { return text.replace(/\r\n?/g, "\n"); },
@@ -310,8 +330,9 @@
   window.SelfTest.table("token", [[["errors", ["errors"]], "errors"], [["PRIVATE_CUSTOMER", ["errors"]], "(other)"], [[null, []], "(other)"]]);
 
   /* csv (D7), byte for byte: the BOM, then the header row, then one row per entry, each ending in CRLF. A finite number
-     is written as it is; every other cell is quoted with " doubled, and prefixed with ' when it starts with = + - @, a
-     tab, CR or LF, or their full-width forms. one(cell) is a file with a header "v" and that one cell. */
+     is written as it is; every other cell loses any NUL, is quoted with " doubled, and is prefixed with ' when it starts
+     with = + - @, a tab, CR or LF, or their full-width forms, or does past the spaces, controls and invisible marks a
+     spreadsheet may drop first. one(cell) is a file with a header "v" and that one cell. */
   var HEAD = "\uFEFF\"v\"\r\n";
   function one(cell, line) { return [[["v"], [[cell]]], HEAD + line + "\r\n"]; }
   window.SelfTest.table("csv", [
@@ -341,13 +362,56 @@
     one(undefined, "\"\""),
     one(true, "\"true\""),
     one("", "\"\""),
-    one(" =1", "\" =1\""),
+    // What a spreadsheet may skip before it reads a cell (NUL, which Calc drops; spaces, which its "Trim spaces" drops;
+    // other controls; a BOM; zero-width and bidi marks) hides no formula: the cell is prefixed and keeps all it had,
+    // but NUL, which a file never holds.
+    one(" =1", "\"' =1\""),
+    one(" \t =1", "\"' \t =1\""),
+    one("\u0000=1+1", "\"'=1+1\""),
+    one("\u0000\u0000-2", "\"'-2\""),
+    one("a\u0000b", "\"ab\""),
+    one("\u0000", "\"\""),
+    one("\u0001@x", "\"'\u0001@x\""),
+    one("\u000B+1", "\"'\u000B+1\""),
+    one("\u000C=1", "\"'\u000C=1\""),
+    one("\u007F=1", "\"'\u007F=1\""),
+    one("\u0085=1", "\"'\u0085=1\""),
+    one("\u00A0+1", "\"'\u00A0+1\""),
+    one("\u3000\uFF1D1", "\"'\u3000\uFF1D1\""),
+    one("\uFEFF=1", "\"'\uFEFF=1\""),
+    one("\u200B@x", "\"'\u200B@x\""),
+    one("\u200D-1", "\"'\u200D-1\""),
+    one("\u2060=1", "\"'\u2060=1\""),
+    one("\u200E=1", "\"'\u200E=1\""),
+    one("\u200F+1", "\"'\u200F+1\""),
+    one("\u061C=1", "\"'\u061C=1\""),
+    one("\u202E=1", "\"'\u202E=1\""),
+    one("\u2066=1", "\"'\u2066=1\""),
+    one("\u00AD=1", "\"'\u00AD=1\""),
+    one(" \u200B\u0000 \uFF20x", "\"' \u200B \uFF20x\""),
+    one(" -61", "\"' -61\""),
+    one("   ", "\"   \""),
+    one("\u200B", "\"\u200B\""),
+    one(" x=1", "\" x=1\""),
+    one(" 61", "\" 61\""),
+    one("\"=1", "\"\"\"=1\""), // a literal quote first: no formula, only quoted
+    one(" \"=1", "\" \"\"=1\""),
     one("a=b", "\"a=b\""),
     one("'=1", "\"'=1\""), // a cell that already starts with ' is not a formula: only quoted
     [[["=h", "b"], [[1, "x"], [2], "not a row", null]], "\uFEFF\"'=h\",\"b\"\r\n1,\"x\"\r\n2\r\n\r\n\r\n"],
     [[["h"], null], "\uFEFF\"h\"\r\n"],
     [[["h"], []], "\uFEFF\"h\"\r\n"],
   ]);
+
+  /* A file's bytes, written out here by hand (UTF-8, as hex) and not built by csv, so a csv that drops or replaces a
+     character outside the BMP, a quote or a line break cannot build the expected text too. The cell is a literal quote
+     first, a comma, accented and CJK letters, CRLF and an emoji (U+1F600, a surrogate pair in JS). */
+  window.SelfTest.fixture("csv: a file's UTF-8 bytes match an independent fixture", function (pure) {
+    var expected = "EF BB BF 22 4E 61 6D 65 22 2C 22 4E 22 0D 0A " + // BOM "Name","N" CRLF
+      "22 22 22 5A 6F C3 AB 2C 20 E6 9D B1 E4 BA AC 0D 0A F0 9F 98 80 22 2C 2D 36 31 0D 0A"; // """Zoë, 東京 CRLF 😀",-61 CRLF
+    var got = window.SelfTest.csv.hex(pure.csv(["Name", "N"], [["\"Zo\u00EB, \u6771\u4EAC\r\n\uD83D\uDE00", -61]]));
+    return got === expected ? [] : ["got " + got];
+  });
 
   /* --- the run ----------------------------------------------------------------------------------------------------- */
 
@@ -586,6 +650,11 @@
         if (JSON.stringify(got) !== JSON.stringify(row[1])) bad.push("#" + i + " " + JSON.stringify(row[0]) + " -> " + JSON.stringify(got) + ", expected " + JSON.stringify(row[1]));
       });
       report("table: " + tb.name + " (" + tb.rows.length + " cases)", "-", bad.length === 0 ? "pass" : "fail", bad.join("; "));
+    });
+    fixtures.forEach(function (f) {
+      var problems;
+      try { problems = f.fn(pure); } catch (e) { problems = ["threw " + e.message]; }
+      report("fixture: " + f.name, "-", problems.length === 0 ? "pass" : "fail", problems.join("; "));
     });
     var untested = names.filter(function (n) { return !tables.some(function (tb) { return tb.name === n; }); });
     report("every pure function has table cases", "-", untested.length === 0 ? "pass" : "fail",

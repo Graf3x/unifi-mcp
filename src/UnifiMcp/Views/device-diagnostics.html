@@ -251,13 +251,14 @@
     statusLine.appendChild(announcement);
   }
   function updateAction(button) {
-    if (superseded || (button.id === "refresh" && refreshing) || (button.classList.contains("export") && exporting)) button.setAttribute("aria-disabled", "true");
+    if (superseded || (button.id === "refresh" && refreshing) || (button.classList.contains("export") && (exporting || closed))) button.setAttribute("aria-disabled", "true");
     else button.removeAttribute("aria-disabled");
     if (superseded) button.setAttribute("aria-describedby", notice.id);
     else button.removeAttribute("aria-describedby");
   }
   app.onSuperseded(function (older) {
     superseded = older;
+    if (older) copying++; // a copy still waiting on the clipboard was asked of a view that no longer leads
     root.classList.toggle("superseded", older);
     updateNotice();
     root.querySelectorAll("#refresh, .buttons button, .full, .export").forEach(updateAction);
@@ -395,12 +396,13 @@
     return button;
   }
 
-  /* What a screen is drawn for, beyond its data: the layout, whether a full-screen control shows, and the cap with the
+  /* What a screen is drawn for, beyond its data: the display mode (the CSV control is full screen's alone, D12, and at
+     some widths the mode changes nothing else), the layout, whether a full-screen control shows, and the cap with the
      width it was fitted at. When the host's context or the window says another, the screen is drawn again as it
      stands: nothing is told to the model, and the status line stays. While the first answer is still awaited, the grey
      shapes follow the width the same way (waiting, further down). */
   var drawnKey = null;
-  function frameKey() { var most = cap(); return [layout(), canFull(), most, most === null ? "" : width()].join("|"); }
+  function frameKey() { var most = cap(); return [shownIn(), layout(), canFull(), most, most === null ? "" : width()].join("|"); }
   function relayout() {
     if (waiting) { if (waiting.shape !== skeletonShape(waiting.args)) drawSkeleton(); return; }
     if (!state.model || drawnKey === frameKey()) return;
@@ -845,8 +847,10 @@
      CSV", which puts the CSV in a box under the header (copyBox, holding copied) and on the clipboard if the browser lets
      the page. Built here and handed to the user only: never to the model. Like the other controls it is locked in a
      superseded copy (D2), and the bridge refuses a download from one too. exporting: a download is waiting for the
-     host's answer, late or not, so no other may start (the bridge holds the same lock). */
-  var exporting = false, copied = null, copyBox = el("textarea", "copy");
+     host's answer, late or not, so no other may start (the bridge holds the same lock). copying: the copy whose
+     clipboard answer still counts (copy). closed: the host tore the view down, which ends the control: nothing the
+     page hands the user goes past that, and the copy, which no bridge request carries, is ended here. */
+  var exporting = false, copied = null, copying = 0, closed = false, copyBox = el("textarea", "copy");
   copyBox.readOnly = true;
   copyBox.rows = 6;
   copyBox.spellcheck = false;
@@ -869,7 +873,8 @@
     button.type = "button";
     updateAction(button);
     button.addEventListener("click", function (event) {
-      if (button.hasAttribute("aria-disabled") || !app.isUserEvent(event)) return;
+      // Full screen only: a control drawn there and still in a hand (or left over) does nothing once the view is not.
+      if (closed || !fullscreen() || button.hasAttribute("aria-disabled") || !app.isUserEvent(event)) return;
       if (button.textContent === "Export CSV") download(model);
       else copy(model);
     });
@@ -902,9 +907,13 @@
     });
   }
   /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
-     there; else the user copies the selection. */
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (a new answer, the ports
+     changed, the view left full screen), a newer copy of the view superseding this one, and teardown each end the last
+     one. Even then the page takes back no focus and no selection the user has put elsewhere meanwhile: the user is told
+     to copy from the box. */
   function copy(model) {
-    var text = portsCsv(model);
+    var text = portsCsv(model), attempt = ++copying;
     copied = text;
     copyBox.value = text;
     if (!copyBox.isConnected) {
@@ -912,8 +921,11 @@
       root.insertBefore(copyBox, bar ? bar.nextSibling : root.firstChild);
     }
     setStatus("");
+    function current() { return attempt === copying && copyBox.isConnected; }
     function select() { copyBox.focus({ preventScroll: true }); copyBox.select(); }
     function fallback() {
+      if (!current()) return;
+      if (!untouched()) return setStatus("Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "plain");
       select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { done = false; }
@@ -924,9 +936,15 @@
     var clipboard = navigator.clipboard, writing;
     if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
     try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
-    writing.then(function () { setStatus("Copied to the clipboard.", "plain"); }, fallback);
+    writing.then(function () { if (current()) setStatus("Copied to the clipboard.", "plain"); }, fallback);
+  }
+  /* Whether the box still has the keyboard, or nothing has it and nothing is selected: else the user moved on. */
+  function untouched() {
+    var active = document.activeElement, selection = document.getSelection();
+    return active === copyBox || ((!active || active === document.body) && (!selection || selection.isCollapsed));
   }
   function closeCopy() {
+    copying++;
     copied = null;
     copyBox.value = "";
     copyBox.remove();
@@ -1243,10 +1261,14 @@
     setStatus("The call was cancelled.", "plain", cancel.reason);
   });
 
-  /* The host is about to remove the view: no answer still on its way may draw, and no note is still to come. */
+  /* The host is about to remove the view: no answer still on its way may draw, no note is still to come, and the CSV
+     control hands the user nothing more (a pending copy is dropped with its box). */
   app.onTeardown(function () {
     navigation++;
     settled();
+    closed = true;
+    closeCopy();
+    root.querySelectorAll(".export").forEach(updateAction);
     window.removeEventListener("resize", relayout);
   });
 

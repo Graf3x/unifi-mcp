@@ -141,8 +141,8 @@
   var hint = el("p", "", "hint"), note = el("p", "", "hint");
   /* CSV (D7), full screen only (D12): the loaded events the find box leaves. exporting: a download is waiting for the
      host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
-     fills, and copied: the text it holds. */
-  var exports = el("div", null, "exports"), copyBox = el("textarea", null, "copy"), exporting = false, copied = null;
+     fills, copied: the text it holds, and copying: the copy whose clipboard answer still counts (copy). */
+  var exports = el("div", null, "exports"), copyBox = el("textarea", null, "copy"), exporting = false, copied = null, copying = 0;
   copyBox.readOnly = true; copyBox.rows = 6; copyBox.spellcheck = false; copyBox.hidden = true;
   copyBox.setAttribute("aria-label", "The loaded events as CSV, to copy");
   detail.append(filters, label, count, exports, copyBox, events, older, hint);
@@ -219,15 +219,21 @@
     });
   }
   /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
-     there; else the user copies the selection. */
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (the events shown
+     changed, a new answer, teardown) and a move between display modes each end the last one. Even then the page takes
+     back no focus and no selection the user has put elsewhere meanwhile: the user is told to copy from the box. */
   function copy() {
-    var text = csvText();
+    var text = csvText(), attempt = ++copying;
     copied = text;
     copyBox.value = text;
     copyBox.hidden = false;
     status.textContent = "";
+    function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
     function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
     function fallback() {
+      if (!current()) return;
+      if (!untouched()) { status.textContent = "Select the CSV in the box, then press Ctrl+C (or Cmd+C)."; return; }
       select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { done = false; }
@@ -237,9 +243,14 @@
     var clipboard = navigator.clipboard, writing;
     if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
     try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
-    writing.then(function () { status.textContent = "Copied to the clipboard."; }, fallback);
+    writing.then(function () { if (current()) status.textContent = "Copied to the clipboard."; }, fallback);
   }
-  function closeCopy() { copied = null; copyBox.hidden = true; copyBox.value = ""; }
+  /* Whether the box still has the keyboard, or nothing has it and nothing is selected: else the user moved on. */
+  function untouched() {
+    var active = document.activeElement, selection = document.getSelection();
+    return active === copyBox || ((!active || active === document.body) && (!selection || selection.isCollapsed));
+  }
+  function closeCopy() { copying++; copied = null; copyBox.hidden = true; copyBox.value = ""; }
   function high(e) { return e.severity === "HIGH" || e.severity === "VERY_HIGH"; }
   function total() { return (model.partial ? "at least " : "") + model.total.toLocaleString(); }
   function values(key) {
@@ -380,7 +391,10 @@
     generation++; clearTimeout(timer); busy = expanded = false; model = counts = null; loaded = []; closeCopy();
     disable(toggle, false); find.value = ""; status.textContent = ""; root.removeAttribute("aria-busy"); app.elect(null);
   }
-  app.onContext(function (c) { if (context.displayMode !== c.displayMode) expanded = false; context = c; draw(); });
+  app.onContext(function (c) {
+    if (context.displayMode !== c.displayMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode
+    context = c; draw();
+  });
   app.onInput(function () {
     if (answered) return;
     reset(); root.replaceChildren(el("p", "Waiting for the answer…")); root.setAttribute("aria-busy","true");

@@ -67,18 +67,26 @@ function token(value, known) {
    +, - or @, their full-width forms ＝ ＋ － ＠ (U+FF1D, U+FF0B, U+FF0D, U+FF20), and a leading tab, CR or LF. */
 var FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
 
+/* What a spreadsheet may drop from the front of a cell before it reads it, so that a formula behind it would run: white
+   space of every kind (Calc's "Trim spaces"; \s takes in the no-break and ideographic spaces and the BOM), the C0 and
+   C1 controls and DEL (Calc drops NUL), the soft hyphen, and the zero-width and bidi marks (U+061C, U+180E,
+   U+200B-U+200F, U+202A-U+202E, U+2060-U+2064, U+2066-U+206F). */
+var IGNORABLE = /^[\s\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F]+/;
+
 /* A CSV file of these rows under these headers (D7). Pure. A spreadsheet that opens it shows each cell as the text the
    view showed, and evaluates none of them:
    - a finite number is written as it is, so -61 stays a number;
-   - every other cell is its text (null and undefined are empty), with a ' before it when it starts as FORMULA says, so
-     the string "-61" and "=1+1" stay text; and it is always in quotes, with each " in it doubled, so a comma, a quote
-     or a line break stays inside the cell.
+   - every other cell is its text (null and undefined are empty) without NUL, which a spreadsheet drops and a file
+     should not hold; with a ' before it when it starts as FORMULA says, or would once what IGNORABLE matches is taken
+     off its front, so the string "-61", "=1+1" and " =1+1" stay text (the cell keeps the characters looked past); and
+     always in quotes, with each " in it doubled, so a comma, a quote or a line break stays inside the cell.
    The file starts with a byte order mark, so names in any script read right, and every row ends with CRLF. */
 function csv(headers, rows) {
   function cell(value) {
     if (typeof value === "number" && isFinite(value)) return String(value);
-    var text = String(value === null || value === undefined ? "" : value);
-    return "\"" + (FORMULA.test(text) ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";
+    var text = String(value === null || value === undefined ? "" : value).replace(/\u0000/g, "");
+    var formula = FORMULA.test(text) || FORMULA.test(text.replace(IGNORABLE, ""));
+    return "\"" + (formula ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";
   }
   function line(row) {
     return (Array.isArray(row) ? row : []).map(cell).join(",") + "\r\n";

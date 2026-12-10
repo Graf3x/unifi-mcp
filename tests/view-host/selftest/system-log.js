@@ -342,6 +342,56 @@
     await t.until(function () { return area.hidden; }, "the box to close once the events shown change");
   });
 
+  /* Two loaded pages, the second repeating an id of the first: the file holds the five events the list shows, in its
+     order, as read off the list itself, not the latest page alone. */
+  S.scenario("H35 the export holds every loaded page, as the list shows it", options("first", { downloadFile: true }), async function (t) {
+    t.tap(older(t));
+    await t.until(function () { return rows(t).length === 5; }, "the second page, one repeat dropped");
+    var shown = rows(t).map(function (li) {
+      return Array.prototype.map.call(li.querySelectorAll(".meta span"), function (n) { return n.textContent; }).concat(li.querySelector(".message").textContent);
+    });
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "Download started."; }, "the host's answer");
+    var lines = C.file(t, 0).text.split("\r\n");
+    t.equal(lines.length, 7, "the header, five events and the end of the last row");
+    shown.forEach(function (cells, i) {
+      t.check(lines[i + 1].indexOf("\"" + cells[0] + "\",\"") === 0, "row " + (i + 1) + " starts with the time shown: " + cells[0]);
+      t.check(lines[i + 1].indexOf(",\"" + cells.slice(2).join("\",\"") + "\"") > 0, "row " + (i + 1) + " ends with what the list shows: " + cells.slice(2).join(" | "));
+    });
+    t.equal(shown.map(function (c) { return c[4]; }), [0, 0, 2, 4, 5].map(function (i) { return "Example message " + i; }), "the list shows both pages");
+  });
+
+  S.scenario("H37 a late answer from the clipboard acts only for the copy still showing, and keeps the user's focus", options("csv"), async function (t) {
+    var held = C.heldClipboard(t), commands = C.exec(t, true), area = t.$("textarea.copy"), find = t.$("input[type=search]") || t.$("input");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 1; }, "the clipboard asked");
+    find.focus();
+    t.type(find, "first", false);
+    await t.until(function () { return area.hidden; }, "the box closes once the events shown change");
+    held.reject(0);
+    await t.sleep(60);
+    t.equal(commands, [], "a refusal for a box that closed runs no copy command");
+    t.equal(t.text("#status"), "", "and says nothing");
+    t.check(t.doc().activeElement === find, "the find box keeps the focus");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 2; }, "a copy of the events now shown");
+    t.host.display("inline");
+    await t.until(function () { return t.doc().documentElement.dataset.display === "inline"; }, "the inline card");
+    t.host.display("fullscreen");
+    await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "full screen again");
+    held.resolve(1);
+    await t.sleep(60);
+    t.equal(t.text("#status"), "", "a success for a copy made in an earlier full screen says nothing");
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return held.written.length === 3; }, "a third copy");
+    find.focus();
+    held.reject(2);
+    await t.until(function () { return t.text("#status") !== ""; }, "the current copy's refusal");
+    t.equal(commands, [], "the copy command would copy the user's own selection: not run");
+    t.check(t.doc().activeElement === find, "the find box keeps the focus");
+    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+  });
+
   S.real("H36 a real click on Export CSV hands the host the file", options("csv", { downloadFile: true }), "click Export CSV", async function (t) {
     t.prompt("click Export CSV");
     await t.until(function () { return t.text("#status") === "Download started."; }, "the user's own export", 60000);

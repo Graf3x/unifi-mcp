@@ -139,8 +139,9 @@
   var search = null, controls = null, count = null, box = null, quiet = false, typed = "";
   /* CSV (D7), full screen only (D12): the rows the table shows, in its order. exporting: a download is waiting for the
      host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
-     fills, a node that stays (so it keeps its selection), and copied: the text it holds. */
-  var exporting = false, copyBox = null, copied = null;
+     fills, a node that stays (so it keeps its selection), copied: the text it holds, and copying: the copy whose
+     clipboard answer still counts (copy). */
+  var exporting = false, copyBox = null, copied = null, copying = 0;
 
   function element(tag, text, cls) {
     var node = document.createElement(tag);
@@ -210,7 +211,7 @@
     draw();
   }
   function blank(text) {
-    invalidate(); model = last = null; root.removeAttribute("aria-busy");
+    invalidate(); closeCopy(); model = last = null; root.removeAttribute("aria-busy");
     quiet = true;
     try { root.textContent = text; } finally { quiet = false; }
   }
@@ -392,15 +393,21 @@
     });
   }
   /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
-     there; else the user copies the selection. */
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (its rows changed, a new
+     answer, teardown) and a move between display modes each end the last one. Even then the page takes back no focus
+     and no selection the user has put elsewhere meanwhile: the user is told to copy from the box. */
   function copy() {
-    var text = csvText();
+    var text = csvText(), attempt = ++copying;
     copied = text;
     copyBox.value = text;
     copyBox.hidden = false;
     status.textContent = "";
+    function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
     function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
     function fallback() {
+      if (!current()) return;
+      if (!untouched()) { status.textContent = "Select the CSV in the box, then press Ctrl+C (or Cmd+C)."; return; }
       select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { done = false; }
@@ -410,9 +417,15 @@
     var clipboard = navigator.clipboard, writing;
     if (!clipboard || typeof clipboard.writeText !== "function") return fallback();
     try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
-    writing.then(function () { status.textContent = "Copied to the clipboard."; }, fallback);
+    writing.then(function () { if (current()) status.textContent = "Copied to the clipboard."; }, fallback);
+  }
+  /* Whether the box still has the keyboard, or nothing has it and nothing is selected: else the user moved on. */
+  function untouched() {
+    var active = document.activeElement, selection = document.getSelection();
+    return active === copyBox || ((!active || active === document.body) && (!selection || selection.isCollapsed));
   }
   function closeCopy() {
+    copying++;
     copied = null;
     if (!copyBox) return;
     copyBox.hidden = true;
@@ -618,7 +631,7 @@
   app.onContext(function (next) {
     var changedMode = context.displayMode !== next.displayMode;
     context = next;
-    if (changedMode) expanded = false;
+    if (changedMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode
     draw();
   });
   app.onInput(function () {

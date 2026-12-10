@@ -510,7 +510,8 @@ public class ViewTests
         Assert.Contains(expected, ViewResources.Embedded(ViewResources.BridgeName));
 
     // P6c in the bridge, pinned as text (D7). The CSV: a finite number as it is, every other cell quoted with its quotes
-    // doubled, and a ' before a cell that a spreadsheet would read as a formula or as something other than its text
+    // doubled and its NUL dropped, and a ' before a cell that a spreadsheet would read as a formula or as something other
+    // than its text, at its start or past the spaces, controls and invisible marks a spreadsheet may drop first
     // (= + - @, a leading tab, CR or LF, and the full-width ＝ ＋ － ＠); a byte order mark first, and CRLF after every
     // row. The download: one embedded text/csv resource named file:///<name>; asked of untimely() before anything else,
     // so a superseded copy or a page the user has not touched hands out no file; one at a time; only where the host
@@ -519,8 +520,10 @@ public class ViewTests
     [Theory]
     [InlineData("""var FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;""")]
     [InlineData("""if (typeof value === "number" && isFinite(value)) return String(value);""")]
-    [InlineData("""var text = String(value === null || value === undefined ? "" : value);""")]
-    [InlineData("""return "\"" + (FORMULA.test(text) ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";""")]
+    [InlineData("""var IGNORABLE = /^[\s\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F]+/;""")]
+    [InlineData("""var text = String(value === null || value === undefined ? "" : value).replace(/\u0000/g, "");""")]
+    [InlineData("""var formula = FORMULA.test(text) || FORMULA.test(text.replace(IGNORABLE, ""));""")]
+    [InlineData("""return "\"" + (formula ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";""")]
     [InlineData("""return (Array.isArray(row) ? row : []).map(cell).join(",") + "\r\n";""")]
     [InlineData("""return "\uFEFF" + [headers].concat(Array.isArray(rows) ? rows : []).map(line).join("");""")]
     [InlineData("""var refused = untimely() || (download ? failure("busy", "A download is still waiting for the host's answer.") : null) ||""")]
@@ -544,7 +547,9 @@ public class ViewTests
     // P6c in the pages (D7, D10, D12): the client table, the log and the device's ports export as CSV in full screen only;
     // "Export CSV" where the host offers downloads (canDownload: declared, and not answered -32601 since), else "Copy
     // CSV", which fills a box to copy from and tries the clipboard. Each page asks the bridge for one download at a time
-    // and says how it ended in the words D7 and the plan give it. The path view has no table to export.
+    // and says how it ended in the words D7 and the plan give it. The path view has no table to export. The device page
+    // redraws on a change of display mode alone, its control checks the mode when clicked, and teardown locks it (P6c
+    // review). A late clipboard answer counts only for the copy still current in each page.
     [Theory]
     [InlineData(ClientsPage, """if (full()) actions.append(exportControl());""")]
     [InlineData(ClientsPage, """return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");""")]
@@ -552,6 +557,12 @@ public class ViewTests
     [InlineData(LogPage, """exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));""")]
     [InlineData(DevicePage, """if (fullscreen()) bar.appendChild(exportButton(model));""")]
     [InlineData(DevicePage, """var button = el("button", "action export", app.canDownload() ? "Export CSV" : "Copy CSV");""")]
+    [InlineData(DevicePage, """function frameKey() { var most = cap(); return [shownIn(), layout(), canFull(), most, most === null ? "" : width()].join("|"); }""")]
+    [InlineData(DevicePage, """if (closed || !fullscreen() || button.hasAttribute("aria-disabled") || !app.isUserEvent(event)) return;""")]
+    [InlineData(DevicePage, """(button.classList.contains("export") && (exporting || closed))""")]
+    [InlineData(DevicePage, """function current() { return attempt === copying && copyBox.isConnected; }""")]
+    [InlineData(ClientsPage, """function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }""")]
+    [InlineData(LogPage, """function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }""")]
     public void Export_appears_only_where_the_host_offers_downloads(string page, string expected)
     {
         var text = ViewResources.Embedded(page).ReplaceLineEndings("\n");
@@ -561,7 +572,8 @@ public class ViewTests
         {
             "\"Download started.\"", "\"The download didn't finish.\"",
             "\"The download couldn't be confirmed. If a save dialog is open, finish or close it.\"",
-            "\"Press Ctrl+C (or Cmd+C) to copy.\"", "navigator.clipboard", "document.execCommand(\"copy\")", ".released.then(",
+            "\"Press Ctrl+C (or Cmd+C) to copy.\"",
+            "\"Select the CSV in the box, then press Ctrl+C (or Cmd+C).\"", "navigator.clipboard", "document.execCommand(\"copy\")", ".released.then(",
         })
             Assert.Contains(said, text);
         Assert.DoesNotContain("Export CSV", ViewResources.Embedded("views/client-path.html"));
