@@ -23,7 +23,8 @@ follow [Semantic Versioning](https://semver.org/).
   where the host saves files, else "Copy CSV", which puts the CSV in a box, selected, and on the clipboard where the
   browser allows. The client export holds the rows as filtered and sorted, the log export the events left by the find
   box, and the port export every port. A cell that a spreadsheet would read as a formula gets a leading `'`, also when
-  spaces, control characters or invisible marks come before the formula; NUL characters are dropped. The file is
+  spaces, control characters or invisible marks come before the formula, and after each tab or line break inside a
+  cell that a formula follows, since a paste splits cells there; NUL characters are dropped. The file is
   named for its kind and the time the data was read, never for a device or client. One download runs at a time: when
   the host does not confirm one, the next waits for its answer. Nothing about the export goes to Claude, and a copy of
   the view that a newer one replaced, or that the host closed, exports nothing. The control follows the host's display

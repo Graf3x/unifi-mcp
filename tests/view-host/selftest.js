@@ -366,7 +366,7 @@
     // other controls; a BOM; zero-width and bidi marks) hides no formula: the cell is prefixed and keeps all it had,
     // but NUL, which a file never holds.
     one(" =1", "\"' =1\""),
-    one(" \t =1", "\"' \t =1\""),
+    one(" \t =1", "\"' \t' =1\""),
     one("\u0000=1+1", "\"'=1+1\""),
     one("\u0000\u0000-2", "\"'-2\""),
     one("a\u0000b", "\"ab\""),
@@ -398,6 +398,17 @@
     one(" \"=1", "\" \"\"=1\""),
     one("a=b", "\"a=b\""),
     one("'=1", "\"'=1\""), // a cell that already starts with ' is not a formula: only quoted
+    // A paste splits cells at tabs and rows at line breaks, quotes or not: each part a break starts is checked as a
+    // cell of its own, its ' put after the whole run of breaks (a CRLF stays whole).
+    one("x\n=1+1\ny", "\"x\n'=1+1\ny\""),
+    one("b\r\n@SUM(1,2)\r\nc", "\"b\r\n'@SUM(1,2)\r\nc\""),
+    one("a\t=1+1\nb", "\"a\t'=1+1\nb\""),
+    one("a\n \u200B+1", "\"a\n' \u200B+1\""),
+    one("a\t\n\r-2", "\"a\t\n\r'-2\""),
+    one("a\n\uFF1D1", "\"a\n'\uFF1D1\""),
+    one("=1\n=2", "\"'=1\n'=2\""),
+    one("a\nb=1\n", "\"a\nb=1\n\""),
+    one("a\n\"=1\"", "\"a\n\"\"=1\"\"\""),
     [[["=h", "b"], [[1, "x"], [2], "not a row", null]], "\uFEFF\"'=h\",\"b\"\r\n1,\"x\"\r\n2\r\n\r\n\r\n"],
     [[["h"], null], "\uFEFF\"h\"\r\n"],
     [[["h"], []], "\uFEFF\"h\"\r\n"],

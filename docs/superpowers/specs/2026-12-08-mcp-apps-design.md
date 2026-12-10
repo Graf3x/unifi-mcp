@@ -180,6 +180,9 @@ Each decision states what was chosen and why. The plan holds the implementation 
 - Any other cell that starts with `=`, `+`, `-`, `@`, tab, CR, LF or a full-width `＝ ＋ － ＠` is prefixed with `'`, and
   every such cell is quoted. The same holds once leading white space, control characters and zero-width or bidi marks
   are looked past, since a spreadsheet may drop them first.
+- The same rule holds for each part of a cell that follows a run of tabs or line breaks, because a paste splits cells
+  at tabs and rows at line breaks whatever the quotes say. The `'` goes after the run, so such a cell, opened as a file,
+  shows a `'` inside it. This cost is intended.
 - NUL is dropped from every text cell, as a spreadsheet would drop it on reading: `A\0B` and `AB` export alike. This
   loss is intended.
 - The file has a BOM and CRLF rows. Filenames carry no names.

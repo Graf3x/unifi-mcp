@@ -78,15 +78,21 @@ var IGNORABLE = /^[\s\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u
    - a finite number is written as it is, so -61 stays a number;
    - every other cell is its text (null and undefined are empty) without NUL, which a spreadsheet drops and a file
      should not hold; with a ' before it when it starts as FORMULA says, or would once what IGNORABLE matches is taken
-     off its front, so the string "-61", "=1+1" and " =1+1" stay text (the cell keeps the characters looked past); and
-     always in quotes, with each " in it doubled, so a comma, a quote or a line break stays inside the cell.
+     off its front, so the string "-61", "=1+1" and " =1+1" stay text (the cell keeps the characters looked past);
+     with a ' also after each run of tabs and line breaks inside it whose next part starts that way, since a paste
+     splits cells at tabs and rows at line breaks (and quotes do not hold a pasted line together), so "x\n=1+1" is
+     written x, a line break, '=1+1; and always in quotes, with each " in it doubled, so a comma, a quote or a line
+     break stays inside the cell when the file is opened.
    The file starts with a byte order mark, so names in any script read right, and every row ends with CRLF. */
 function csv(headers, rows) {
   function cell(value) {
     if (typeof value === "number" && isFinite(value)) return String(value);
     var text = String(value === null || value === undefined ? "" : value).replace(/\u0000/g, "");
-    var formula = FORMULA.test(text) || FORMULA.test(text.replace(IGNORABLE, ""));
-    return "\"" + (formula ? "'" : "") + text.replace(/"/g, "\"\"") + "\"";
+    function starts(part) { return FORMULA.test(part) || FORMULA.test(part.replace(IGNORABLE, "")); }
+    var safe = text.replace(/([\t\r\n]+)([^\t\r\n]*)/g, function (all, breaks, part) {
+      return breaks + (starts(part) ? "'" : "") + part;
+    });
+    return "\"" + (starts(text) ? "'" : "") + safe.replace(/"/g, "\"\"") + "\"";
   }
   function line(row) {
     return (Array.isArray(row) ? row : []).map(cell).join(",") + "\r\n";
