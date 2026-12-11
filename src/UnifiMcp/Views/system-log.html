@@ -43,7 +43,7 @@
   h1 { font-size:1.05rem; }
   h2 { font-size:1em; }
   .stamp,.meta,.count,.hint { color:var(--muted); }
-  #app,section,.filters,.group { display:grid; gap:.55rem; min-width:0; }
+  #app,section,.filters,.group { display:grid; grid-template-columns:minmax(0,1fr); gap:.55rem; min-width:0; }
   .group { gap:.25rem; }
   .chips,.highlights,.events { list-style:none; padding:0; }
   .events li { padding:.55rem 0; border-bottom:1px solid var(--border); }
@@ -139,7 +139,7 @@
   var label = el("label", "Find in loaded events"); label.append(find);
   var count = el("p", "", "count"), events = el("ol", "", "events");
   count.setAttribute("role", "status"); events.setAttribute("aria-label", "Loaded events");
-  var older = button("Load older", "older", function () { request(null); });
+  var older = button("Load older", "older", function () { request(null, function () { return older; }); });
   var hint = el("p", "", "hint"), note = el("p", "", "hint");
   /* CSV (D7), full screen only (D12): the loaded events the find box leaves. exporting: a download is waiting for the
      host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
@@ -147,7 +147,7 @@
   var exports = el("div", null, "exports"), copyBox = el("textarea", null, "copy"), exporting = false, copied = null, copying = 0;
   copyBox.readOnly = true; copyBox.rows = 6; copyBox.spellcheck = false; copyBox.hidden = true;
   copyBox.setAttribute("aria-label", "The loaded events as CSV, to copy");
-  /* A CSV sentence shows beside the CSV control, not at the end of the page; #status stays the one live region. */
+  /* Paging, filtering and CSV share one status line beside the control that started the action. */
   var beside = statusBeside(status);
   function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
   detail.append(filters, label, count, exports, copyBox, events, older, hint);
@@ -277,7 +277,10 @@
   }
   function filterButton(list, key, value, text, next, active, clearing) {
     if (!app.canCallTools()) { list.append(el("span", text, "chip")); return; }
-    var b = button(text, JSON.stringify([key,value,!!clearing]), function () { request({ key:key, value:next }); });
+    var idKey = JSON.stringify([key,value,!!clearing]);
+    var b = button(text, idKey, function () {
+      request({ key:key, value:next }, function () { return buttonWithKey(idKey); });
+    });
     b.className = "chip"; b.dataset.filter = key; b.dataset.value = value;
     if (!clearing) b.setAttribute("aria-pressed", String(active));
     var tooLong = next.length > 200;
@@ -335,6 +338,9 @@
     var q = model.query;
     return model.partial ? model.items.length === q.limit : (q.page + 1) * q.limit < model.total;
   }
+  function buttonWithKey(key) {
+    return Array.from(root.querySelectorAll("button")).find(function (b) { return b.dataset.key === key; });
+  }
   function draw() {
     if (!model) return;
     var focus = document.activeElement.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
@@ -351,6 +357,7 @@
     if (open) {
       if (full && inlineFilters.isConnected) inlineFilters.replaceWith(filters);
       if (!full && !inlineFilters.isConnected) { filters.replaceWith(inlineFilters); inlineFilters.append(filters); }
+      events.setAttribute("aria-busy", String(busy));
       drawFilters(); drawRows();
       exports.hidden = !full;
       exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));
@@ -375,8 +382,7 @@
       if (note.nextElementSibling !== toggle) note.after(toggle);
     } else if (root.lastElementChild !== toggle) root.append(toggle);
     if (focus && !root.contains(document.activeElement)) {
-      var next = Array.from(root.querySelectorAll("button")).find(function (b) { return b.dataset.key === focus; });
-      (next || find).focus({ preventScroll:true });
+      (buttonWithKey(focus) || find).focus({ preventScroll:true });
     }
   }
   function tell() {
@@ -391,26 +397,27 @@
     app.updateContext(text + ", " + loaded.length + " of " + (model.partial ? "at least " : "") + model.total +
       " events loaded when the filter was applied, on site " + model.siteId.toLowerCase() + ".");
   }
-  function request(change) {
+  function request(change, near) {
     if (busy || !model || !app.canCallTools() || (!change && (!canContinue() || loaded.length >= MAX))) return;
     var q = Object.assign({}, model.query, { page:change ? 0 : model.query.page + 1 });
     if (change) { if (change.value) q[change.key] = change.value; else delete q[change.key]; }
     var current = generation;
-    busy = true; status.textContent = ""; draw();
+    busy = true; draw(); beside.say("Loading…", near);
     app.callTool("system_log", q).then(function (result) {
       if (current !== generation) return;
       var next = data(result);
       if (result.isError || !matches(next, q)) {
-        status.textContent = result.isError ? answerText(result) : "The answer did not match the requested log page. Try again.";
+        beside.say(result.isError ? answerText(result) : "The answer did not match the requested log page. Try again.", near);
         return;
       }
       if (!change && next.partial) next.total = Math.max(model.total, next.total);
       model = next;
       if (change) { loaded = []; counts = next.counts; find.value = ""; }
       loaded = dedupe(loaded.concat(next.items)).slice(0, MAX);
+      beside.say("");
       if (change) tell();
     }, function (err) {
-      if (current === generation) status.textContent = err.code === "timeout" ? "No answer in 60 seconds. Try again." : "The host could not fetch that log page. Try again.";
+      if (current === generation) beside.say(err.code === "timeout" ? "No answer in 60 seconds. Try again." : "The host could not fetch that log page. Try again.", near);
     }).finally(function () { if (current === generation) { busy = false; draw(); } });
   }
   function data(r) { return r && r._meta && r._meta[META]; }
@@ -421,7 +428,7 @@
   function reset() {
     generation++; clearTimeout(timer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; closeCopy();
     inlineFilters.open = false;
-    disable(toggle, false); find.value = ""; status.textContent = ""; root.removeAttribute("aria-busy"); app.elect(null);
+    disable(toggle, false); find.value = ""; beside.say(""); root.removeAttribute("aria-busy"); app.elect(null);
   }
   app.onContext(function (c) {
     if (context.displayMode !== c.displayMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode

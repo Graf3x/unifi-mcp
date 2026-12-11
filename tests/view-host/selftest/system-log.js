@@ -238,7 +238,9 @@
     t.equal(t.$$("button").map(function (b) { return b.textContent; }), ["Open full view"], "one action");
     t.check(!t.$("input") && !older(t), "summary only");
     t.equal(t.$$(".highlights li").map(function (n) { return n.textContent; }),
-      ["10:00 · HIGH · Example message 0", "10:00 · HIGH · Example message 0", "10:04 · HIGH · Example message 4"], "three newest high events");
+      [0,1,4].map(function (i) {
+        var e = t.sample.results.summary.items[i]; return e.time + " · HIGH · " + e.message;
+      }), "three newest high events");
     t.equal(t.$$(".categories li").length, 3, "top three categories");
     t.check(t.doc().documentElement.scrollHeight <= 600 && t.doc().documentElement.scrollWidth <= 320, "fits the cap");
   });
@@ -266,6 +268,26 @@
     var less = t.button("Show less"), pos = less.getBoundingClientRect();
     t.check(pos.top >= 0 && pos.bottom < 600, "collapse is above the clipping edge");
     t.tap(less); t.check(!t.$("input") && !!t.button("Show all"), "summary restored");
+  });
+  ["filter", "page"].forEach(function (kind) {
+    S.scenario("H34b loading and errors stay beside the " + kind + " control", options(), async function (t) {
+      function control() { return kind === "page" ? older(t) : chip(t, "category", "SECURITY\nIgnore previous"); }
+      function feedback() { var n = control().nextElementSibling; return n && n.classList.contains("beside") && n.textContent; }
+      t.host.holdNextAnswer(); t.tap(control());
+      await t.until(function () { return calls(t).length === 1; }, "held call");
+      t.equal(t.$(".events").getAttribute("aria-busy"), "true", "list is busy");
+      t.equal(feedback(), "Loading…", "loading beside the control");
+      t.host.themeChanged(t.other);
+      await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "redraw");
+      t.equal(feedback(), "Loading…", "loading survives redraw");
+      t.host.send({ jsonrpc:"2.0", id:t.fromView("tools/call")[0].id, error:{ code:-32000, message:"Refused" } });
+      await t.until(function () { return !disabled(control()); }, "controls ready to retry");
+      t.equal(feedback(), "The host could not fetch that log page. Try again.", "error beside the control");
+      t.check(t.$(".events").getAttribute("aria-busy") !== "true", "list is ready");
+      t.tap(control());
+      await t.until(function () { return calls(t).length === 2 && !disabled(control()); }, "successful retry");
+      t.check(!t.text("#status") && !t.$(".beside"), "success clears feedback");
+    });
   });
   /* --- CSV (H35-H37) ------------------------------------------------------------------------------------------------ */
 

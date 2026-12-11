@@ -79,6 +79,8 @@ follow [Semantic Versioning](https://semver.org/).
 - When the system log loads a shorter page, the note for Claude appears only in the text answer.
 - The system log names active filters beside the matching total and labels whole-window counts. Event types expand
   from the top six plus selected types. In a capped inline view, “Show all” puts the events in sight with filters folded.
+- The system log shows loading and retry messages beside the filter or paging control, marks the list busy during
+  the request, and fits long event highlights within a 320 px inline card.
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
   retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the

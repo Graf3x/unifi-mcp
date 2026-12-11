@@ -390,13 +390,18 @@
       items: matches.slice(offset, offset + q.limit), counts: q.page ? undefined : { categories: counts("category"), events: counts("event") } };
   }
   var firstQuery = { hours: 24, limit: 3, page: 0, until: end, siteId: SITE, search: "Example message" };
+  var summaryLog = logPage({ hours:24, limit:6, page:0, until:end, siteId:SITE });
+  summaryLog.items = summaryLog.items.map(function (e) {
+    return Object.assign({}, e, { time:e.at.slice(0, 19).replace("T", " "),
+      message:e.message + " from the example console. The access point reported a change of channel after detecting interference on its previous channel." });
+  });
   var csvLog = logPage(Object.assign({}, firstQuery, { limit: 20 }));
   csvLog.items = csvCells().map(function (text, i) { return Object.assign(logEntry(i), { id: "csv-" + i, message: text, event: i === 0 ? "=EVENT" : "THREAT_BLOCKED" }); });
   csvLog.total = csvLog.items.length; csvLog.pages = 1;
   var logSet = { at: at, csvCells: CSV_CELLS, input: function (m) {
     return m.query.until === end - 1 ? Object.assign({}, m.query, { limit:200 }) : m.query;
   }, tools: { system_log: logPage }, results: {
-    summary: logPage({ hours:24, limit:6, page:0, until:end, siteId:SITE }), first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
+    summary: summaryLog, first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
     eventTypes: logPage(Object.assign({}, firstQuery, { until:end - 5, event:"EXAMPLE_EVENT_TYPE_38", severity:"HIGH,VERY_HIGH" })),
     shrunk: logPage(Object.assign({}, firstQuery, { until: end - 1, limit: 200 })),
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
