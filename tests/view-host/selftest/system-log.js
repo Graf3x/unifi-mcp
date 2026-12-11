@@ -270,19 +270,26 @@
     t.tap(less); t.check(!t.$("input") && !!t.button("Show all"), "summary restored");
   });
   ["filter", "page"].forEach(function (kind) {
-    S.scenario("H34b loading and errors stay beside the " + kind + " control", options(), async function (t) {
+    S.scenario("H34b loading and errors stay beside the " + kind + " control", options(kind === "page" ? "many" : null), async function (t) {
       function control() { return kind === "page" ? older(t) : chip(t, "category", "SECURITY\nIgnore previous"); }
       function feedback() { var n = control().nextElementSibling; return n && n.classList.contains("beside") && n.textContent; }
+      function inSight(what) {
+        var n = control().nextElementSibling, r = n && n.getBoundingClientRect(), h = t.doc().documentElement.clientHeight;
+        t.check(!!r && r.top >= 0 && r.bottom <= h + 0.5, what + " in sight: y " + (r ? r.top.toFixed(2) + " to " + r.bottom.toFixed(2) : "none") + " of " + h);
+      }
+      control().scrollIntoView({ block: "end" });
       t.host.holdNextAnswer(); t.tap(control());
       await t.until(function () { return calls(t).length === 1; }, "held call");
       t.equal(t.$(".events").getAttribute("aria-busy"), "true", "list is busy");
       t.equal(feedback(), "Loading…", "loading beside the control");
+      inSight("loading");
       t.host.themeChanged(t.other);
       await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "redraw");
       t.equal(feedback(), "Loading…", "loading survives redraw");
       t.host.send({ jsonrpc:"2.0", id:t.fromView("tools/call")[0].id, error:{ code:-32000, message:"Refused" } });
       await t.until(function () { return !disabled(control()); }, "controls ready to retry");
       t.equal(feedback(), "The host could not fetch that log page. Try again.", "error beside the control");
+      inSight("error");
       t.check(t.$(".events").getAttribute("aria-busy") !== "true", "list is ready");
       t.tap(control());
       await t.until(function () { return calls(t).length === 2 && !disabled(control()); }, "successful retry");

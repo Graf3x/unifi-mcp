@@ -146,6 +146,8 @@ function statusBeside(region) {
     saved = region.style.cssText;
     region.style.cssText = saved + HIDDEN;
     place();
+    /* A control at the bottom edge leaves the sentence just past it: bring it into sight, scrolling only that far. */
+    if (echo.isConnected) echo.scrollIntoView({ block: "nearest", inline: "nearest" });
     watch = new MutationObserver(place);
     watch.observe(document.body, { childList: true, characterData: true, subtree: true });
   }
