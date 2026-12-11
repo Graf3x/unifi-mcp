@@ -261,7 +261,9 @@
   function announce(event) {
     if (quiet || !app.isUserEvent(event) || !site() || !body) return;
     var group = typeof chip === "number" ? groups[chip] : null, column = COLUMNS.find(function (c) { return c[0] === sortKey; });
-    var text = "The user is looking at the client table: " + shown + " of " + least(total) + " clients" +
+    // Shown of the rows in this view, which is all the filter searched; the site's total apart when the view holds less.
+    var of = rows.length < total || partial ? "the " + plural(rows.length, "client") + " in this view (" + least(total) + " on the site)" : total + " clients";
+    var text = "The user is looking at the client table: " + shown + " of " + of +
       (group && group.vlan !== null ? ", network VLAN " + group.vlan : chip === "none" ? ", clients without a matched network" : "") +
       (filtering() ? ", filtered by text" : "") +
       (column ? ", sorted by " + column[2] + (sortDown ? " descending" : " ascending") : "") + ", on site " + site() + ".";

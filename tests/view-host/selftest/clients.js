@@ -525,7 +525,7 @@
     t.equal(chip(t, "Main").textContent, "Main · VLAN 1 · 374", "a chip counts the network, not the rows here");
     t.tap(chip(t, "Main"));
     await t.until(function () { return contexts(t).length === 1; }, "the context");
-    t.equal(contexts(t)[0], context("18 of 400 clients, network VLAN 1"), "shown of the site's total");
+    t.equal(contexts(t)[0], context("18 of the 44 clients in this view (400 on the site), network VLAN 1"), "shown of the rows in this view, then the site's total");
   });
   S.scenario("Two copies of the table are both live: no election", wide("all"), async function (t) {
     var other = await t.copy(t.sample.at(t.sample.results.all, 0));
@@ -856,7 +856,7 @@
     t.equal(chip(t, "No matching network").textContent, "No matching network · at least 4", "the chip of the clients in none");
     t.tap(chip(t, "Main"));
     await t.until(function () { return contexts(t).length === 1; }, "the context");
-    t.equal(contexts(t)[0], context("18 of at least 5000 clients, network VLAN 1"), "shown of a lower bound");
+    t.equal(contexts(t)[0], context("18 of the 44 clients in this view (at least 5000 on the site), network VLAN 1"), "shown of the rows in this view, then a lower bound");
   });
   [["all", "No matching network"], ["unknown", "Network unknown"]].forEach(function (entry) {
     S.scenario("The clients in no matched network are named alike to the model, whatever the server's label: " + entry[1], wide(entry[0]), async function (t) {
