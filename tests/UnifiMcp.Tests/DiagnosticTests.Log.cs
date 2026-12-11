@@ -136,7 +136,8 @@ public partial class DiagnosticTests
         time.Advance(ConsoleReads.CacheFor + TimeSpan.FromSeconds(1));
         var args = view.GetProperty("query").Deserialize<Dictionary<string, object?>>()!;
         args["page"] = 1;
-        var (next, _) = await LogAsync(h, args);
+        var (next, pinnedText) = await LogAsync(h, args);
+        Assert.Contains("in the 24 h to 2025-03-01 04:00:00 (console time)", pinnedText);
         foreach (var field in new[] { "timestampTo", "timestampFrom" })
             Assert.Equal(first.GetProperty(field).GetInt64(), LastBody(h, "/system-log/all").GetProperty(field).GetInt64());
         var until = next.GetProperty("to").GetInt64() - 1;

@@ -64,7 +64,8 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
             var pages = Long(result, "total_page_count") ?? 1;
             var filters = new[] { ("category", category), ("event", @event), ("severity", severity), ("search", search) }.Where(f => !string.IsNullOrWhiteSpace(f.Item2)).ToList();
             string least = reported is null ? "at least " : "";
-            a.Write($"# System log: {least}{total} event(s) in the last {window.Hours} h");
+            var period = until is null ? $"last {window.Hours} h" : $"{window.Hours} h to {Millis(window.To, zone.Zone)} (console time)";
+            a.Write($"# System log: {least}{total} event(s) in the {period}");
             a.Line(filters.Count == 0 ? "" : " matching " + string.Join(", ", filters.Select(f => $"{f.Item1} '{f.Item2}'")));
             a.Line($"Showing {entries.Count} (page {query.PageNumber} of {Math.Max(pages, 1)}, newest first). Times are console local time ({zone.Name}).");
             if (offset + query.PageSize < total || (reported is null && entries.Count == query.PageSize))

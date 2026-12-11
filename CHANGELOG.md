@@ -75,6 +75,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A pinned `system_log` answer gives the window's end in console time.
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
   retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the
