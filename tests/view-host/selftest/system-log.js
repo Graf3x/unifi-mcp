@@ -326,7 +326,8 @@
     t.tap(t.button("Copy CSV"));
     await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the clipboard's answer");
     var expected = C.build(t, CSV_HEAD, csvRows(model.items));
-    t.equal(written, [expected], "the clipboard gets the file's bytes, BOM and CRLF included");
+    expected = expected.slice(1); // the file's text without its BOM: the copy path is pasted, not opened as a file
+    t.equal(written, [expected], "the clipboard gets the file's text without its BOM, CRLF included");
     var area = t.$("textarea.copy");
     t.check(!!area && !area.hidden && area.readOnly, "a read-only box shows the CSV");
     t.equal(area.value, C.value(expected), "the box holds the same text, as a box's value reads it");

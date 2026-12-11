@@ -123,10 +123,12 @@
       /* The real csv, from the frame's own bridge. */
       build: function (t, headers, rows) { return t.frame.contentWindow.createApp.pure.csv(headers, rows); },
       /* The sample's hostile cells, as a file must hold them: the formula ones prefixed with ', the plain ones only
-         quoted, " doubled in both; the BOM first, and CRLF last. rows: the file's row count, header included. */
-      safe: function (t, text, cells, rows) {
+         quoted, " doubled in both; the BOM first (copied: none, as the copy path hands the text on), and CRLF last.
+         rows: the file's row count, header included. */
+      safe: function (t, text, cells, rows, copied) {
         function quoted(c) { return "\"" + c.replace(/"/g, "\"\"") + "\""; }
-        t.check(text.charAt(0) === "\uFEFF", "the BOM comes first");
+        if (copied) t.check(text.charAt(0) === "\"", "copied text starts with the first header, no BOM");
+        else t.check(text.charAt(0) === "\uFEFF", "the BOM comes first");
         t.check(text.slice(-2) === "\r\n", "the last row ends in CRLF");
         t.equal(text.split("\r\n").length - 1, rows, "a CRLF ends each row, and none is inside a cell");
         cells.formula.forEach(function (c) { t.check(text.indexOf("\"'" + quoted(c).slice(1)) >= 0, "prefixed and quoted: " + JSON.stringify(c)); });

@@ -472,6 +472,7 @@
   function copy() {
     var t = csvText(), attempt = ++copying;
     copied = t;
+    t = t.slice(1); // the box and the clipboard get it without the file's BOM, which in pasted text is a stray character
     copyBox.value = t;
     copyBox.hidden = false;
     status.textContent = "";

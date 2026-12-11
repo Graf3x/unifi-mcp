@@ -915,6 +915,7 @@
   function copy(model) {
     var text = portsCsv(model), attempt = ++copying;
     copied = text;
+    text = text.slice(1); // the box and the clipboard get it without the file's BOM, which in pasted text is a stray character
     copyBox.value = text;
     if (!copyBox.isConnected) {
       var bar = root.querySelector(":scope > .bar");

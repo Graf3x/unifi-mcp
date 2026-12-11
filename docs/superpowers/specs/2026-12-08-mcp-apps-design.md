@@ -185,7 +185,8 @@ Each decision states what was chosen and why. The plan holds the implementation 
   shows a `'` inside it. This cost is intended.
 - NUL is dropped from every text cell, as a spreadsheet would drop it on reading: `A\0B` and `AB` export alike. This
   loss is intended.
-- The file has a BOM and CRLF rows. Filenames carry no names.
+- The file has a BOM and CRLF rows. Copied text (the box and the clipboard) has no BOM: pasted, it would be a stray
+  character before the first header. Filenames carry no names.
 - One download at a time. A timed-out download keeps the lock until the host answers.
 
 **D8. Change preview.**
