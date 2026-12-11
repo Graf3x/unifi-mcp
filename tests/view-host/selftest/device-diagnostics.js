@@ -3497,7 +3497,7 @@
     var written = C.clipboard(t, true);
     t.tap(t.button("Copy CSV"));
     await t.until(function () { return said(t) === "Copied to the clipboard."; }, "the copy");
-    t.equal(written, [C.build(t, PORTS_HEAD, portRows(t.sample.results.csv))], "the clipboard has the file");
+    t.equal(written, [C.build(t, PORTS_HEAD, portRows(t.sample.results.csv)).slice(1)], "the clipboard has the file's text, without its BOM");
     t.equal(C.downloads(t).length, 1, "no second download");
   });
 
