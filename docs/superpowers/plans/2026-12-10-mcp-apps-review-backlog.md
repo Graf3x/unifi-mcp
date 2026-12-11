@@ -29,7 +29,14 @@ Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as 
 | 7 | P6b #5, #4 | The inline summary hides active filters and sets window-wide counts beside a filtered total; caption the full view's count groups. "Show all" in a host without full screen shows no events (the chips fill the 600 px cap). Collapse event chips to the top 6–8 plus pressed ones, behind a local "Show all N event types". | `system-log.html:196-219, 233, 246-256` | Astra |
 | 8 | P6b #6, #1 | No loading message (only dashed borders), no `aria-busy`, and a failed filter call's error appears off screen. Show "Loading…" and errors beside the control used. The inline card is clipped at 320 px with real data, against D12: add `minmax(0,1fr)` / `min-width:0`, give the summary sample a server-shaped time and a long message. | `system-log.html:46, 56, 61, 70, 250, 279-294`; `samples.js:337` | Astra |
 
-After the fixes: one Fable verification over all eight, including a real paste into a spreadsheet for #1.
+**Status: all eight fixed** (105944b..da39afd). Fable's verification confirmed 1–7, including a real paste into Excel for #1, and found "Load older" sentences drawn just below the fold for #8. da39afd fixes that in the shared `statusBeside` helper. All five view self-tests pass, normal and real input; `dotnet test` fails only the 7 ReleaseTests known on git 2.17.
+
+New backlog from that verification:
+
+- [ ] On a 394 px phone the log's filters still take 705 px, so the first event row sits at y 967 of 731.
+- [ ] The host's own Expand on an unchecked clients answer opens bare column headers and a "Copy CSV" over no rows.
+- [ ] With event types collapsed and one pressed, the "event: X ×" chip and the pressed chip both show.
+- [ ] (Same as P6b #2 below) the log full view scrolls sideways at 371–394 px.
 
 ## Backlog
 
