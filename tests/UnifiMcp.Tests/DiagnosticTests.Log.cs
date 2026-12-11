@@ -312,6 +312,7 @@ public partial class DiagnosticTests
         Assert.Equal(5, v.GetProperty("items").GetArrayLength()); // largest divisor that fits this escaped text and its wire envelope
         Assert.Equal(200, v.GetProperty("total").GetInt32());
         Assert.Contains("The view shows 5 of 200 events. The user can load older events there.", text);
+        Assert.False(v.TryGetProperty("message", out _));
         Assert.Contains("Showing 200", text);
     }
 

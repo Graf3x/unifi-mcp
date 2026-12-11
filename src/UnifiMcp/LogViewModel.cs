@@ -33,7 +33,7 @@ internal sealed record LogView(string SiteId, string BuiltAt, long Seq, LogQuery
             reasons.Add("Less common counts are grouped as other in the view.");
         var note = reasons.Count == 0 ? null : string.Join(" ", reasons);
         var model = this with { Query = Query with { Limit = limit, Page = page }, Page = page,
-            Pages = Total / limit + (Total % limit > 0 ? 1 : 0), Items = items, Counts = counts, Message = note };
+            Pages = Total / limit + (Total % limit > 0 ? 1 : 0), Items = items, Counts = counts };
 
         // Try every divisor in descending order. Halving (e.g. 75 to 37) changes the starting offset.
         var next = limit - 1;
