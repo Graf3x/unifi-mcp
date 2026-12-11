@@ -3494,6 +3494,7 @@
     await t.until(function () { return said(t) === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "the copy control");
     t.check(!t.button("Export CSV"), "Export CSV is gone");
     t.check(t.doc().activeElement === t.button("Copy CSV"), "the keyboard is on Copy CSV");
+    C.beside(t, "This host can't save files here. Copy the CSV instead.", t.button("Copy CSV"));
     var written = C.clipboard(t, true);
     t.tap(t.button("Copy CSV"));
     await t.until(function () { return said(t) === "Copied to the clipboard."; }, "the copy");

@@ -1029,6 +1029,7 @@
     t.tap(t.button("Export CSV"));
     await t.until(function () { return t.text("#status") === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "-32601's sentence and the copy control");
     t.check(!t.button("Export CSV"), "Export CSV is gone");
+    C.beside(t, "This host can't save files here. Copy the CSV instead.", t.button("Copy CSV"));
     var written = C.clipboard(t, true);
     t.tap(t.button("Copy CSV"));
     await t.until(function () { return t.text("#status") === "Copied to the clipboard."; }, "the copy");

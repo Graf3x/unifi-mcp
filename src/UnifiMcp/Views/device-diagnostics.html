@@ -855,6 +855,9 @@
   copyBox.rows = 6;
   copyBox.spellcheck = false;
   copyBox.setAttribute("aria-label", "The ports as CSV, to copy");
+  /* A CSV sentence shows beside the CSV control, not at the end of the page; the status line stays the one live region. */
+  var beside = statusBeside(statusLine);
+  function csvSay(text, tone) { setStatus(text, tone); beside.show(".bar > button.export"); }
   function portsCsv(model) {
     function number(value) { return known(value) ? value : null; }
     return csv(["Port", "Name", "State", "Speed (Mb)", "Max speed (Mb)", "Duplex", "PoE (W)", "Receive errors", "Send errors", "Drops", "Link downs", "STP", "Flags", "Connected"],
@@ -885,13 +888,13 @@
   function download(model) {
     if (exporting) return;
     var token = navigation;
-    function say(text, tone) { if (token === navigation) setStatus(text, tone); }
+    function say(text, tone) { if (token === navigation) csvSay(text, tone); }
     function done() {
       exporting = false;
       root.querySelectorAll(".export").forEach(updateAction);
     }
     exporting = true;
-    setStatus("");
+    csvSay("");
     root.querySelectorAll(".export").forEach(updateAction);
     app.downloadFile(fileName(model), portsCsv(model)).then(function (r) {
       done();
@@ -921,24 +924,24 @@
       var bar = root.querySelector(":scope > .bar");
       root.insertBefore(copyBox, bar ? bar.nextSibling : root.firstChild);
     }
-    setStatus("");
+    csvSay("");
     function current() { return attempt === copying && copyBox.isConnected; }
     function select() { copyBox.focus({ preventScroll: true }); copyBox.select(); }
     /* now: still inside the user's click, with the box just selected; some hosts' frames report no focus even then. */
     function fallback(now) {
       if (!current()) return;
-      if (!now && !untouched()) return setStatus("Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "plain");
+      if (!now && !untouched()) return csvSay("Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "plain");
       select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { done = false; }
-      if (done) setStatus("Copied to the clipboard.", "plain");
-      else setStatus("Press Ctrl+C (or Cmd+C) to copy.", "plain");
+      if (done) csvSay("Copied to the clipboard.", "plain");
+      else csvSay("Press Ctrl+C (or Cmd+C) to copy.", "plain");
     }
     select();
     var clipboard = navigator.clipboard, writing;
     if (!clipboard || typeof clipboard.writeText !== "function") return fallback(true);
     try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
-    writing.then(function () { if (current()) setStatus("Copied to the clipboard.", "plain"); },
+    writing.then(function () { if (current()) csvSay("Copied to the clipboard.", "plain"); },
       function () { fallback(false); });
   }
   /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user

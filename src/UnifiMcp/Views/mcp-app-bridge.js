@@ -100,6 +100,61 @@ function csv(headers, rows) {
   return "\uFEFF" + [headers].concat(Array.isArray(rows) ? rows : []).map(line).join("");
 }
 
+/* A page's one live region (region, role="status"), shown beside the control that caused its sentence rather than at the
+   end of the page, where a long page leaves it out of sight. say(text, near) writes text to the region, so a screen
+   reader reads it out once, and shows it on screen just after near: an element, a CSS selector, or a function that
+   returns an element. A selector or a function is looked up again after every change to the page, so the sentence
+   follows a control the page draws anew. While it shows there, the region is kept out of sight (still read) and the
+   copy beside the control is hidden from assistive technology: the sentence is shown once and read once. show(near)
+   does the same for what the region already holds, for a page that writes its region itself. The sentence goes back
+   to the region's own place when near is not given or finds nothing on the page, and as soon as anything else writes
+   to the region (a write of the same content keeps it beside near). say("") empties the region. */
+function statusBeside(region) {
+  var HIDDEN = ";position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+  var echo = document.createElement("span"), near = null, said = null, saved = null, watch = null;
+  echo.className = "beside";
+  echo.setAttribute("aria-hidden", "true");
+  function anchor() {
+    var node = typeof near === "function" ? near() : typeof near === "string" ? document.querySelector(near) : near;
+    return node && node.nodeType === 1 && node.isConnected && !region.contains(node) && !node.contains(region) ? node : null;
+  }
+  function drop() {
+    if (watch) watch.disconnect();
+    watch = near = said = null;
+    echo.remove();
+    if (saved !== null) region.style.cssText = saved;
+    saved = null;
+  }
+  /* What the region holds, as far as a reader or the eye can tell: its text and its tone. */
+  function held() { return region.className + "|" + region.textContent; }
+  function place() {
+    if (near === null) return;
+    var at = held() === said ? anchor() : null;
+    if (!at) return drop();
+    if (echo.previousSibling !== at) at.after(echo);
+    echo.style.marginInlineStart = /flex|grid/.test(getComputedStyle(at.parentNode).display) ? "" : ".5em";
+  }
+  function show(where) {
+    drop();
+    if (!where || !region.textContent.trim()) return;
+    near = where;
+    if (!anchor()) { near = null; return; }
+    said = held();
+    echo.replaceChildren.apply(echo, Array.prototype.map.call(region.childNodes, function (node) { return node.cloneNode(true); }));
+    echo.style.color = getComputedStyle(region).color;
+    echo.style.overflowWrap = "anywhere";
+    saved = region.style.cssText;
+    region.style.cssText = saved + HIDDEN;
+    place();
+    watch = new MutationObserver(place);
+    watch.observe(document.body, { childList: true, characterData: true, subtree: true });
+  }
+  return {
+    say: function (text, where) { region.textContent = text || ""; show(where); },
+    show: show,
+  };
+}
+
 /* Keep the first occurrence of each supplied identity. Rows without one can legitimately be identical. */
 function dedupe(rows) {
   var seen = new Set();

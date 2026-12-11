@@ -319,6 +319,17 @@
     t.check(!exportButton(t), "Export CSV is gone");
   });
 
+  S.scenario("H37b on the long log, each CSV sentence shows beside the control, in sight, and is read out once", options("many", { downloadFile: true, downloadmissing: true }), async function (t) {
+    t.tap(exportButton(t));
+    await t.until(function () { return t.text("#status") === "This host can't save files here. Copy the CSV instead." && t.button("Copy CSV"); }, "-32601's sentence");
+    C.beside(t, "This host can't save files here. Copy the CSV instead.", t.button("Copy CSV"));
+    C.clipboard(t, false);
+    C.exec(t, false);
+    t.tap(t.button("Copy CSV"));
+    await t.until(function () { return t.text("#status") === "Press Ctrl+C (or Cmd+C) to copy."; }, "both refused: the user copies");
+    C.beside(t, "Press Ctrl+C (or Cmd+C) to copy.", t.button("Copy CSV"));
+  });
+
   S.scenario("H37 with no downloads, Copy CSV puts the same bytes on the clipboard and in a selected box", options("csv"), async function (t) {
     var model = t.sample.results.csv, before = sentOut(t).length;
     t.check(!!t.button("Copy CSV") && !exportButton(t), "only Copy CSV");

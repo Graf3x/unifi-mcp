@@ -170,6 +170,33 @@
       },
       /* A box of CSV as its value reads: the browser turns CRLF, and a lone CR, into LF. */
       value: function (text) { return text.replace(/\r\n?/g, "\n"); },
+      /* Where a status sentence shows: the innermost element whose text is exactly text and whose box is bigger than the
+         1 px of a live region kept out of sight; null when none shows it. */
+      shown: function (t, text) {
+        var all = Array.prototype.filter.call(t.doc().body.querySelectorAll("*"), function (n) {
+          var r = n.getBoundingClientRect();
+          return n.textContent.trim() === text && r.width > 2 && r.height > 2;
+        });
+        return all.filter(function (n) { return !all.some(function (m) { return m !== n && n.contains(m); }); })[0] || null;
+      },
+      /* Whether text is read out once: one element holds it outside what is hidden from assistive technology. */
+      readOnce: function (t, text) {
+        var all = Array.prototype.filter.call(t.doc().body.querySelectorAll("*"), function (n) {
+          return n.textContent.trim() === text && !n.closest("[aria-hidden=true]");
+        });
+        return all.filter(function (n) { return !all.some(function (m) { return m !== n && n.contains(m); }); }).length === 1;
+      },
+      /* The sentence shows beside control (its box at most 40 px above or below the control's), inside the frame's
+         viewport, and is read out once. */
+      beside: function (t, text, control) {
+        var node = window.SelfTest.csv.shown(t, text), view = t.frame.contentWindow;
+        t.check(!!node, "the sentence shows: " + text);
+        if (!node || !control) return;
+        var r = node.getBoundingClientRect(), c = control.getBoundingClientRect();
+        t.check(r.top < c.bottom + 40 && r.bottom > c.top - 40, "beside its control: sentence at y " + Math.round(r.top) + ", control at y " + Math.round(c.top));
+        t.check(r.top >= 0 && r.bottom <= view.innerHeight, "in sight: y " + Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + view.innerHeight);
+        t.check(window.SelfTest.csv.readOnce(t, text), "read out once: " + text);
+      },
       /* Whether the box holds the focus with all its text selected. */
       selected: function (t, box) { return t.doc().activeElement === box && box.selectionStart === 0 && box.selectionEnd === box.value.length && box.value.length > 0; },
     },
