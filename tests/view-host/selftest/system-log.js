@@ -242,6 +242,24 @@
     t.equal(t.$$(".categories li").length, 3, "top three categories");
     t.check(t.doc().documentElement.scrollHeight <= 600 && t.doc().documentElement.scrollWidth <= 320, "fits the cap");
   });
+  S.scenario("H34c a filtered summary names its filters and omits whole-window chips", { sample:"eventTypes" }, function (t) {
+    t.check(t.text("header + p").includes("30 events matching event EXAMPLE_EVENT_TYPE_38, severity HIGH or VERY_HIGH, search Example message"), "filtered total names the filters");
+    t.equal(t.$$(".categories li").length, 0, "no unfiltered category totals");
+  });
+  S.scenario("H34c event types expand locally and leave room for events", { sample:"eventTypes", width:760, flags:{ serverTools:true, max600:true } }, function (t) {
+    t.tap(t.button("Show all"));
+    t.check(rows(t)[0].getBoundingClientRect().bottom <= 600, "the first event fits under the cap");
+    t.tap(t.$("summary"));
+    var eventChips = function () { return t.$$("button[data-filter=event][aria-pressed]"); };
+    t.equal(eventChips().map(function (b) { return b.dataset.value; }), [0,1,2,3,4,5,38].map(function (i) { return "EXAMPLE_EVENT_TYPE_" + i; }), "top six event types plus the pressed one");
+    t.check(chip(t, "event", "EXAMPLE_EVENT_TYPE_38").getAttribute("aria-pressed") === "true", "pressed chip retained");
+    t.check(t.text(".filters").includes("Counts for the whole window, before filters."), "count scope is visible");
+    t.tap(t.button("Show all 40 event types"));
+    t.equal(eventChips().length, 40, "all types");
+    t.tap(t.button("Show fewer event types"));
+    t.equal(eventChips().length, 7, "collapsed again");
+    t.equal(calls(t).concat(context(t), t.fromView("ui/message")), [], "only local disclosure");
+  });
   S.scenario("H34b without fullscreen the expanded card can collapse under the cap", { sample:"summary", width:320, flags:{ max600:true } }, async function (t) {
     t.tap(t.button("Show all"));
     await t.until(function () { return t.$("input"); }, "expanded list");

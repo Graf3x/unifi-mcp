@@ -80,6 +80,7 @@
   var root = document.getElementById("app"), status = document.getElementById("status");
   var context = {}, model = null, counts = null, loaded = [], generation = 0, busy = false, answered = false, expanded = false, timer;
   var fields = ["category", "event", "severity", "search"];
+  var allEventTypes = false;
 
   function el(tag, text, cls) {
     var n = document.createElement(tag);
@@ -133,6 +134,7 @@
   var highlights = el("ul", null, "highlights");
   compact.append(categories, highlights);
   var detail = el("section"), filters = el("div", null, "filters"), find = el("input");
+  var inlineFilters = el("details"); inlineFilters.append(el("summary", "Filters"));
   find.type = "search"; find.maxLength = 200;
   var label = el("label", "Find in loaded events"); label.append(find);
   var count = el("p", "", "count"), events = el("ol", "", "events");
@@ -294,12 +296,23 @@
     [["category","categories","Categories"],["event","events","Events"]].forEach(function (field) {
       var bins = rowsOf(field[1]);
       if (!bins.length) return;
+      if (!filters.childElementCount) filters.append(el("p", "Counts for the whole window, before filters.", "hint"));
       var list = group(field[2]);
-      bins.forEach(function (r) {
+      var selected = values(field[0]).map(function (v) { return v.toUpperCase(); });
+      var top = field[0] === "event" ? bins.filter(function (r, i) {
+        return i < 6 || selected.includes(r.name.toUpperCase());
+      }) : bins;
+      (allEventTypes ? bins : top).forEach(function (r) {
         var text = r.name + " · " + r.count.toLocaleString();
         if (r.aggregate || !r.name || r.name.includes(",")) list.append(el("span", text, "chip"));
         else toggleFilter(list, field[0], r.name, text);
       });
+      if (top.length < bins.length) {
+        var more = button(allEventTypes ? "Show fewer event types" : "Show all " + bins.length + " event types", "event-types", function () {
+          allEventTypes = !allEventTypes; draw();
+        });
+        more.setAttribute("aria-expanded", String(allEventTypes)); list.append(more);
+      }
     });
     var sev = group("Severity");
     (model.tokens && Array.isArray(model.tokens.severity) ? model.tokens.severity : []).forEach(function (s) {
@@ -326,12 +339,18 @@
     if (!model) return;
     var focus = document.activeElement.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
     asOf.textContent = stamp(model.to);
-    summary.textContent = model.hours + " h to " + localTime(model.to) + " · " + total() + " events · times in " + model.zone;
+    var active = fields.filter(function (key) { return values(key).length; }).map(function (key) {
+      return key + " " + values(key).join(" or ");
+    });
+    summary.textContent = model.hours + " h to " + localTime(model.to) + " · " + total() + " events" +
+      (active.length ? " matching " + active.join(", ") : "") + " · times in " + model.zone;
     var panel = open ? detail : compact, old = open ? compact : detail;
     if (!panel.isConnected) old.replaceWith(panel);
     toggle.hidden = full;
     toggle.textContent = app.canDisplay("fullscreen") ? "Open full view" : expanded ? "Show less" : "Show all";
     if (open) {
+      if (full && inlineFilters.isConnected) inlineFilters.replaceWith(filters);
+      if (!full && !inlineFilters.isConnected) { filters.replaceWith(inlineFilters); inlineFilters.append(filters); }
       drawFilters(); drawRows();
       exports.hidden = !full;
       exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));
@@ -344,7 +363,8 @@
         !counts && model.page === 0 ? "Counts for this window are unavailable." : "";
     } else {
       categories.replaceChildren();
-      rowsOf("categories").slice(0,3).forEach(function (c) { categories.append(el("li", c.name + " · " + c.count.toLocaleString(), "chip")); });
+      categories.hidden = active.length > 0;
+      if (!categories.hidden) rowsOf("categories").slice(0,3).forEach(function (c) { categories.append(el("li", c.name + " · " + c.count.toLocaleString(), "chip")); });
       var important = loaded.filter(high);
       highlights.replaceChildren();
       (important.length ? important : loaded).slice(0,3).forEach(function (e) { highlights.append(el("li", e.time + " · " + e.severity + " · " + e.message)); });
@@ -399,7 +419,8 @@
     return block ? block.text : "The answer is in the text of this reply.";
   }
   function reset() {
-    generation++; clearTimeout(timer); busy = expanded = false; model = counts = null; loaded = []; closeCopy();
+    generation++; clearTimeout(timer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; closeCopy();
+    inlineFilters.open = false;
     disable(toggle, false); find.value = ""; status.textContent = ""; root.removeAttribute("aria-busy"); app.elect(null);
   }
   app.onContext(function (c) {

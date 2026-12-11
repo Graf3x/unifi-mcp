@@ -372,6 +372,7 @@
     var original = q.limit, offset = q.page * original;
     var partial = q.until === end - 4;
     var all = partial ? exampleLog.slice(0, 7) : q.until === end ? exampleLog : Array.from({ length: q.until === end - 1 ? 120 : 1200 }, function (_, i) { return logEntry(i); });
+    if (q.until === end - 5) all.forEach(function (e, i) { e.event = "EXAMPLE_EVENT_TYPE_" + (i % 40); });
     function counts(key) {
       var bins = new Map();
       all.forEach(function (e) { bins.set(e[key], (bins.get(e[key]) || 0) + 1); });
@@ -395,7 +396,8 @@
   var logSet = { at: at, csvCells: CSV_CELLS, input: function (m) {
     return m.query.until === end - 1 ? Object.assign({}, m.query, { limit:200 }) : m.query;
   }, tools: { system_log: logPage }, results: {
-    summary: logPage(Object.assign({}, firstQuery, { limit:6 })), first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
+    summary: logPage({ hours:24, limit:6, page:0, until:end, siteId:SITE }), first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
+    eventTypes: logPage(Object.assign({}, firstQuery, { until:end - 5, event:"EXAMPLE_EVENT_TYPE_38", severity:"HIGH,VERY_HIGH" })),
     shrunk: logPage(Object.assign({}, firstQuery, { until: end - 1, limit: 200 })),
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
     partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
