@@ -207,7 +207,7 @@
     t.equal(t.$$("li.chip").map(text), ["IoT · VLAN 20 · 14"], "its chip");
     t.check(!t.$(".note"), "no note");
     t.host.sendResult("empty");
-    await t.until(function () { return t.text(".summary") === "0 clients · Subnet unknown: 1 network"; }, "the empty network");
+    await t.until(function () { return t.text(".summary") === "Clients could not be checked"; }, "the unread network: no count");
     t.equal(t.$$("li.chip").map(text), ["Lab · VLAN 40 · subnet unknown"], "its chip says why");
     t.host.sendResult("message");
     await t.until(function () { return t.text(".summary") === "No network matches 'Guest <b>'."; }, "the message");
@@ -517,6 +517,13 @@
     t.tap(t.button("Fewer networks"));
     t.equal(t.$$("button.chip").length + t.$$("span.chip").length, 9, "eight again");
     t.equal(sent(t).filter(function (m) { return m.method !== "ui/update-model-context"; }).length, 0, "no call for any of it");
+  });
+  S.scenario("A network that could not be checked says so, not 0 clients, and offers no full view", inline("unchecked"), async function (t) {
+    var summary = t.$(".summary");
+    t.equal(summary && summary.textContent, "Clients could not be checked", "in place of the count");
+    t.check(t.text("#app").indexOf("0 clients") < 0, "no count of 0 clients");
+    t.equal(t.$$(".note").map(text), ["Its details could not be read, so which clients are on it could not be checked."], "the text's sentence, as a note");
+    t.check(!t.button("Open full view") && !t.button("Show all"), "no full view of an empty table");
   });
   S.scenario("A view that holds part of the list says so", wide("capped"), async function (t) {
     await open(t, 900, 620);

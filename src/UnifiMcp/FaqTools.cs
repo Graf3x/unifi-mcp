@@ -119,11 +119,12 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             var groups = new List<NetworkGroup>();
             var rows = new List<ClientRow>();
             var unreadable = new List<string>();
+            const string notChecked = "Its details could not be read, so which clients are on it could not be checked.";
             foreach (var n in shown)
             {
                 if (n.Details is null)
                 {
-                    a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line("Its details could not be read, so which clients are on it could not be checked.").Line();
+                    a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line(notChecked).Line();
                     groups.Add(new NetworkGroup(n.Name, n.Vlan, null, false, 0));
                     continue;
                 }
@@ -144,6 +145,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             // could not show, then the subnets that could not be read.
             var notes = new List<string>();
             var screen = Screen("clients");
+            // Asked for networks none of whose details could be read: no client of them was checked, and the view says
+            // so in place of a count, in the text's words.
+            if (network is not null && shown.All(n => n.Details is null))
+                notes.Add(shown.Count == 1 ? notChecked : "Their details could not be read, so which clients are on them could not be checked.");
             // A list cut at this server's limit leaves every count a lower bound: the view says so first, and marks them.
             if (!list.Complete)
             {

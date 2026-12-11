@@ -282,7 +282,10 @@
     }).finally(function () { if (from === navigation) { sending = false; draw(); } });
   }
 
+  /* No client listed and no network in the answer whose clients could be read: nothing was checked, so no count. */
+  function unchecked() { return !rows.length && groups.length > 0 && !groups.some(function (g) { return g.known; }); }
   function countsLine() {
+    if (unchecked()) return "Clients could not be checked";
     var parts = [(partial ? "At least " : "") + plural(total, "client")];
     if (unmatched > 0 && label) parts.push(label + ": " + least(unmatched));
     var unknown = whole(model.unknownSubnets) || 0;
@@ -351,7 +354,7 @@
     var list = visible();
     shown = list.length;
     body.replaceChildren.apply(body, list.map(rowNode));
-    count.textContent = shown === rows.length && rows.length === total && !partial ? plural(total, "client")
+    count.textContent = unchecked() ? "Clients could not be checked" : shown === rows.length && rows.length === total && !partial ? plural(total, "client")
       : "Showing " + shown + " of " + plural(rows.length, "client") + (rows.length < total || partial ? " in this view; " + least(total) + " in total" : "");
     clear.hidden = !filtering() && chip === null;
     if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the table shows
@@ -572,7 +575,7 @@
     if (by) scroller.scrollTop += by;
   }
   function toggle(actions) {
-    if (full() || (!rows.length && !groups.length)) return;
+    if (full() || (!rows.length && !groups.some(function (g) { return g.known; }))) return; // an empty table is no full view
     if (!expanded && app.canDisplay("fullscreen")) {
       actions.append(action("toggle", "Open full view", function (event, b) {
         var from = navigation;

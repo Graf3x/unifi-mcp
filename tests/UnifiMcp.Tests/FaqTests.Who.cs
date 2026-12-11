@@ -124,6 +124,8 @@ public partial class FaqTests
         Assert.Equal(0, (int)named["total"]!);
         Assert.Equal(1, (int)named["unknownSubnets"]!);
         Same("""[{"name":"Main","vlan":1,"known":false,"count":0}]""", named["networks"]);
+        // ...and it says, as the text does, that its clients could not be checked: the view draws that, not "0 clients".
+        Assert.Equal(["Its details could not be read, so which clients are on it could not be checked."], Notes(named));
     }
 
     [Fact]

@@ -325,6 +325,13 @@
     m.networkTotal = 70;
     m.notes = ["This view has 12 of 70 networks, the ones with the most clients. Ask for one network to see it.", m.notes[0]];
   });
+  /* One network asked for, whose details could not be read: the server knows none of its clients. */
+  whoResults.unchecked = who(function (m) {
+    m.network = m.query.network = "Main";
+    m.clients = []; m.total = 0; m.networkTotal = 1; m.unmatched = 0; m.unmatchedLabel = ""; m.unknownSubnets = 1;
+    m.networks = [{ name: "Main", vlan: 1, known: false, count: 0 }];
+    m.notes = ["Its details could not be read, so which clients are on it could not be checked."];
+  });
   whoResults.long = who(function (m) {
     m.network = "n".repeat(64); m.query.network = "n".repeat(200);
     m.clients.forEach(function (c, i) {
