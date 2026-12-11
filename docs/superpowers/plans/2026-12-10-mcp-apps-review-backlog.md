@@ -1,0 +1,86 @@
+# MCP Apps P6: review triage and backlog
+
+Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as of 2026-12-10 on `fix/fable-p6-reviews`.
+
+## Merge bar
+
+- **Blocks a merge:** a High or Medium finding about correctness, D9, security or the result budget. In practice that means the view or the text states something wrong, hides an error or an instruction from the user, or breaks its own output.
+- **Backlog:** everything else (layout polish, accessibility naming, wording, test-coverage gaps, Lows and nits). It is fixed later in batches, not in the review loop.
+- One review and one verification per phase. A verification checks the fixes; it is not a fresh review.
+- A defect that recurs across views is fixed once, in `mcp-app-bridge.js` or a shared pattern, not per view.
+- Real-host feedback (S0 and owner check B) comes before P6e and P7.
+
+## Done
+
+- [x] **P6c #1 (High):** a formula after a tab or line break inside a CSV cell ran when the copied CSV was pasted into Excel. Fixed in a220097: every part after a run of tabs or line breaks gets the same `'` guard as the cell's start.
+- [x] **P6d:** all five of Astra's findings fixed (2b7fd6c) and confirmed by the Opus check; that check's L1 (sort button kept a stale scroll) and N1 fixed in 2f20985. The check counts as the phase's verification.
+- [x] **P6c second-round findings** (delayed refusal stealing the selection or focus, NUL): fixed and verified merge-ready by Astra at 53efbf9.
+
+## Blocks merge
+
+| # | Phase | Finding | Where | Owner |
+|---|---|---|---|---|
+| 1 | P6c #3 | The copied CSV starts with a BOM; after Text to Columns the first header is `﻿"Time"`. Keep the BOM for the download only. Update H37 and the plan's "BOM and CRLF included" for the clipboard. | `clients.html`, `system-log.html`, `device-diagnostics.html` copy paths | Opus |
+| 2 | P6c #2 | Every CSV outcome sentence is written to `#status` at the end of the document, far from the control and often off screen ("Press Ctrl+C to copy" is invisible on the long log). Show it beside the control, keeping one live region; add a self-test that the sentence is in the viewport on the long log sample. Do it once for all four CSV views. | same three views + radios | Opus |
+| 3 | P6a #4 | Model context says "6 of 400 clients" while the page says "6 of 44 in this view; 400 in total". Say "6 of the 44 clients in this view (400 on the site)", "(at least 5000 on the site)" for a cut list. Update the two pinned sentences. | `clients.html:251`, `selftest/clients.js:528,858` | Opus |
+| 4 | P6a #5 | A network whose details could not be read shows "0 clients" and an empty "Open full view". Send the text's sentence as a note, draw "Clients could not be checked", offer no full view. | `FaqTools.cs:126-127`, `clients.html:271,339,465` | Opus |
+| 5 | P6b #7 | The text says "in the last 24 h" for a pinned, older window (`until`). Write "in the 24 h to <time> (console time)"; assert it in `Log_until_pins_the_window_across_pages`. | `DiagnosticTools.cs:67` | Astra |
+| 6 | P6b #3 | The view shows the user the note written for the model ("The user can load older events there…"). Keep it as `Narrowing` only; give `Message` a user-voiced sentence or null. Pin both in `Log_view_stays_under_budget`. | `LogViewModel.cs:31-36`, `system-log.html:252` | Astra |
+| 7 | P6b #5, #4 | The inline summary hides active filters and sets window-wide counts beside a filtered total; caption the full view's count groups. "Show all" in a host without full screen shows no events (the chips fill the 600 px cap). Collapse event chips to the top 6–8 plus pressed ones, behind a local "Show all N event types". | `system-log.html:196-219, 233, 246-256` | Astra |
+| 8 | P6b #6, #1 | No loading message (only dashed borders), no `aria-busy`, and a failed filter call's error appears off screen. Show "Loading…" and errors beside the control used. The inline card is clipped at 320 px with real data, against D12: add `minmax(0,1fr)` / `min-width:0`, give the summary sample a server-shaped time and a long message. | `system-log.html:46, 56, 61, 70, 250, 279-294`; `samples.js:337` | Astra |
+
+After the fixes: one Fable verification over all eight, including a real paste into a spreadsheet for #1.
+
+## Backlog
+
+### Shared (fix once, in the bridge or a shared pattern)
+
+- [ ] Focus goes under a sticky header when tabbing up (P6a #1): `scroll-padding-top` of the header's height on whatever scrolls. Applies to every table view.
+- [ ] Focus lost on "Open full view" (P6a #7): focus the filter box or `h1` after moving to full screen. Clients and client path.
+- [ ] Focus ring cut at a scrolling box's left edge (P6a #8): `.tablebox { padding:0 4px; margin:0 -4px; }`.
+- [ ] "Sent to Claude." is out of sight on a scrolling document (P6a #6): show the confirmation beside the row's actions too.
+- [ ] Decoration read out in accessible names (P6a #9): `content:"▸ " / ""`, `content:attr(data-label) / ""`.
+- [ ] The copy command is skipped when the frame misreports focus and `navigator.clipboard` exists (P6c #4; Astra verify2's Low is the same root cause). Try `execCommand("copy")` first, synchronously in the click. **Check in owner check B** whether real Claude needs it.
+- [ ] Copy and download feedback wording (P6c #5): touch-specific instruction, "Click in the box, press Ctrl+A…", "Waiting for the host to save the file…" while a download is pending, focus back on the button after a successful copy.
+
+### P6a, who is on the network
+
+- [ ] #2 Phone-sized full screen shows less than one client: below 560 px let the page scroll and stop pinning the sort row. Rewrite the four self-test scenarios that pin the old behaviour.
+- [ ] #3 The wide table breaks IP, MAC and type mid-value below about 900 px: `nowrap`, tabular numbers, content-sized columns, raise the six-column breakpoint to about 760 px; self-test at 600 and 760 px.
+- [ ] #10 Narrow layout: a "Sort by" lead-in; Trace path and Diagnose inherit bold weight.
+- [ ] #11 Wording: "18 clients" on chips; "Show 4 more networks"; the count line's three forms; "the text of this reply" in `ClientsViewModel.cs:67`; Wired / Wi-Fi tokens instead of console types; "Trace path" vs "Trace its path".
+- [ ] #12 Filter: an empty-result row; type and network not searched; bare hex matched only from four characters.
+- [ ] #13 `viaMac` and `subnets` are sent but never drawn: draw them or drop them from the view's copy.
+- [ ] #14 Self-test gaps: 18 of 56 accessibility/wording mutations survive. Assert accessible names, add refused and unanswered full-screen requests, one 320 px scenario without touch.
+- [ ] #15 Records: add the deviations to the P6a plan section; fold the CHANGELOG bullets.
+
+### P6b, system log
+
+- [ ] #2 The full view scrolls sideways below about 424 px: `input { width:100%; max-width:25rem }`.
+- [ ] #8 Self-test pins the protocol but little of what the user sees (27 of 30 page mutations survive, including U4 "other" as a filter and U15 "Open full view" inside full view). Add a realistic sample, empty / no-counts / `isError` samples, width checks, touch check, first-row-in-view, focus checks, loading and error states, lifecycle screens.
+- [ ] #9 The count live region repeats itself; write only on change, debounce Find.
+- [ ] #10 "Load older" stays as a dead button at the end of the list.
+- [ ] #11 Focus after × goes to Find; consider focusing the first new row after "Load older".
+- [ ] #12 Filter groups lack `role="group"` and labels; "×" is read as "times"; inline lists have no caption.
+- [ ] #13 A filter change clears the Find text silently: keep it or pin the decision.
+- [ ] #14 The summary mixes the viewer's and the console's time zones.
+- [ ] #15 `until` description says "Omit for now".
+- [ ] #16 CHANGELOG entry reads as a fix log; mention the 200-character refusal.
+- [ ] #17 README wording ("Claude can pass…", the dev section's `?view=`).
+- [ ] #18 Nits: "Loaded 50 of 1,200", unformatted 1000, "match your search" vs the `search` filter, "Event types" heading, host error wording, answers starting past page 1, extend `ViewTokens.Log` with real event names after owner check B, stale pinned window, sticky Find, unused `at`.
+
+### P6c, CSV export
+
+- [ ] #6 Docs: a guarded cell shows a leading `'`; Excel may reformat date- or number-like strings; `;` locales and Data > From Text/CSV. D7 should promise "never evaluates a cell" and "numbers stay numbers", not that every cell shows as drawn.
+- [ ] #7 Tests: 21 of 49 mutations survive. Add a real-input Copy CSV check with `writeText` refused; hostile samples with an ignorable character before a formula and a formula on a later line; per-range `IGNORABLE` cases.
+- [ ] #8 Split the CHANGELOG entry; say the file name's time is UTC; update the plan's D7 to match the spec.
+
+## Gates before P6e and P7
+
+- [ ] **S0:** the `ui/initialize` exchange from a real Claude host (devtools).
+- [ ] **Owner check B** on a prerelease: clipboard behaviour (P6c #4), real event names (P6b #18), real data shapes.
+
+## At merge time
+
+- Merging the P4i icon branch conflicts in `ViewTests.cs` and `CHANGELOG.md`.
+- Regenerate `deploy/SHA256SUMS` afterwards (see CONTRIBUTING).
