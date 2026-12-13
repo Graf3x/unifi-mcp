@@ -48,7 +48,7 @@ New backlog from that verification:
 - [x] "Sent to Claude." is out of sight on a scrolling document (P6a #6): show the confirmation beside the row's actions too. *With `statusBeside`, refusals and timeouts included, in clients, radios, client path and device diagnostics (which had no confirmation at all). The system log sends no message.*
 - [x] Decoration read out in accessible names (P6a #9): `content:"▸ " / ""`, `content:attr(data-label) / ""`. *Clients and radios, with the plain `content` first for browsers without the form. The narrow radios table dropped its Width and Flags headers; they stay for screen readers now. No other view draws text that way.*
 - [ ] The copy command is skipped when the frame misreports focus and `navigator.clipboard` exists (P6c #4; Astra verify2's Low is the same root cause). Try `execCommand("copy")` first, synchronously in the click. **Check in owner check B** whether real Claude needs it.
-- [ ] Copy and download feedback wording (P6c #5): touch-specific instruction, "Click in the box, press Ctrl+A…", "Waiting for the host to save the file…" while a download is pending, focus back on the button after a successful copy.
+- [x] Copy and download feedback wording (P6c #5): touch-specific instruction, "Click in the box, press Ctrl+A…", "Waiting for the host to save the file…" while a download is pending, focus back on the button after a successful copy. *All four CSV views; the copy steps are the bridge's `copyHint`. A laptop with a touch screen (the host says it can hover) keeps the keyboard's words.*
 
 ### P6a, who is on the network
 

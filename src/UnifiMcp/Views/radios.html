@@ -457,7 +457,7 @@
     function say(t) { if (from === navigation) csvSay(t); }
     function done() { exporting = false; draw(); }
     exporting = true;
-    csvSay("");
+    csvSay("Waiting for the host to save the file…");
     draw();
     app.downloadFile(fileName(), csvText()).then(function (r) {
       say(r.ok ? "Download started." : "The download didn't finish.");
@@ -485,23 +485,29 @@
     csvSay("");
     function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
     function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    /* Copied: the keyboard goes back to the control that was pressed, when the box still has it (held). */
+    function succeeded(held) {
+      if (held) root.querySelector('button[data-key="export"]').focus({ preventScroll:true });
+      csvSay("Copied to the clipboard.");
+    }
     /* now: still inside the user's click, with the box just selected; some hosts' frames report no focus even then. */
     function fallback(now) {
       if (!current()) return;
       if (!now && !untouched()) {
-        csvSay("Select the CSV in the box, then press Ctrl+C (or Cmd+C).");
+        csvSay(copyHint(app.context(), false));
         return;
       }
       select();
       var done = false;
       try { done = document.execCommand("copy"); } catch (e) { done = false; }
-      csvSay(done ? "Copied to the clipboard." : "Press Ctrl+C (or Cmd+C) to copy.");
+      if (done) succeeded(true);
+      else csvSay(copyHint(app.context(), true));
     }
     select();
     var clipboard = navigator.clipboard, writing;
     if (!clipboard || typeof clipboard.writeText !== "function") return fallback(true);
     try { writing = Promise.resolve(clipboard.writeText(t)); } catch (e) { writing = Promise.reject(e); }
-    writing.then(function () { if (current()) csvSay("Copied to the clipboard."); },
+    writing.then(function () { if (current()) succeeded(untouched()); },
       function () { fallback(false); });
   }
   /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user

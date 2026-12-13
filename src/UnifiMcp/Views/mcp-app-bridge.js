@@ -157,6 +157,17 @@ function statusBeside(region) {
   };
 }
 
+/* What the user does to copy the text in a page's box themselves (D7), where the page could not. selected: all of it is
+   still selected. For a finger, on a device the host says is touched and cannot hover (its context's
+   deviceCapabilities) or whose main pointer is coarse, there is no Ctrl key to speak of; a laptop that also has a touch
+   screen keeps the keyboard's words. */
+function copyHint(context, selected) {
+  var can = context && context.deviceCapabilities;
+  var finger = !!can && can.touch === true && can.hover !== true || window.matchMedia("(pointer: coarse)").matches;
+  return finger ? selected ? "Touch and hold the selected text, then choose Copy." : "Touch and hold the text in the box, choose Select all, then Copy."
+    : selected ? "Press Ctrl+C (or Cmd+C) to copy." : "Click in the box, press Ctrl+A, then Ctrl+C (Cmd on a Mac).";
+}
+
 /* Where a sentence about a question to Claude goes (statusBeside's near): after the last of the buttons that stand
    together with the one of this key, found again after each redraw of root. */
 function besideKey(root, key) {

@@ -390,7 +390,7 @@
     var area = t.$("textarea.copy");
     t.check(!!area && !area.hidden && area.readOnly, "a read-only box shows the CSV");
     t.equal(area.value, C.value(expected), "the box holds the same text, as a box's value reads it");
-    t.check(C.selected(t, area), "the box has the focus, with all of it selected");
+    C.returned(t);
     t.equal(sentOut(t).length, before, "nothing went out");
     C.clipboard(t, false);
     var commands = C.exec(t, false);
@@ -421,6 +421,8 @@
     t.equal(shown.map(function (c) { return c[4]; }), [0, 0, 2, 4, 5].map(function (i) { return "Example message " + i; }), "the list shows both pages");
   });
 
+  S.scenario("H36 while the host has not answered a download, the page says what it waits for", options("csv", { downloadFile: true, downloadnever: true }), C.waits);
+  S.scenario("H37 the copy left to the user is explained for a keyboard or a finger", options("csv"), C.byHand);
   S.scenario("H37 with no clipboard, the click copies at once, even where the host's frame reports no focus", options("csv"), async function (t) {
     C.clipboard(t, null);
     var commands = C.exec(t, true), doc = t.doc();
@@ -430,6 +432,7 @@
       await t.until(function () { return t.text("#status") !== ""; }, "the answer");
       t.equal(commands, ["copy"], "the copy command, once");
       t.equal(t.text("#status"), "Copied to the clipboard.", "the user is told it is copied");
+      C.returned(t);
     } finally { delete doc.hasFocus; }
   });
 
@@ -443,7 +446,7 @@
     await t.until(function () { return t.text("#status") !== ""; }, "the refusal");
     t.equal(commands, [], "the copy command would copy only the user's four characters: not run");
     t.equal([area.selectionStart, area.selectionEnd], [0, 4], "the user's selection stays as they left it");
-    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.equal(t.text("#status"), C.KEYS_ALL, "the user is told to copy it themselves");
     t.tap(t.button("Copy CSV"));
     await t.until(function () { return held.written.length === 2 && C.selected(t, t.$("textarea.copy")); }, "a second copy, all selected");
     var doc = t.doc();
@@ -452,7 +455,7 @@
       held.reject(1);
       await t.until(function () { return t.text("#status") !== ""; }, "the second refusal");
       t.equal(commands, [], "with the keyboard in the host, no copy command");
-      t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "and the user is told to copy it themselves");
+      t.equal(t.text("#status"), C.KEYS_ALL, "and the user is told to copy it themselves");
     } finally { delete doc.hasFocus; }
   });
 
@@ -484,7 +487,7 @@
     await t.until(function () { return t.text("#status") !== ""; }, "the current copy's refusal");
     t.equal(commands, [], "the copy command would copy the user's own selection: not run");
     t.check(t.doc().activeElement === find, "the find box keeps the focus");
-    t.equal(t.text("#status"), "Select the CSV in the box, then press Ctrl+C (or Cmd+C).", "the user is told to copy it themselves");
+    t.equal(t.text("#status"), C.KEYS_ALL, "the user is told to copy it themselves");
   });
 
   S.real("H36 a real click on Export CSV hands the host the file", options("csv", { downloadFile: true }), "click Export CSV", async function (t) {

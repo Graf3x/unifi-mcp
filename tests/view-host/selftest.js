@@ -239,6 +239,55 @@
         t.check(r.top >= 0 && r.bottom <= view.innerHeight + 0.5, "in sight: y " + Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + view.innerHeight);
         t.check(window.SelfTest.csv.readOnce(t, text), "read out once: " + text);
       },
+      KEYS: "Press Ctrl+C (or Cmd+C) to copy.", KEYS_ALL: "Click in the box, press Ctrl+A, then Ctrl+C (Cmd on a Mac).",
+      FINGER: "Touch and hold the selected text, then choose Copy.", FINGER_ALL: "Touch and hold the text in the box, choose Select all, then Copy.",
+      /* While the host has not answered a download, the sentence beside the control says what the page waits for. The
+         scenario's host never answers (downloadnever): the answer is sent here. */
+      waits: async function (t) {
+        var C = window.SelfTest.csv;
+        t.tap(t.button("Export CSV"));
+        await t.until(function () { return C.downloads(t).length === 1; }, "the request");
+        await t.sleep(60);
+        t.equal(t.text("#status"), "Waiting for the host to save the file\u2026", "what the page waits for");
+        C.beside(t, "Waiting for the host to save the file\u2026", t.button("Export CSV"));
+        t.host.send({ jsonrpc: "2.0", id: C.downloads(t)[0].id, result: {} });
+        await t.until(function () { return t.text("#status") === "Download started."; }, "the answer's sentence in its place");
+      },
+      /* Where the copy is left to the user, the sentence fits what they have: a finger (the host's word, on a device that
+         cannot hover) has no Ctrl key; a laptop that can also be touched does. */
+      byHand: async function (t) {
+        var C = window.SelfTest.csv;
+        async function says(sentence, what) {
+          t.tap(t.button("Copy CSV"));
+          await t.until(function () { return t.text("#status") !== ""; }, what);
+          t.equal(t.text("#status"), sentence, what);
+          C.beside(t, sentence, t.button("Copy CSV"));
+        }
+        C.clipboard(t, null);
+        C.exec(t, false);
+        await says(C.KEYS, "a mouse and a keyboard, the text selected");
+        t.host.contextChanged({ deviceCapabilities: { touch: true, hover: false } });
+        await t.until(function () { return t.doc().documentElement.dataset.touch === "1"; }, "a phone");
+        await says(C.FINGER, "a finger, the text selected");
+        var held = C.heldClipboard(t);
+        t.tap(t.button("Copy CSV"));
+        await t.until(function () { return held.written.length === 1; }, "the clipboard asked");
+        t.button("Copy CSV").focus();
+        held.reject(0);
+        await t.until(function () { return t.text("#status") !== ""; }, "the refusal");
+        t.equal(t.text("#status"), C.FINGER_ALL, "a finger, the text no longer selected");
+        t.host.contextChanged({ deviceCapabilities: { touch: true, hover: true } });
+        await t.sleep(60);
+        C.clipboard(t, null);
+        await says(C.KEYS, "a laptop with a touch screen");
+      },
+      /* After a copy that worked the keyboard is back on the control, with the box still open under it, unless the user
+         had put it elsewhere by then. */
+      returned: function (t) {
+        var area = t.$("textarea.copy");
+        t.check(t.doc().activeElement === t.button("Copy CSV"), "the focus is back on Copy CSV");
+        t.check(!!area && !area.hidden && area.value.length > 0, "the box stays open");
+      },
       /* Whether the box holds the focus with all its text selected. */
       selected: function (t, box) { return t.doc().activeElement === box && box.selectionStart === 0 && box.selectionEnd === box.value.length && box.value.length > 0; },
     },

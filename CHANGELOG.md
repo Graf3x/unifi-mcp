@@ -82,6 +82,8 @@ follow [Semantic Versioning](https://semver.org/).
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.
 - Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
+- A CSV export says it is waiting for the host to save the file. After "Copy CSV" the focus is back on the button, and
+  where the user must copy from the box themselves, the steps fit a keyboard or a finger.
 - A pinned `system_log` answer gives the window's end in console time.
 - When the system log loads a shorter page, the note for Claude appears only in the text answer.
 - The system log names active filters beside the matching total and labels whole-window counts. Event types expand

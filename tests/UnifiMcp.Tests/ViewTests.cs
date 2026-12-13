@@ -579,10 +579,16 @@ public class ViewTests
         {
             "\"Download started.\"", "\"The download didn't finish.\"",
             "\"The download couldn't be confirmed. If a save dialog is open, finish or close it.\"",
-            "\"Press Ctrl+C (or Cmd+C) to copy.\"",
-            "\"Select the CSV in the box, then press Ctrl+C (or Cmd+C).\"", "navigator.clipboard", "document.execCommand(\"copy\")", ".released.then(",
+            "\"Waiting for the host to save the file…\"", "copyHint(app.context(), true)", "copyHint(app.context(), false)", "navigator.clipboard", "document.execCommand(\"copy\")", ".released.then(",
         })
             Assert.Contains(said, text);
+        // How the user copies the box themselves is said once, in the bridge.
+        foreach (var said in new[]
+        {
+            "\"Press Ctrl+C (or Cmd+C) to copy.\"", "\"Click in the box, press Ctrl+A, then Ctrl+C (Cmd on a Mac).\"",
+            "\"Touch and hold the selected text, then choose Copy.\"", "\"Touch and hold the text in the box, choose Select all, then Copy.\"",
+        })
+            Assert.Contains(said, ViewResources.Embedded(ViewResources.BridgeName));
         Assert.DoesNotContain("Export CSV", ViewResources.Embedded("views/client-path.html"));
         Assert.DoesNotContain("downloadFile", ViewResources.Embedded("views/client-path.html"));
     }
