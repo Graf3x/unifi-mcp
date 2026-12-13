@@ -1058,6 +1058,22 @@
 
   // A sentence about the port that was selected does not stay beside another port's panel. Without the port button's
   // setStatus("") the refusal still shows after port 2 is picked.
+  /* Full screen with no height stated the document scrolls, and the live region is at its far end. */
+  S.scenario("what became of a question shows beside the port's actions, in sight, and is read out once", { sample: "core", width: 394, flags: ALL }, async function (t) {
+    t.frame.style.height = "400px";
+    t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 394 } });
+    await t.until(function () { return t.$$(".port.row").length === t.sample.results.core.device.ports.length; }, "every port");
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return said(t) === "Sent to Claude."; }, "the confirmation");
+    S.csv.beside(t, "Sent to Claude.", t.button("Ask Claude why"));
+    t.flags.nomessage = true;
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return said(t) === "Claude did not take the message."; }, "the refusal");
+    S.csv.beside(t, "Claude did not take the message.", t.button("Ask Claude why"));
+    t.tap(t.port(5));
+    t.check(said(t) === "" && !t.$(".beside"), "nothing stays beside another port");
+  });
+
   S.scenario("picking another port clears the status line", { sample: "hostile", flags: caps({ nomessage: true }) }, function (t) {
     t.tap(t.button("Ask Claude why"));
     return t.until(function () { return said(t) !== ""; }, "the status line").then(function () {
@@ -1178,7 +1194,7 @@
       return t.until(function () { return t.fromView("ui/message").length === 1; }, "the 8,000-character message");
     }).then(function () {
       t.equal(t.fromView("ui/message")[0].params.content[0].text.length, 8000, "its length");
-      t.equal(said(t), "", "no status");
+      t.equal(said(t), "Sent to Claude.", "the confirmation, and no refusal");
     });
   });
 

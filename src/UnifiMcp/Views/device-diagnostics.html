@@ -774,18 +774,22 @@
   /* Asks Claude, from a button's click. A timeout is not a refusal: Claude may be waiting for the user's consent. A
      refusal before anything went out (no gesture, unsupported, too long) is not Claude's. The answer may come after the
      user moved on: its sentence shows only while the screen and the port it was asked from are still the current ones,
-     and a host that turns out not to take messages (-32601) loses the asking buttons on whatever panel shows now. */
+     and a host that turns out not to take messages (-32601) loses the asking buttons on whatever panel shows now. It
+     shows beside those buttons, where there are some; the status line stays the one live region. */
   function say(text) {
     var token = navigation, port = state.selectedPort;
     function current() { return token === navigation && state.selectedPort === port; }
+    function tell(text, tone) { setStatus(text, tone); beside.show(".panel > .buttons > button:last-of-type"); }
     setStatus("");
     app.sendMessage(text).then(function (result) {
-      if (result && result.isError && current()) setStatus("Claude did not take the message.");
+      if (!current()) return;
+      if (result && result.isError) tell("Claude did not take the message.");
+      else tell("Sent to Claude.", "plain");
     }, function (error) {
       if (!app.canMessage() && redrawPanel) redrawPanel();
       if (!current()) return;
       var code = error && error.code;
-      setStatus(code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat."
+      tell(code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat."
         : typeof code === "number" ? "Claude did not take the message." : "Nothing was sent to Claude.");
     });
   }

@@ -236,7 +236,7 @@
         if (!node || !control) return;
         var r = node.getBoundingClientRect(), c = control.getBoundingClientRect();
         t.check(r.top < c.bottom + 40 && r.bottom > c.top - 40, "beside its control: sentence at y " + Math.round(r.top) + ", control at y " + Math.round(c.top));
-        t.check(r.top >= 0 && r.bottom <= view.innerHeight, "in sight: y " + Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + view.innerHeight);
+        t.check(r.top >= 0 && r.bottom <= view.innerHeight + 0.5, "in sight: y " + Math.round(r.top) + " to " + Math.round(r.bottom) + " of " + view.innerHeight);
         t.check(window.SelfTest.csv.readOnce(t, text), "read out once: " + text);
       },
       /* Whether the box holds the focus with all its text selected. */

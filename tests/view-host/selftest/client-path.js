@@ -95,6 +95,16 @@
     t.tap(t.button("Ask Claude why"));
     await t.until(function () { return t.fromView("ui/message").length === 2 && t.text("#status").includes("Sent"); }, "confirmed retry");
   });
+  S.scenario("What became of a question shows beside Ask Claude why, and is read out once", options("long-path", true), async function (t) {
+    t.frame.style.height = "400px";
+    t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: 320 } });
+    await t.until(function () { return t.doc().documentElement.dataset.fill === undefined; }, "no height stated");
+    t.button("Ask Claude why").scrollIntoView({ block: "end" });
+    t.tap(t.button("Ask Claude why"));
+    await t.until(function () { return t.text("#status") === "Sent to Claude."; }, "the confirmation");
+    await t.sleep(60);
+    S.csv.beside(t, "Sent to Claude.", t.button("Ask Claude why"));
+  });
   S.scenario("H26 identifiable hostile data uses only trusted tokens and ids", options("hostile-id", true), async function (t) {
     t.tap(t.button("Ask Claude why"));
     t.tap(t.button("Show port 7"));

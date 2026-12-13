@@ -78,6 +78,8 @@ follow [Semantic Versioning](https://semver.org/).
 - In the client and radio tables, moving the focus up with Shift+Tab no longer leaves a control under the header that
   stays over the rows, and a focus ring is whole at the table's left edge.
 - "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
+- What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
+  diagnostics view now says "Sent to Claude." too.
 - A pinned `system_log` answer gives the window's end in console time.
 - When the system log loads a shorter page, the note for Claude appears only in the text answer.
 - The system log names active filters beside the matching total and labels whole-window counts. Event types expand

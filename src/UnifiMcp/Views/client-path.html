@@ -86,6 +86,7 @@
   var root = document.getElementById("app"), notice = document.getElementById("notice"), status = document.getElementById("status");
   var model = null, context = {}, older = false, expanded = false, selected = -1, detail = null, detailAt = null;
   var navigation = 0, waiting = null, sending = false, answered = false;
+  var beside = statusBeside(status); // what became of a question shows beside its button; #status stays the live region
   var wideViewport = matchMedia("(min-width:720px)");
   wideViewport.addEventListener("change", draw);
 
@@ -164,7 +165,7 @@
       ? "the link from " + h.mac + " to " + next.mac : "the flagged uplink";
     var b = action("ask", "Ask Claude why", function () {
       if (sending) return;
-      var from = navigation;
+      var from = navigation, near = besideKey(root, "ask");
       var flags = link.flags.map(function (f) { return token(f, model.tokens && model.tokens.flag); });
       var duplex = token(link.duplex, model.tokens && model.tokens.duplex);
       var observations = [];
@@ -177,9 +178,9 @@
         (observations.length ? " The console reports " + observations.join(", ") + "." : "");
       sending = true; pending(b, true);
       app.sendMessage(message).then(function () {
-        if (from === navigation) status.textContent = "Sent to Claude.";
+        if (from === navigation) beside.say("Sent to Claude.", near);
       }, function (e) {
-        if (from === navigation) status.textContent = e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.";
+        if (from === navigation) beside.say(e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.", near);
       }).finally(function () { if (from === navigation) { sending = false; draw(); } });
     });
     pending(b, sending);

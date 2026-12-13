@@ -157,6 +157,15 @@ function statusBeside(region) {
   };
 }
 
+/* Where a sentence about a question to Claude goes (statusBeside's near): after the last of the buttons that stand
+   together with the one of this key, found again after each redraw of root. */
+function besideKey(root, key) {
+  return function () {
+    var button = Array.from(root.querySelectorAll("button")).find(function (b) { return b.dataset.key === key; });
+    return button ? button.parentNode.querySelector(":scope > button:last-of-type") : null;
+  };
+}
+
 /* Keeps the focus out from under a table's sticky header. A browser that scrolls a focused control into sight (Shift+Tab
    up the rows) stops it at the top edge of what scrolls, where the header lies over it, so both things that may scroll,
    the tables' own box and the document, are padded there by the tallest header's height. The page calls the function

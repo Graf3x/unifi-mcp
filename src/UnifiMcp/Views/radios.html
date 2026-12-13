@@ -156,7 +156,8 @@
      is waiting for the host's answer, late or not, so no other may start (the bridge holds the same lock). copied: the
      text the copy box holds, and copying: the copy whose clipboard answer still counts (copy). */
   var exporting = false, copied = null, copying = 0;
-  /* A CSV sentence shows beside the CSV control, not at the end of the page; #status stays the one live region. */
+  /* A sentence about the CSV or a question to Claude shows beside its control, not at the end of the page; #status stays
+     the one live region. */
   var beside = statusBeside(status);
   function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
 
@@ -258,12 +259,12 @@
   }
   function send(message, b) {
     if (sending) return;
-    var from = navigation;
+    var from = navigation, near = besideKey(root, b.dataset.key);
     sending = true; pending(b, true);
     app.sendMessage(message).then(function () {
-      if (from === navigation) status.textContent = "Sent to Claude.";
+      if (from === navigation) beside.say("Sent to Claude.", near);
     }, function (e) {
-      if (from === navigation) status.textContent = e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.";
+      if (from === navigation) beside.say(e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.", near);
     }).finally(function () { if (from === navigation) { sending = false; draw(); } });
   }
 

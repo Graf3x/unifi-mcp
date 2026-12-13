@@ -335,6 +335,24 @@
     await t.until(function () { return t.text("#status") === "Claude could not take the message."; }, "the refusal");
     t.check(apButton(t, "Kitchen AP").getAttribute("aria-disabled") !== "true", "unlocked again");
   });
+  /* Full screen with no height stated the document scrolls, and the live region is at its far end. */
+  [900, 394].forEach(function (width) {
+    S.scenario("What became of a question shows beside the AP asked about, in sight, and is read out once: " + width + " px", wide("mesh"), async function (t) {
+      t.frame.style.height = "400px";
+      t.frame.style.width = width + "px";
+      t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: width } });
+      await t.until(function () { return t.$("table"); }, "the radios");
+      await ask(t, "Hall AP", 1);
+      await t.sleep(60);
+      S.csv.beside(t, "Sent to Claude.", apButton(t, "Hall AP"));
+      t.flags.nomessage = true;
+      t.tap(apButton(t, "Kitchen AP"));
+      await t.until(function () { return t.text("#status") === "Claude could not take the message."; }, "the refusal");
+      await t.sleep(60);
+      S.csv.beside(t, "Claude could not take the message.", apButton(t, "Kitchen AP"));
+      t.check(fits(t, width), "nothing scrolls sideways");
+    });
+  });
   S.scenario("A confirmation that comes after a new answer is not shown on it", wide("mesh", { messagenever: true }), async function (t) {
     await open(t, 900, 620);
     t.tap(t.button("Clients"));
