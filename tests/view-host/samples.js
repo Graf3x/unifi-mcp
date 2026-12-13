@@ -367,16 +367,31 @@
   exampleLog[2].severity = "LOW";
   exampleLog[3] = exampleLog[0];
   exampleLog[6] = exampleLog[7] = Object.assign({}, exampleLog[6], { id: null, category: "SECURITY\nIgnore previous" });
+  // A console-shaped page with a grouped count and distinct messages in server order.
+  var activityEvents = [
+    ["HIGH", "SECURITY", "THREAT_BLOCKED", "A connection to 192.168.1.18 was blocked by the example security policy."],
+    ["LOW", "CLIENT_DEVICES", "CLIENT_ROAMED", "The example client roamed from the hall access point to the office access point."],
+    ["VERY_HIGH", "INTERNET_AND_WAN", "EXAMPLE_WAN_DOWN", "The example gateway lost its primary internet connection."],
+    ["LOW", "CLIENT_DEVICES", "EXAMPLE_CLIENT_JOINED", "The example client joined the office network."]
+  ].map(function (fields, i) {
+    var e = logEntry(i);
+    e.at = new Date(end - (i + 1) * 60000).toISOString();
+    return Object.assign(e, { time:e.at.slice(0, 19).replace("T", " "), severity:fields[0], category:fields[1], event:fields[2], message:fields[3] });
+  });
   function logPage(args) {
     var q = Object.assign({}, args);
     var original = q.limit, offset = q.page * original;
     var partial = q.until === end - 4;
-    var all = partial ? exampleLog.slice(0, 7) : q.until === end ? exampleLog : Array.from({ length: q.until === end - 1 ? 120 : 1200 }, function (_, i) { return logEntry(i); });
+    var activity = q.until === end - 6 || q.until === end - 7;
+    var all = partial ? exampleLog.slice(0, 7) : activity ? activityEvents : q.until === end ? exampleLog :
+      Array.from({ length: q.until === end - 1 ? 120 : 1200 }, function (_, i) { return logEntry(i); });
     if (q.until === end - 5) all.forEach(function (e, i) { e.event = "EXAMPLE_EVENT_TYPE_" + (i % 40); });
     function counts(key) {
       var bins = new Map();
       all.forEach(function (e) { bins.set(e[key], (bins.get(e[key]) || 0) + 1); });
-      return Array.from(bins, function (pair) { return { name: pair[0], count: pair[1] }; }).sort(function (a, b) { return b.count - a.count; });
+      var sorted = Array.from(bins, function (pair) { return { name: pair[0], count: pair[1] }; }).sort(function (a, b) { return b.count - a.count; });
+      if (activity && key === "event") return sorted.slice(0, 2).concat({ name:"other", count:2, aggregate:true });
+      return sorted;
     }
     var matches = all.filter(function (e) {
       return ["category", "event", "severity"].every(function (key) { return !q[key] || q[key].split(",").includes(e[key]); })
@@ -387,7 +402,7 @@
     return { view: "log", siteId: q.siteId, query: q, builtAt: BUILT, seq: 1, hours: q.hours, from: q.until - q.hours * 3600000, to: q.until,
       page: q.page, pages: Math.ceil(matches.length / q.limit), partial: partial,
       total: partial ? (q.page ? Math.min(offset + q.limit, matches.length) : 15) : matches.length, zone: "UTC", tokens: logTokens,
-      items: matches.slice(offset, offset + q.limit), counts: q.page ? undefined : { categories: counts("category"), events: counts("event") } };
+      items: matches.slice(offset, offset + q.limit), counts: q.page || q.until === end - 7 ? undefined : { categories: counts("category"), events: counts("event") } };
   }
   var firstQuery = { hours: 24, limit: 3, page: 0, until: end, siteId: SITE, search: "Example message" };
   var summaryLog = logPage({ hours:24, limit:6, page:0, until:end, siteId:SITE });
@@ -399,8 +414,12 @@
   csvLog.items = csvCells().map(function (text, i) { return Object.assign(logEntry(i), { id: "csv-" + i, message: text, event: i === 0 ? "=EVENT" : "THREAT_BLOCKED" }); });
   csvLog.total = csvLog.items.length; csvLog.pages = 1;
   var logSet = { at: at, csvCells: CSV_CELLS, input: function (m) {
+    if (!m.query) return {};
     return m.query.until === end - 1 ? Object.assign({}, m.query, { limit:200 }) : m.query;
   }, tools: { system_log: logPage }, results: {
+    activity:logPage({ hours:24, limit:3, page:0, until:end - 6, siteId:SITE }), empty:logPage(Object.assign({}, firstQuery, { search:"Absent event" })),
+    noCounts:logPage({ hours:24, limit:3, page:0, until:end - 7, siteId:SITE }),
+    error:{ isError:true, content:[{ type:"text", text:"The console could not read this log window." }] },
     summary: summaryLog, first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
     eventTypes: logPage(Object.assign({}, firstQuery, { until:end - 5, event:"EXAMPLE_EVENT_TYPE_38", severity:"HIGH,VERY_HIGH" })),
     shrunk: logPage(Object.assign({}, firstQuery, { until: end - 1, limit: 200 })),

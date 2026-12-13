@@ -396,6 +396,65 @@
       t.check(!t.text("#status") && !t.$(".beside"), "success clears feedback");
     });
   });
+  S.scenario("A populated log draws console times, severity and whole-window counts", options("activity"), function (t) {
+    var model = t.sample.results.activity;
+    t.equal(rows(t).map(function (li) {
+      return Array.from(li.querySelectorAll(".meta span"), function (n) { return n.textContent; }).concat(li.querySelector("p").textContent);
+    }), model.items.map(function (e) { return [e.time, e.severity, e.category, e.event, e.message]; }), "five visible fields in server order");
+    t.equal(t.$$(".badge.alert").map(function (n) { return n.textContent; }), ["HIGH","VERY_HIGH"], "both high severities stand out");
+    t.check(t.$$(".chip").some(function (n) { return n.tagName === "SPAN" && n.textContent === "other · 2"; }) &&
+      !chip(t, "event", "other"), "the aggregate is a count, never a filter");
+    t.check(!t.$("button[data-key=toggle]").getClientRects().length, "full view hides Open full view");
+  });
+  S.scenario("Empty log and missing counts give different answers", options("empty"), async function (t) {
+    t.equal(t.text(".events"), "No events.", "empty list");
+    t.equal(t.text(".count"), "Loaded 0 of 0 events.", "empty total");
+    t.host.sendResult("noCounts");
+    await t.until(function () { return messages(t).length > 0; }, "rows without counts");
+    t.check(t.text("#app").includes("Counts for this window are unavailable."), "missing counts explained");
+    t.check(!chip(t, "category", "SECURITY") && !!chip(t, "severity", "LOW"), "only the filters backed by data");
+    t.tap(older(t));
+    await t.until(function () { return messages(t).length === 4; }, "page without counts");
+    t.check(t.text("#app").includes("Counts for this window are unavailable."), "missing counts still explained after paging");
+  });
+  S.scenario("A log tool error shows the returned reason and preserves the page", options("first"), async function (t) {
+    var error = t.sample.results.error;
+    t.host.holdNextAnswer(); t.tap(older(t));
+    await t.until(function () { return t.host.held(); }, "page request");
+    var next = t.sample.tools.system_log(calls(t)[0].arguments);
+    t.host.send({ jsonrpc:"2.0", id:t.fromView("tools/call")[0].id, result:Object.assign({}, error, { _meta:{ "unifi-network/view":next } }) });
+    await t.until(function () { return !disabled(older(t)); }, "controls recover");
+    t.equal(t.text("#status"), error.content[0].text, "tool error takes precedence over supplied rows");
+    t.equal(messages(t).length, 3, "original rows retained");
+    t.check(older(t).nextElementSibling.textContent === error.content[0].text, "reason beside Load older");
+    t.host.send({ jsonrpc:"2.0", method:"ui/notifications/tool-result", params:Object.assign({}, error, { _meta:{ "unifi-network/view":next } }) });
+    await t.until(function () { return t.text("#app") === error.content[0].text; }, "error on mount takes precedence over rows");
+    t.host.sendResult("first"); await t.until(function () { return messages(t).length === 3; }, "replacement log");
+    t.host.sendResult("error");
+    await t.until(function () { return t.text("#app") === error.content[0].text; }, "initial error answer");
+    t.check(!t.$("input, button, .events"), "an error answer has no log controls");
+  });
+  var waiting = Object.assign(options("first", { inputonly:true }), {
+    clock:0.01, start:function (t) { return t.$("#app[aria-busy=true]") && t.fromView("ui/notifications/initialized").length; }
+  });
+  S.scenario("Waiting log announces a delay, then clears it on cancellation", waiting, async function (t) {
+    t.equal(t.$$(".skeleton").length, 3, "three placeholder rows");
+    t.check(t.text("#app").includes("Waiting for the answer…"), "loading sentence");
+    await t.until(function () { return t.text("#status") === "Still waiting for the answer."; }, "delayed status");
+    t.host.cancel("Stopped");
+    await t.until(function () { return t.text("#app") === "The call was cancelled. Stopped"; }, "cancellation with reason");
+    t.check(!t.text("#status") && !t.$("[aria-busy=true], .skeleton"), "the wait ended");
+    t.host.sendResult("first");
+    await t.until(function () { return messages(t).length === 3; }, "new result");
+    t.host.request("ui/resource-teardown", {});
+    await t.until(function () { return !t.text("#app") && !t.$("#app *"); }, "teardown clears controls and rows");
+  });
+  S.scenario("A refused log handshake points to the text answer", Object.assign(options("first", { initrefuse:true }), {
+    start:function (t) { return t.fromView("ui/initialize").length; }
+  }), function (t) {
+    t.equal(t.text("#app"), "This view couldn't connect to Claude. The answer is in the text of this reply.", "connection failure");
+    t.equal(calls(t).concat(context(t)), [], "no calls or context");
+  });
   /* --- CSV (H35-H37) ------------------------------------------------------------------------------------------------ */
 
   var C = S.csv;

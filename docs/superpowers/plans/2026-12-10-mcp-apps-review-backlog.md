@@ -64,7 +64,7 @@ New backlog from that verification:
 ### P6b, system log
 
 - [x] #2 The full view scrolls sideways below about 424 px: `input { width:100%; max-width:25rem }`. *Find takes the available width up to 25 rem.*
-- [ ] #8 Self-test pins the protocol but little of what the user sees (27 of 30 page mutations survive, including U4 "other" as a filter and U15 "Open full view" inside full view). Add a realistic sample, empty / no-counts / `isError` samples, width checks, touch check, first-row-in-view, focus checks, loading and error states, lifecycle screens.
+- [x] #8 Self-test pins the protocol but little of what the user sees (27 of 30 page mutations survive, including U4 "other" as a filter and U15 "Open full view" inside full view). Add a realistic sample, empty / no-counts / `isError` samples, width checks, touch check, first-row-in-view, focus checks, loading and error states, lifecycle screens. *Nine of ten fresh mutations of the displayed log survived before, none after. Realistic, empty, missing-count and error samples cover the list and lifecycle alongside the phone, focus and loading checks.*
 - [x] #9 The count live region repeats itself; write only on change, debounce Find. *Find filters immediately and announces its settled count after 250 ms. Redrawing an unchanged count makes no announcement.*
 - [x] #10 "Load older" stays as a dead button at the end of the list. *The button disappears at the end of exact or partial results and at the 1,000-event cap.*
 - [x] #11 Focus after × goes to Find; consider focusing the first new row after "Load older". *Removal returns focus to the matching toggle or another filter. Paging focuses the first new Find match, or the count at the end, only while the button still holds focus.*

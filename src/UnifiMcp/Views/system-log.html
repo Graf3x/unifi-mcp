@@ -400,7 +400,7 @@
       disable(older, busy || older.hidden);
       hint.textContent = !app.canCallTools() ? "Ask Claude to filter this window or load older events." :
         loaded.length >= MAX ? "Narrow with a filter to see older events." :
-        !counts && model.page === 0 ? "Counts for this window are unavailable." : "";
+        !counts && startOffset === 0 ? "Counts for this window are unavailable." : "";
     } else {
       categories.replaceChildren();
       categories.hidden = active.length > 0;
@@ -500,7 +500,7 @@
     if (m && m.view === "message") {
       asOf.textContent = stamp(m.builtAt, context.timeZone); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
     }
-    if (!valid(m)) { root.textContent = answerText(r); return; }
+    if ((r && r.isError) || !valid(m)) { root.textContent = answerText(r); return; }
     model = m; counts = m.counts; loaded = dedupe(m.items); startOffset = m.page * m.query.limit;
     root.replaceChildren(head, summary, note, compact, toggle); draw();
   });

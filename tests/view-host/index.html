@@ -209,6 +209,7 @@ window.ViewHost = (function () {
     function answer(id, value) { send({ jsonrpc: "2.0", id: id, result: value }); }
     function refuse(id, code, message) { send({ jsonrpc: "2.0", id: id, error: { code: code, message: message } }); }
     function result(model, flags) {
+      if (model.isError) return model; // sample of a tool error, already in CallToolResult form
       var r = { content: [{ type: "text", text: "(the markdown answer for a '" + model.view + "' result)" }] };
       if (!flags.textonly) { r._meta = {}; r._meta[META_KEY] = model; }
       return r;
