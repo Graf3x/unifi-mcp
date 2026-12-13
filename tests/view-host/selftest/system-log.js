@@ -31,12 +31,33 @@
     t.equal(messages(t), [0, 0, 2, 4, 5, 6, 6, 8].map(function (i) { return "Example message " + i; }), "ids alone decide");
     t.equal(calls(t).length, 2, "only two calls");
   });
+  S.scenario("Load older gives the keyboard the first new visible event", options(), async function (t) {
+    var box = t.$("input");
+    t.type(box, "message 5", false);
+    older(t).focus(); t.key(older(t));
+    await t.until(function () { return messages(t).length === 1; }, "matching new row");
+    t.check(t.doc().activeElement === rows(t)[0] && rows(t)[0].tabIndex === -1, "focus on new match without a tab stop");
+    t.host.holdNextAnswer();
+    older(t).focus(); t.key(older(t));
+    box.focus(); await t.until(function () { return calls(t).length === 2; }, "held last page");
+    t.host.release();
+    await t.until(function () { return disabled(older(t)) && t.$(".events").getAttribute("aria-busy") === "false"; }, "last page");
+    t.check(older(t).hidden && t.doc().activeElement === box, "end of list leaves focus where the user moved it");
+  });
+  S.scenario("Load older with no new Find matches ends on the count", options("partial"), async function (t) {
+    t.type(t.$("input"), "absent", false);
+    for (var page = 1; page <= 2; page++) {
+      older(t).focus(); t.key(older(t));
+      await t.until(function () { return calls(t).length === page && !t.$("[aria-busy=true]"); }, "older page");
+    }
+    t.check(older(t).hidden && t.doc().activeElement === t.$(".count"), "readable count when the paging button goes");
+  });
   S.scenario("H31 stops at 1,000 loaded events", options("many"), async function (t) {
     for (var page = 1; page < 5; page++) {
       t.tap(older(t));
       await t.until(function () { return rows(t).length === (page + 1) * 200; }, "next 200");
     }
-    t.check(disabled(older(t)) && t.text("#app").includes("Narrow with a filter to see older events"), "cap and guidance");
+    t.check(older(t).hidden && disabled(older(t)) && t.text("#app").includes("Narrow with a filter to see older events"), "cap and guidance");
     t.tap(older(t)); await t.sleep(40); t.equal(calls(t).length, 4, "no sixth page");
   });
   S.scenario("H31b a smaller echoed limit walks the original order", options("shrunk"), async function (t) {

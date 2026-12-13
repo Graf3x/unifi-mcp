@@ -389,8 +389,8 @@
       exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));
       if (exports.firstChild.textContent === "Export CSV") disable(exports.firstChild, exporting);
       copyBox.hidden = !full || copied === null;
-      older.hidden = !app.canCallTools();
-      disable(older, busy || !canContinue() || loaded.length >= MAX);
+      older.hidden = !app.canCallTools() || !canContinue() || loaded.length >= MAX;
+      disable(older, busy || older.hidden);
       hint.textContent = !app.canCallTools() ? "This host can't fetch more here; ask Claude." :
         loaded.length >= MAX ? "Narrow with a filter to see older events." :
         !counts && model.page === 0 ? "Counts for this window are unavailable." : "";
@@ -437,7 +437,7 @@
     if (busy || !model || !app.canCallTools() || (!change && (!canContinue() || loaded.length >= MAX))) return;
     var q = Object.assign({}, model.query, { page:change ? 0 : model.query.page + 1 });
     if (change) { if (change.value) q[change.key] = change.value; else delete q[change.key]; }
-    var current = generation;
+    var current = generation, firstNew = null;
     busy = true; draw(); beside.say("Loading…", near);
     app.callTool("system_log", q).then(function (result) {
       if (current !== generation) return;
@@ -447,6 +447,7 @@
         return;
       }
       if (!change && next.partial) next.total = Math.max(model.total, next.total);
+      if (!change && document.activeElement === older) firstNew = shown().length;
       model = next;
       if (change) { loaded = []; counts = next.counts; find.value = ""; }
       loaded = dedupe(loaded.concat(next.items)).slice(0, MAX);
@@ -454,7 +455,16 @@
       if (change) tell();
     }, function (err) {
       if (current === generation) beside.say(err.code === "timeout" ? "No answer in 60 seconds. Try again." : "The host could not fetch that log page. Try again.", near);
-    }).finally(function () { if (current === generation) { busy = false; draw(); } });
+    }).finally(function () {
+      if (current !== generation) return;
+      var follow = firstNew !== null && document.activeElement === older;
+      busy = false; draw();
+      if (follow) {
+        var nextRow = events.children[firstNew];
+        var target = nextRow && nextRow.querySelector(".message") ? nextRow : older.hidden ? count : null;
+        if (target) { target.tabIndex = -1; target.focus(); }
+      }
+    });
   }
   function data(r) { return r && r._meta && r._meta[META]; }
   function answerText(r) {
