@@ -37,6 +37,7 @@
       t.check(!portRead(t), "unrelated facts stay hidden");
     });
   });
+  S.scenario("Open full view keeps the keyboard in the view, on its heading", options("wired"), S.fullViewFocus);
   S.scenario("H25 stale port response", options("wired", true), async function (t) {
     t.host.holdNextAnswer();
     t.tap(t.button("Show port 7"));

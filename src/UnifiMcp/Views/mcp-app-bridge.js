@@ -178,6 +178,18 @@ function roomUnderHeaders(box) {
   };
 }
 
+/* A view's heading, which can hold the focus without being a stop for Tab. "Open full view" is gone once the view is full
+   screen, and the focus it had would drop to the page as a whole: the view moves it here, where a screen reader names
+   the view and the next Tab goes to its first control. Not to a filter box, which would open a phone's keyboard. Its key
+   ("title") lets a redraw find it again, as any control. */
+function heading(text) {
+  var node = document.createElement("h1");
+  node.textContent = text;
+  node.tabIndex = -1;
+  node.dataset.key = "title";
+  return node;
+}
+
 /* Keep the first occurrence of each supplied identity. Rows without one can legitimately be identical. */
 function dedupe(rows) {
   var seen = new Set();

@@ -108,6 +108,24 @@
     table: function (name, rows) { tables.push({ name: name, rows: rows }); },
     /* A check on createApp.pure that a table cannot state: fn(pure) returns what is wrong, [] when nothing is. */
     fixture: function (name, fn) { fixtures.push({ name: name, fn: fn }); },
+    /* The control that asks for full screen goes once the view is there. The focus it had then stays in the view: on the
+       heading, in sight, through a redraw too, and never on the page as a whole. */
+    fullViewFocus: async function (t) {
+      function at() { var a = t.doc().activeElement; return a === t.doc().body ? "nothing" : a.tagName + " " + a.textContent; }
+      var title = "H1 " + t.text("h1");
+      t.button("Open full view").focus();
+      t.key(t.button("Open full view"));
+      await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "full screen");
+      await t.sleep(150);
+      t.equal(at(), title, "the focus once the view is full screen");
+      var r = t.$("h1").getBoundingClientRect();
+      t.check(r.top >= 0 && r.bottom <= t.frame.contentWindow.innerHeight, "the heading is in sight");
+      t.equal(t.$("h1").getAttribute("tabindex"), "-1", "the heading is no stop of its own for Tab");
+      t.host.themeChanged(t.other);
+      t.host.contextChanged({ locale: "en-GB" });
+      await t.sleep(150);
+      t.equal(at(), title, "the focus after the host redraws the view");
+    },
     /* The controls in a table's rows that the sticky header still covers once they take the focus, as Shift+Tab gives
        it: each is first scrolled to lie just under the header, at the top edge of what scrolls (box, else the
        document), then focused, which is when the browser brings it into sight. [] when none is. */

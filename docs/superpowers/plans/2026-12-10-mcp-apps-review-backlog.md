@@ -43,7 +43,7 @@ New backlog from that verification:
 ### Shared (fix once, in the bridge or a shared pattern)
 
 - [x] Focus goes under a sticky header when tabbing up (P6a #1): `scroll-padding-top` of the header's height on whatever scrolls. Applies to every table view. *Done in the bridge (`roomUnderHeaders`) for clients and radios; the other three views have no header over their rows and covered nothing when tabbed through.*
-- [ ] Focus lost on "Open full view" (P6a #7): focus the filter box or `h1` after moving to full screen. Clients and client path.
+- [x] Focus lost on "Open full view" (P6a #7): focus the filter box or `h1` after moving to full screen. Clients and client path. *The `h1` (a filter box would open a phone's keyboard), from the bridge's `heading`; radios and the system log lost it too and are fixed alike. Device diagnostics already kept it on a port or tile.*
 - [x] Focus ring cut at a scrolling box's left edge (P6a #8): `.tablebox { padding:0 4px; margin:0 -4px; }`. *Also the radios' `.radiobox`; the other views cut none.*
 - [ ] "Sent to Claude." is out of sight on a scrolling document (P6a #6): show the confirmation beside the row's actions too.
 - [ ] Decoration read out in accessible names (P6a #9): `content:"▸ " / ""`, `content:attr(data-label) / ""`.

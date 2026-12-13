@@ -55,7 +55,7 @@
   button { padding:.35em .7em; cursor:pointer; justify-self:start; }
   button[aria-disabled="true"] { border-style:dashed; cursor:default; }
   button[aria-pressed="true"] { border-color:var(--blue); font-weight:600; }
-  button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  button:focus-visible,input:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   input { width:25rem; padding:.4rem; }
   textarea.copy { width:100%; min-height:6em; padding:.4rem; resize:vertical; color:inherit; background:var(--surface);
     border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
@@ -129,7 +129,7 @@
     return "As of " + localTime(time) + (Date.now() - new Date(time) > 600000 ? " (older than 10 minutes)" : "");
   }
   var head = el("header"), asOf = el("span", "", "stamp");
-  head.append(el("h1", "System log"), asOf);
+  head.append(heading("System log"), asOf);
   var summary = el("p"), compact = el("section"), categories = el("ul", null, "categories chips");
   var highlights = el("ul", null, "highlights");
   compact.append(categories, highlights);
@@ -381,6 +381,7 @@
     if (expanded && !full) {
       if (note.nextElementSibling !== toggle) note.after(toggle);
     } else if (root.lastElementChild !== toggle) root.append(toggle);
+    if (full && focus === "toggle") head.firstChild.focus({ preventScroll:true }); // "Open full view" is gone there
     if (focus && !root.contains(document.activeElement)) {
       (buttonWithKey(focus) || find).focus({ preventScroll:true });
     }

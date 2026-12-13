@@ -59,7 +59,7 @@
   button { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%;
     padding:.4em .7em; cursor:pointer; overflow-wrap:anywhere; text-align:left; }
   button[aria-disabled="true"] { cursor:default; border-style:dashed; }
-  button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  button:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   button[aria-pressed="true"] { border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); font-weight:600; }
   textarea.copy { width:100%; min-height:6em; padding:.4em .6em; resize:vertical; color:inherit; background:var(--surface);
     border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
@@ -660,7 +660,7 @@
     cut = null;
     out = [];
     var head = element("header");
-    head.append(element("h1", "Wi-Fi radios"), element("span", stamp(model.builtAt), "stamp"));
+    head.append(heading("Wi-Fi radios"), element("span", stamp(model.builtAt), "stamp"));
     add(head);
     var actions = element("div", null, "actions");
     var detailed = false;
@@ -694,7 +694,8 @@
     if (!detailed && model.view !== "message") while (squeeze < squeezeMost() && tooTall()) compose(++squeeze);
     drawnWidth = window.innerWidth;
     if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
-    var next = focused ? Array.from(root.querySelectorAll("button")).find(function (n) { return n.dataset.key === focused; }) : null;
+    if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
+    var next = focused ? Array.from(root.querySelectorAll("button, h1")).find(function (n) { return n.dataset.key === focused; }) : null;
     var row = detailed && !same && !!next && box.contains(next) && !next.closest("thead"); // an AP, not a sort button
     if (detailed) { room(); box.scrollTop = same || row ? held : 0; }
     fit();

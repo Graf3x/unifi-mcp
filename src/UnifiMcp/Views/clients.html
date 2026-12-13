@@ -59,7 +59,7 @@
   button,input { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%; }
   button { padding:.4em .7em; cursor:pointer; overflow-wrap:anywhere; }
   button[aria-disabled="true"] { cursor:default; border-style:dashed; }
-  button:focus-visible,input:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  button:focus-visible,input:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   input { padding:.4em .6em; width:26rem; }
   input::placeholder { color:var(--muted); opacity:1; }
   textarea.copy { width:100%; min-height:6em; padding:.4em .6em; resize:vertical; color:inherit; background:var(--surface);
@@ -616,7 +616,7 @@
     body = clear = cut = null;
     out = [];
     var head = element("header");
-    head.append(element("h1", "Who is on the network"), element("span", stamp(model.builtAt), "stamp"));
+    head.append(heading("Who is on the network"), element("span", stamp(model.builtAt), "stamp"));
     add(head);
     var actions = element("div", null, "actions");
     if (model.view === "message") add(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
@@ -636,7 +636,8 @@
     out = [];
     if (body) { room(); box.scrollTop = same ? held : 0; }
     if (focused) {
-      var next = Array.from(root.querySelectorAll("button, input")).find(function (n) { return n.dataset.key === focused; });
+      if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
+      var next = Array.from(root.querySelectorAll("button, input, h1")).find(function (n) { return n.dataset.key === focused; });
       if (next && next !== document.activeElement) next.focus({ preventScroll:true });
     }
     if (reveal && body) revealOpen();

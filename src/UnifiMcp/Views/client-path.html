@@ -51,7 +51,7 @@
   button { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border);
     padding:.4em .7em; border-radius:6px; cursor:pointer; max-width:100%; overflow-wrap:anywhere; }
   button[aria-disabled="true"] { cursor:default; border-style:dashed; }
-  button:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  button:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   .candidate { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; }
   .candidate small { display:block; overflow:hidden; text-overflow:ellipsis; }
   .older .card,.older .candidate { border-style:dashed; }
@@ -343,10 +343,10 @@
   }
   function draw() {
     if (!model) return;
-    var focused = root.contains(document.activeElement) && document.activeElement.tagName === "BUTTON" ? document.activeElement.dataset.key : null;
+    var focused = root.contains(document.activeElement) && document.activeElement.dataset.key || null;
     root.replaceChildren();
     var head = element("header");
-    head.append(element("h1", "Client network path"), element("span", stamp(model.builtAt), "stamp"));
+    head.append(heading("Client network path"), element("span", stamp(model.builtAt), "stamp"));
     root.append(head);
     var actions = element("div", null, "actions");
     if (model.view === "message") candidates();
@@ -375,8 +375,8 @@
       head.after(element("p", "The host may cut this card off below. Ask Claude about one hop to see its details.", "cut subtle"), actions);
     }
     if (focused) {
-      var buttons = Array.from(root.querySelectorAll("button"));
-      var next = buttons.find(function (b) { return b.dataset.key === focused; });
+      if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
+      var next = Array.from(root.querySelectorAll("button, h1")).find(function (b) { return b.dataset.key === focused; });
       if (next) next.focus({ preventScroll:true });
     }
   }

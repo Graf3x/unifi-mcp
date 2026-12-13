@@ -217,6 +217,7 @@
     t.equal(sent(t).length, 0, "nothing sent");
   });
 
+  S.scenario("Open full view keeps the keyboard in the view, on its heading", inline("all"), S.fullViewFocus);
   S.scenario("Open full view asks the host once, and the way back is the host's", inline("all"), async function (t) {
     t.settings.full = { width: 800, height: 620 };
     var button = t.button("Open full view");
