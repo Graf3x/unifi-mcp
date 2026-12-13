@@ -253,7 +253,7 @@
     }
   });
   S.scenario("Historical filters keep their window, its age and safe context", Object.assign(options("historical"), {
-    context: { locale:"en-US", timeZone:"UTC" }
+    context: { locale:"en-US", timeZone:"Asia/Tokyo" }
   }), async function (t) {
     var end = t.sample.results.historical.to;
     var when = new Date(end).toLocaleString("en-US", { timeZone:"UTC", month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit" });

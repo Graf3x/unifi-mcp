@@ -114,20 +114,19 @@
       fields.every(function (f) { return m.query[f] === q[f]; }) && q.limit % m.query.limit === 0 &&
       m.page * m.query.limit === q.page * q.limit;
   }
-  function localTime(iso) {
+  function localTime(iso, zone) {
     var d = new Date(iso), now = new Date();
     if (!Number.isFinite(d.getTime())) return "Time unknown";
-    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
-    function local(date, fields) {
-      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
-    }
-    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
-      options.month = "short"; options.day = "numeric"; options.year = "numeric";
-    }
-    return local(d, options);
+    var day = { timeZone:zone, dateStyle:"short" }, options = { timeZone:zone, hour:"numeric", minute:"2-digit" };
+    try {
+      if (now.toLocaleDateString(context.locale, day) !== d.toLocaleDateString(context.locale, day)) {
+        options.month = "short"; options.day = "numeric"; options.year = "numeric";
+      }
+      return d.toLocaleString(context.locale, options);
+    } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
   }
-  function stamp(time) {
-    return "As of " + localTime(time) + (Date.now() - new Date(time) > 600000 ? " (older than 10 minutes)" : "");
+  function stamp(time, zone) {
+    return "As of " + localTime(time, zone) + (Date.now() - new Date(time) > 600000 ? " (older than 10 minutes)" : "");
   }
   var head = el("header"), asOf = el("span", "", "stamp");
   head.append(heading("System log"), asOf);
@@ -375,12 +374,12 @@
   function draw() {
     if (!model) return;
     var previous = document.activeElement, focus = previous.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
-    asOf.textContent = stamp(model.to);
+    asOf.textContent = stamp(model.to, model.zone);
     var active = fields.filter(function (key) { return values(key).length; }).map(function (key) {
       return key + " " + values(key).join(" or ");
     });
-    summary.textContent = model.hours + " h to " + localTime(model.to) + " · " + total() + " events" +
-      (active.length ? " matching " + active.join(", ") : "") + " · times in " + model.zone;
+    summary.textContent = model.hours + " h to " + localTime(model.to, model.zone) + " · " + total() + " events" +
+      (active.length ? " matching " + active.join(", ") : "") + " · event times in " + model.zone;
     var panel = open ? detail : compact, old = open ? compact : detail;
     if (!panel.isConnected) old.replaceWith(panel);
     toggle.hidden = full;
@@ -496,7 +495,7 @@
     answered = true; reset();
     var m = data(r);
     if (m && m.view === "message") {
-      asOf.textContent = stamp(m.builtAt); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
+      asOf.textContent = stamp(m.builtAt, context.timeZone); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
     }
     if (!valid(m)) { root.textContent = answerText(r); return; }
     model = m; counts = m.counts; loaded = dedupe(m.items); startOffset = m.page * m.query.limit;

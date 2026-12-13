@@ -35,7 +35,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
         [Description("Events per page (1 to 200). Default 50.")] int limit = 50,
         [Description("Page number, starting at 0.")] long page = 0,
         [Description("Site UUID or name. Omit for the configured site.")] string? siteId = null,
-        [Description("End of the window in Unix milliseconds, for reading more pages of an earlier answer. Omit for now.")] long? until = null,
+        [Description("End of the window in Unix milliseconds, for reading more pages of an earlier answer. Omit to end the window at the current time.")] long? until = null,
         CancellationToken ct = default)
     {
         var stamp = ViewResources.Stamp(time);

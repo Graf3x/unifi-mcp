@@ -127,6 +127,15 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public async Task Log_until_description_explains_the_default_window_end()
+    {
+        await using var h = await StartAsync();
+        var tool = (await h.Client.ListToolsAsync()).Single(t => t.Name == "system_log").ProtocolTool;
+        var until = tool.InputSchema.GetProperty("properties").GetProperty("until");
+        Assert.Contains("Omit to end the window at the current time.", until.GetProperty("description").GetString());
+    }
+
+    [Fact]
     public async Task Log_until_pins_the_window_across_pages()
     {
         var (h, time) = await StartWithClockAsync();
