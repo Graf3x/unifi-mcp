@@ -330,6 +330,13 @@ Write the entry's own pipe as `\|`, for example `` `claude-web\|tools/call` ``. 
 
 | Date | Host and surface | `hostInfo.name` | Capability keys | `tools/call` worked | `ui/message` worked | `ui/update-model-context` worked | `COMPAT` entry |
 |---|---|---|---|---|---|---|---|
+| 2026-12-13 | Claude web | `Claude` (1.0.0) | `openLinks`, `downloadFile`, `updateModelContext` (`text`, `image`), `message` (`text`), `serverTools`, `serverResources`, `logging`, `sandbox` | declared, not yet tried | declared, not yet tried | declared, not yet tried | none needed |
+
+Claude web, the same day: protocol `2026-01-26`; display modes `inline` and `fullscreen`; the inline card had a width of
+about 423 px and a `maxHeight` of 5000 px. The host context carried `theme`, `locale`, `timeZone`, `userAgent`,
+`platform` (`web`), `deviceCapabilities`, `availableDisplayModes`, `styles`, `displayMode`, `safeAreaInsets`,
+`containerDimensions` and `toolInfo`. It declares every method the views use, so no method there needs a `COMPAT` entry.
+It declares downloads too, so a view offers **Export CSV** there and not **Copy CSV**. Desktop and iOS are not recorded yet.
 
 ### Spike outcomes (P7a)
 
@@ -338,7 +345,7 @@ synthetic values.*
 
 | Id | Question | Outcome | Date | Evidence |
 |---|---|---|---|---|
-| S0 | The handshake per Claude surface (also recorded under "Host handshakes") | | | |
+| S0 | The handshake per Claude surface (also recorded under "Host handshakes") | Claude web declares every method the views use; desktop and iOS open | 2026-12-13 | A second `ui/initialize` sent from the device view's console, keys only |
 | S1 | When the view mounts during an MRTR write; the order of notifications; the MRTR or session path; whether the `final` marker reaches the view on the declined and the approved run | | | |
 | S2 | The owner's form is unchanged; decline and the required approve (one synthetic record, sent once, then removed in the UniFi app) behave as today | | | |
 | S3 | `_meta` on the input-required result reaches the view while the form is open | | | |

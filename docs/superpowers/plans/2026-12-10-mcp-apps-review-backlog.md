@@ -47,7 +47,7 @@ New backlog from that verification:
 - [x] Focus ring cut at a scrolling box's left edge (P6a #8): `.tablebox { padding:0 4px; margin:0 -4px; }`. *Also the radios' `.radiobox`; the other views cut none.*
 - [x] "Sent to Claude." is out of sight on a scrolling document (P6a #6): show the confirmation beside the row's actions too. *With `statusBeside`, refusals and timeouts included, in clients, radios, client path and device diagnostics (which had no confirmation at all). The system log sends no message.*
 - [x] Decoration read out in accessible names (P6a #9): `content:"▸ " / ""`, `content:attr(data-label) / ""`. *Clients and radios, with the plain `content` first for browsers without the form. The narrow radios table dropped its Width and Flags headers; they stay for screen readers now. No other view draws text that way.*
-- [ ] The copy command is skipped when the frame misreports focus and `navigator.clipboard` exists (P6c #4; Astra verify2's Low is the same root cause). Try `execCommand("copy")` first, synchronously in the click. **Check in owner check B** whether real Claude needs it.
+- [ ] The copy command is skipped when the frame misreports focus and `navigator.clipboard` exists (P6c #4; Astra verify2's Low is the same root cause). Try `execCommand("copy")` first, synchronously in the click. **Check in owner check B** whether real Claude needs it. *Claude web declares downloads, so its views offer Export CSV and never reach this; desktop and iOS are open.*
 - [x] Copy and download feedback wording (P6c #5): touch-specific instruction, "Click in the box, press Ctrl+A…", "Waiting for the host to save the file…" while a download is pending, focus back on the button after a successful copy. *All four CSV views; the copy steps are the bridge's `copyHint`. A laptop with a touch screen (the host says it can hover) keeps the keyboard's words.*
 
 ### P6a, who is on the network
@@ -100,7 +100,8 @@ Fable reviewed 0f4477c..6d5eb49: approved, nothing blocking. It also found D13 a
 
 ## Gates before P6e and P7
 
-- [ ] **S0:** the `ui/initialize` exchange from a real Claude host (devtools).
+- [x] **S0, Claude web:** the `ui/initialize` exchange from a real Claude host (devtools). *Recorded in the spec's "Host handshakes": every method the views use is declared, full screen and downloads included.*
+- [ ] **S0, Claude desktop and iOS:** the same exchange there.
 - [ ] **Owner check B** on a prerelease: clipboard behaviour (P6c #4), real event names (P6b #18), real data shapes.
 
 ## At merge time
