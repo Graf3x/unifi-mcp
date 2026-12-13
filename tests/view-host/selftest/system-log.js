@@ -184,7 +184,7 @@
   });
   S.scenario("A host without server tools can find in the loaded events", options("first", { serverTools:false }), async function (t) {
     t.check(!t.$("button[data-filter]") && older(t).hidden, "no callable controls");
-    t.check(t.text(".hint:last-child").includes("This host can't fetch more"), "host limitation");
+    t.check(t.text(".hint:last-child").includes("Ask Claude to filter this window or load older events."), "host limitation");
     t.type(t.$("input"), "message 2", true);
     t.equal(messages(t), ["Example message 2"], "local find still works");
     t.equal(calls(t), [], "no tool calls");
@@ -258,7 +258,7 @@
     var end = t.sample.results.historical.to;
     var when = new Date(end).toLocaleString("en-US", { timeZone:"UTC", month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit" });
     function checkWindow() {
-      t.equal(t.text(".stamp"), "As of " + when + " (older than 10 minutes)", "age is the window's age");
+      t.equal(t.text(".stamp"), "As of " + when + " (older than 10 minutes). Ask for a new log to see newer events.", "old window and how to get a current one");
       t.check(t.text("header + p").startsWith("24 h to " + when + " ·"), "summary names the window end");
     }
     checkWindow();
@@ -388,7 +388,7 @@
       t.equal(feedback(), "Loading…", "loading survives redraw");
       t.host.send({ jsonrpc:"2.0", id:t.fromView("tools/call")[0].id, error:{ code:-32000, message:"Refused" } });
       await t.until(function () { return !disabled(control()); }, "controls ready to retry");
-      t.equal(feedback(), "The host could not fetch that log page. Try again.", "error beside the control");
+      t.equal(feedback(), kind === "page" ? "Couldn't load older events. Try again." : "Couldn't apply that filter. Try again.", "error beside the control");
       inSight("error");
       t.check(t.$(".events").getAttribute("aria-busy") !== "true", "list is ready");
       t.tap(control());

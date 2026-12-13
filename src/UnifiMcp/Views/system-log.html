@@ -125,8 +125,10 @@
       return d.toLocaleString(context.locale, options);
     } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
   }
-  function stamp(time, zone) {
-    return "As of " + localTime(time, zone) + (Date.now() - new Date(time) > 600000 ? " (older than 10 minutes)" : "");
+  function stamp(time, zone, windowEnd) {
+    var stale = Date.now() - new Date(time) > 600000;
+    return "As of " + localTime(time, zone) + (stale ? " (older than 10 minutes)" : "") +
+      (stale && windowEnd ? ". Ask for a new log to see newer events." : "");
   }
   var head = el("header"), asOf = el("span", "", "stamp");
   head.append(heading("System log"), asOf);
@@ -374,7 +376,7 @@
   function draw() {
     if (!model) return;
     var previous = document.activeElement, focus = previous.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
-    asOf.textContent = stamp(model.to, model.zone);
+    asOf.textContent = stamp(model.to, model.zone, true);
     var active = fields.filter(function (key) { return values(key).length; }).map(function (key) {
       return key + " " + values(key).join(" or ");
     });
@@ -396,7 +398,7 @@
       copyBox.hidden = !full || copied === null;
       older.hidden = !app.canCallTools() || !canContinue() || loaded.length >= MAX;
       disable(older, busy || older.hidden);
-      hint.textContent = !app.canCallTools() ? "This host can't fetch more here; ask Claude." :
+      hint.textContent = !app.canCallTools() ? "Ask Claude to filter this window or load older events." :
         loaded.length >= MAX ? "Narrow with a filter to see older events." :
         !counts && model.page === 0 ? "Counts for this window are unavailable." : "";
     } else {
@@ -459,7 +461,8 @@
       beside.say("");
       if (change) tell();
     }, function (err) {
-      if (current === generation) beside.say(err.code === "timeout" ? "No answer in 60 seconds. Try again." : "The host could not fetch that log page. Try again.", near);
+      if (current === generation) beside.say(err.code === "timeout" ? "No answer in 60 seconds. Try again." :
+        change ? "Couldn't apply that filter. Try again." : "Couldn't load older events. Try again.", near);
     }).finally(function () {
       if (current !== generation) return;
       var follow = firstNew !== null && document.activeElement === older;
