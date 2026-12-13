@@ -90,7 +90,9 @@
   th { position:sticky; top:0; z-index:1; }
   .sort { white-space:nowrap; }
   .pick { text-align:left; font-weight:600; }
-  .pick::before { content:"▸ "; } .pick[aria-expanded="true"]::before { content:"▾ "; }
+  /* Decoration has an empty alternative after the "/", so it is no part of a name that is read out; a browser that does
+     not know the form takes the first content. */
+  .pick::before { content:"▸ "; content:"▸ " / ""; } .pick[aria-expanded="true"]::before { content:"▾ "; content:"▾ " / ""; }
   td .actions { margin-top:.35rem; }
   .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
   @media (max-width:479px) { button,input { min-width:44px; min-height:44px; } }
@@ -106,7 +108,7 @@
     th { position:static; width:auto !important; padding:0; border:0; }
     tbody tr { padding:.5rem 0; border-bottom:1px solid var(--border); }
     td { display:grid; grid-template-columns:5.5em minmax(0, 1fr); gap:.5rem; padding:0; border:0; }
-    td::before { content:attr(data-label); color:var(--muted); }
+    td::before { content:attr(data-label); content:attr(data-label) / ""; color:var(--muted); }
     td:first-child { display:block; font-weight:600; }
     td:first-child::before { content:none; }
     /* An empty value takes no line but stays a cell, so the row's later cells keep their column headers. */

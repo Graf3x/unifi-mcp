@@ -494,7 +494,7 @@
         t.$$("tr").every(function (r) { return r.getAttribute("role") === "row"; }) && t.$$("th").every(function (h) { return h.getAttribute("role") === "columnheader"; }) &&
         t.$$("td").every(function (d) { return d.getAttribute("role") === "cell"; }), "the tables' roles are stated");
       var channel = t.$$("tbody tr")[0].children[1];
-      t.equal([style(t, channel).display, style(t, channel, "::before").content], ["grid", "\"Channel\""], "each value under its column's name");
+      t.equal([style(t, channel).display, style(t, channel, "::before").content], ["grid", '"Channel" / ""'], "each value under its column's name");
       t.equal(style(t, t.$("table")).display, "block", "blocks, not a squeezed table");
       t.check(tall(t), "touch targets");
       t.tap(sortButton(t, "2.4 GHz", "Channel"));
@@ -519,6 +519,13 @@
       t.equal(S.underHeader(t, t.$(".radiobox")), [], "no height stated: the document scrolls");
       t.check(fits(t, width), "nothing scrolls sideways");
     });
+  });
+  S.scenario("The narrow layout's labels are drawn, and not read out: the column headers give them", wide("mesh"), async function (t) {
+    await open(t, 394, 620);
+    t.equal(style(t, rowsOf(t, "2.4 GHz")[0].children[1], "::before").content, '"Channel" / ""', "the label's alternative is empty");
+    t.equal(Array.prototype.map.call(section(t, "2.4 GHz").querySelectorAll("th"), function (th) { return th.textContent + (style(t, th).display === "none" ? " (gone)" : ""); }),
+      ["AP", "Channel", "Width", "Channel use", "Flags"], "every column keeps its header, one with no sort button out of sight");
+    t.check(fits(t, 394), "nothing scrolls sideways");
   });
   S.scenario("H34 long names do not widen a wide table", wide("long"), async function (t) {
     await open(t, 900, 620);

@@ -635,7 +635,7 @@
       t.check(t.$$("tr").every(function (r) { return r.getAttribute("role") === "row"; }) && t.$$("th").every(function (h) { return h.getAttribute("role") === "columnheader"; }) &&
         t.$$("td").every(function (d) { return d.getAttribute("role") === "cell"; }), "rows, headers and cells too");
       var ip = rows(t)[0].children[1];
-      t.equal([style(t, ip).display, style(t, ip, "::before").content], ["grid", "\"IP\""], "each value under its column's name");
+      t.equal([style(t, ip).display, style(t, ip, "::before").content], ["grid", '"IP" / ""'], "each value under its column's name");
       var cells = Array.prototype.slice.call(rows(t)[0].children).map(function (c) { return c.getBoundingClientRect(); });
       // Each value takes the row's whole width, whatever scroll bars the frame and the table's box take from it.
       var row = rows(t)[0].getBoundingClientRect();
@@ -673,6 +673,15 @@
       t.equal(S.underHeader(t, t.$(".tablebox")), [], "no height stated: the document scrolls");
       t.check(fits(t, width), "nothing scrolls sideways");
     });
+  });
+  /* Text a stylesheet adds is part of an accessible name, unless its content gives an empty alternative after a "/". */
+  S.scenario("The row's marker and the narrow layout's labels are drawn, and not read out", wide("all"), async function (t) {
+    await open(t, 394, 620);
+    var name = pick(t, "Desk 1"), ip = rows(t)[0].children[1];
+    t.equal(style(t, name, "::before").content, '"\u25B8 " / ""', "a closed row's marker");
+    t.equal(style(t, ip, "::before").content, '"IP" / ""', "a label the column header already gives");
+    t.tap(name);
+    t.equal(style(t, pick(t, "Desk 1"), "::before").content, '"\u25BE " / ""', "an open row's marker");
   });
   S.scenario("H34 long names do not widen a wide table", wide("long"), async function (t) {
     await open(t, 900, 620);

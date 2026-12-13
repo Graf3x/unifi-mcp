@@ -80,6 +80,7 @@ follow [Semantic Versioning](https://semver.org/).
 - "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.
+- Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
 - A pinned `system_log` answer gives the window's end in console time.
 - When the system log loads a shorter page, the note for Claude appears only in the text answer.
 - The system log names active filters beside the matching total and labels whole-window counts. Event types expand
