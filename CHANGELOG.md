@@ -78,6 +78,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 - In the client and radio tables, moving the focus up with Shift+Tab no longer leaves a control under the header that
   stays over the rows, and a focus ring is whole at the table's left edge.
+- The client table keeps its six columns only from 760 px of width, where an IP, a MAC and a type each fit on one line.
+  Narrower, each client is a block of labelled lines, and the whole page scrolls under no pinned header, so a phone
+  shows several clients at a time instead of less than one.
 - "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.

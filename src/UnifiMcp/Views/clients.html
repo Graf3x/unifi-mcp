@@ -35,7 +35,8 @@
   /* In the conversation the host sizes the frame to the page, so nothing may scroll there. Full screen the page scrolls:
      the document itself when the host states no height, and under a stated cap too (the body is capped, and the browser
      gives its overflow to the viewport), and under a stated height the table in its own box, below controls that stay
-     in sight. Nothing is ever hidden full screen. */
+     in sight; a narrow frame has no room for both, and there the document scrolls too (the last media query). Nothing
+     is ever hidden full screen. */
   html:not([data-fill]):not([data-display="fullscreen"]) { overflow:hidden; }
   html[data-fill="1"], html[data-fill="1"] body { height:100%; }
   html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
@@ -75,8 +76,12 @@
   .tablebox { min-width:0; padding:0 4px; margin:0 -4px; }
   table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
-  th:nth-child(1) { width:24%; } th:nth-child(2) { width:15%; } th:nth-child(3) { width:17%; }
-  th:nth-child(4) { width:11%; } th:nth-child(5) { width:17%; } th:nth-child(6) { width:16%; }
+  /* An address, a MAC and a type have a known length, so their columns are that wide (a hex digit may be wider than a
+     "0", the measure of ch, but a ":" is narrower) and no value of theirs breaks; the name gets what is left. Fixed,
+     so a longer value wraps in its column rather than widening the table. */
+  th:nth-child(2) { width:calc(15ch + .5rem); } th:nth-child(3) { width:calc(17ch + .5rem); }
+  th:nth-child(4) { width:calc(9ch + .5rem); } th:nth-child(5) { width:17%; } th:nth-child(6) { width:14%; }
+  td:nth-child(2),td:nth-child(3) { font-variant-numeric:tabular-nums; }
   /* The header stays in sight over the rows, so it needs an opaque ground of its own: the page's, or the host's under
      its colours. A host ground that can be seen through (the bridge takes any colour for it) would let the rows show
      through as they pass under, so then the header is a band in the page's own colours, ground, text and controls
@@ -99,11 +104,15 @@
   @media (any-pointer: coarse) { button,input { min-width:44px; min-height:44px; } }
   html[data-touch="1"] :is(button,input) { min-width:44px; min-height:44px; }
   /* Six columns do not fit a narrow frame, so there each client is a block of labelled lines, and the column headers a
-     row of sort buttons. The parts keep their table roles, which are stated in the markup. */
-  @media (max-width:559px) {
+     row of sort buttons, above the clients and not pinned over them. The parts keep their table roles, which are stated
+     in the markup. The clients get the whole frame: the document scrolls, controls and all, whatever height is stated. */
+  @media (max-width:759px) {
+    html[data-fill="1"] body { height:auto; min-height:100%; }
+    html[data-fill="1"] #app { flex:none; }
+    html[data-fill="1"] .tablebox { flex:none; min-height:0; overflow:visible; }
     input { width:100%; }
     table,thead,tbody,tr,th,td { display:block; }
-    thead { position:sticky; top:0; z-index:1; border-bottom:1px solid var(--border); }
+    thead { border-bottom:1px solid var(--border); }
     thead tr { display:flex; flex-wrap:wrap; gap:4px; padding:.35rem 0; }
     th { position:static; width:auto !important; padding:0; border:0; }
     tbody tr { padding:.5rem 0; border-bottom:1px solid var(--border); }
@@ -114,6 +123,11 @@
     /* An empty value takes no line but stays a cell, so the row's later cells keep their column headers. */
     td.none { display:block; }
     td.none::before { content:none; }
+  }
+  /* Between a phone and the table there is room for two of those lines side by side. */
+  @media (min-width:560px) and (max-width:759px) {
+    tbody tr { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); column-gap:1rem; }
+    td:first-child { grid-column:1 / -1; }
   }
 </style>
 </head>
@@ -561,14 +575,14 @@
     place(box, [grid]);
     add(box);
   }
-  /* Brings the open row, actions and all, into sight in whatever scrolls the table, below the header that stays over
+  /* Brings the open row, actions and all, into sight in whatever scrolls the table, below a header that stays over
      it; only as far as needed, and never its top under the header. A row taller than the space under the header gives
      way to its actions: they are brought into sight, even if the row's top then goes under the header. Done here, not
      by scrollIntoView, which would scroll the host's page around the frame too. */
   function revealOpen() {
     var open = body && body.querySelector('button.pick[aria-expanded="true"]');
     if (!open) return;
-    var row = open.closest("tr"), head = box.querySelector("thead").getBoundingClientRect().height;
+    var row = open.closest("tr"), head = pinnedHeight(box.querySelector("thead"));
     /* The body scrolls in its own box only when the root does not let it: while html's overflow is visible the browser
        gives the body's overflow to the viewport (CSS Overflow 3, propagation), so the document is what scrolls, even
        though the body's computed overflow says auto (full screen under a stated cap). */
@@ -646,7 +660,11 @@
       if (body) fill();
     } finally { quiet = false; }
     out = [];
-    if (body) { room(); box.scrollTop = same ? held : 0; }
+    if (body) {
+      room();
+      box.scrollTop = same ? held : 0;
+      if (!same) document.scrollingElement.scrollTop = 0; // where the document scrolls the table
+    }
     if (focused) {
       if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
       var next = Array.from(root.querySelectorAll("button, input, h1")).find(function (n) { return n.dataset.key === focused; });

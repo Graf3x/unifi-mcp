@@ -663,10 +663,57 @@
         return r.children.length === 6 && Array.prototype.every.call(r.children, function (c) { return style(t, c).display !== "none" && style(t, c).visibility === "visible"; });
       }), "every row keeps its six cells in the accessibility tree");
       t.check(tall(t), "touch targets");
-      t.equal(style(t, t.$("thead")).position, "sticky", "the sort buttons stay in sight");
+      t.equal([style(t, t.$("thead")).position, style(t, table).overflowY], ["static", "visible"], "the sort buttons are not pinned, and the rows have no box of their own");
       t.tap(sortButton(t, "IP"));
       t.equal(sorts(t)[1], "ascending", "and still sort");
       t.check(fits(t, 320), "still no sideways scroll");
+    });
+  });
+  /* A narrow frame has room for its controls or for the rows, not for both: there the page scrolls, controls and all, and
+     the clients get the whole frame. A new answer still starts at its top. */
+  [[394, 731, 4], [320, 620, 3], [600, 700, 5]].forEach(function (size) {
+    S.scenario("A narrow full screen gives the clients the whole frame: " + size[0] + " px", wide("all", { phone: size[0] < 480 }), async function (t) {
+      await open(t, size[0], size[1]);
+      var win = t.frame.contentWindow, html = t.doc().documentElement;
+      t.equal(html.dataset.fill, "1", "the host stated a height");
+      t.check(html.scrollHeight > size[1] * 2 && fits(t, size[0]), "the page scrolls, down only: " + html.scrollHeight);
+      win.scrollTo(0, win.scrollY + pick(t, "Sensor 1").closest("tr").getBoundingClientRect().top);
+      await t.sleep(60);
+      var whole = rows(t).filter(function (r) {
+        var b = r.getBoundingClientRect(), at = t.doc().elementFromPoint(b.left + 30, b.top + 12);
+        return b.top >= -1 && b.bottom <= size[1] + 1 && !!at && at.closest("tr") === r;
+      });
+      t.check(whole.length >= size[2], "whole clients in sight, none under a header: " + whole.length);
+      win.scrollTo(0, html.scrollHeight);
+      await t.sleep(60);
+      t.check(rows(t)[43].getBoundingClientRect().bottom <= size[1], "down to the last one");
+      var at = win.scrollY;
+      t.host.themeChanged(t.other);
+      await t.until(function () { return html.dataset.theme === t.other; }, "a redraw");
+      await t.sleep(60);
+      t.equal(win.scrollY, at, "a redraw keeps the scroll");
+      t.host.sendResult("second-site");
+      await t.sleep(100);
+      t.equal(win.scrollY, 0, "a new answer starts at the top");
+    });
+  });
+  /* The six columns show only where an address, a MAC and a type fit on one line. */
+  [600, 759, 760, 900].forEach(function (width) {
+    S.scenario("No IP, MAC or type breaks inside its value: " + width + " px", wide("all"), async function (t) {
+      await open(t, width, 620);
+      t.equal(style(t, t.$("td")).display === "table-cell", width >= 760, "six columns from 760 px");
+      var broken = [];
+      rows(t).slice(0, 42).concat(named(t, "Stray camera")).forEach(function (r) {
+        [1, 2, 3].forEach(function (i) {
+          var range = t.doc().createRange(), tops = {};
+          range.selectNodeContents(r.children[i]);
+          Array.prototype.forEach.call(range.getClientRects(), function (b) { if (b.width) tops[Math.round(b.top)] = 1; });
+          if (Object.keys(tops).length > 1) broken.push(r.children[i].textContent);
+        });
+      });
+      t.equal(broken, [], "each on one line");
+      t.equal([1, 2].map(function (i) { return style(t, rows(t)[0].children[i]).fontVariantNumeric; }), ["tabular-nums", "tabular-nums"], "digits line up in addresses");
+      t.check(fits(t, width) && t.$(".tablebox").scrollWidth <= t.$(".tablebox").clientWidth, "no sideways scroll");
     });
   });
   /* Shift+Tab: the browser brings a control into sight at the top edge of what scrolls, where the header stays. */
@@ -700,9 +747,13 @@
     await open(t, 900, 620);
     var table = t.$(".tablebox");
     t.check(fits(t, 900) && table.scrollWidth <= table.clientWidth, "no sideways scroll: " + table.scrollWidth + " in " + table.clientWidth);
-    var widths = t.$$("th").map(function (th) { return th.offsetWidth / t.$("table").offsetWidth; });
-    t.check([0.24, 0.15, 0.17, 0.11, 0.17, 0.16].every(function (share, n) { return Math.abs(widths[n] - share) < 0.01; }),
-      "the columns keep their shares whatever the cells hold: " + widths.map(function (w) { return w.toFixed(3); }).join());
+    function widths() { return t.$$("th").map(function (th) { return Math.round(th.offsetWidth); }); }
+    var held = widths();
+    t.host.sendResult("all");
+    await t.until(function () { return names(t)[0] === "Desk 1"; }, "short values");
+    t.equal(widths(), held, "the columns keep their widths whatever the cells hold");
+    t.host.sendResult("long");
+    await t.until(function () { return names(t)[0] !== "Desk 1"; }, "the long values again");
     t.equal(t.$$(".note").length, 3, "every note full screen");
     t.equal(style(t, t.$(".note")).display, "block", "and none clamped");
     t.equal(t.text(".asked"), "Network asked for: " + "n".repeat(64), "the network asked for, on one line");
@@ -858,9 +909,9 @@
     });
   });
 
-  /* Where the sticky header ends: the cells stay at the top at full width, and the whole head under 560 px. */
+  /* Where the sticky header ends, or the top of the frame once a header that is not pinned has gone by. */
   function headBottom(t) {
-    return Math.max.apply(null, [t.$("thead")].concat(t.$$("th")).map(function (n) { return n.getBoundingClientRect().bottom; }));
+    return Math.max.apply(null, [0].concat([t.$("thead")].concat(t.$$("th")).map(function (n) { return n.getBoundingClientRect().bottom; })));
   }
   function between(t, node, bottom) {
     var b = node.getBoundingClientRect();
@@ -890,26 +941,25 @@
       t.equal(sent(t).length, 0, "opening a row sends nothing");
     });
   });
-  /* In a short frame with a stated height the table scrolls in its own box, under a header that takes much of it; at
-     320 px a row, a block of labelled lines, is taller than what is left. Its actions come first: they are brought
-     into sight, even when the top of the row then goes under the header. */
+  /* At 320 px the page scrolls, and in a short frame a row, a block of labelled lines, is taller than the frame. Its
+     actions come first: they are brought into sight, even when the top of the row then goes out of it. */
   [["a tap", "tap"], ["Enter", "key"]].forEach(function (how) {
-    S.scenario("A row taller than the box under its header, opened by " + how[0] + ", keeps its actions in sight", { sample: "all", width: 320, flags: Object.assign({ phone: true }, offers) }, async function (t) {
-      await open(t, 320, 260);
-      var table = t.$(".tablebox"), row = pick(t, "Phone 8"), bottom = function () { return table.getBoundingClientRect().bottom; };
-      table.scrollTop += row.getBoundingClientRect().bottom - bottom() + 2; // the row's name just in sight at the bottom
+    S.scenario("A row taller than the frame, opened by " + how[0] + ", keeps its actions in sight", { sample: "all", width: 320, flags: Object.assign({ phone: true }, offers) }, async function (t) {
+      await open(t, 320, 180);
+      var win = t.frame.contentWindow, row = pick(t, "Phone 8");
+      win.scrollTo(0, win.scrollY + row.getBoundingClientRect().bottom - 178); // the row's name just in sight at the bottom
       await t.sleep(60);
-      var before = table.scrollTop;
-      t.check(between(t, row, bottom()), "its name is in sight: " + before);
+      var before = win.scrollY;
+      t.check(between(t, row, 180), "its name is in sight: " + before);
       row.focus({ preventScroll: true });
       t[how[1]](row);
       await t.sleep(60);
       t.check(pick(t, "Phone 8").getAttribute("aria-expanded") === "true", "the row is open");
-      var space = bottom() - headBottom(t), tall = pick(t, "Phone 8").closest("tr").getBoundingClientRect().height;
-      t.check(tall > space, "the row is taller than the box under the header: " + tall + " in " + space);
-      t.check(table.scrollTop > before, "the table moves down to the row: " + before + " to " + table.scrollTop);
-      t.check(between(t, t.button("Trace path"), bottom()) && between(t, t.button("Diagnose"), bottom()),
-        "the row's actions are in sight: " + t.button("Diagnose").getBoundingClientRect().bottom + " in " + bottom());
+      var tall = pick(t, "Phone 8").closest("tr").getBoundingClientRect().height;
+      t.check(tall > 180, "the row is taller than the frame: " + tall);
+      t.check(win.scrollY > before, "the page moves down to the row: " + before + " to " + win.scrollY);
+      t.check(between(t, t.button("Trace path"), 180) && between(t, t.button("Diagnose"), 180),
+        "the row's actions are in sight: " + t.button("Diagnose").getBoundingClientRect().bottom);
       t.check(t.doc().activeElement === pick(t, "Phone 8"), "the row keeps focus");
       t.equal(sent(t).length, 0, "opening a row sends nothing");
     });

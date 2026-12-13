@@ -52,8 +52,8 @@ New backlog from that verification:
 
 ### P6a, who is on the network
 
-- [ ] #2 Phone-sized full screen shows less than one client: below 560 px let the page scroll and stop pinning the sort row. Rewrite the four self-test scenarios that pin the old behaviour.
-- [ ] #3 The wide table breaks IP, MAC and type mid-value below about 900 px: `nowrap`, tabular numbers, content-sized columns, raise the six-column breakpoint to about 760 px; self-test at 600 and 760 px.
+- [x] #2 Phone-sized full screen shows less than one client: below 560 px let the page scroll and stop pinning the sort row. Rewrite the four self-test scenarios that pin the old behaviour. *Below 760 px, where the six columns end (#3): 4 whole clients in sight at 394 x 731 once scrolled, from 1.*
+- [x] #3 The wide table breaks IP, MAC and type mid-value below about 900 px: `nowrap`, tabular numbers, content-sized columns, raise the six-column breakpoint to about 760 px; self-test at 600 and 760 px. *Columns sized in digits (IP, MAC, type) in a fixed table, so long values still cannot widen it; between 560 and 759 px a client's lines stand two abreast.*
 - [ ] #10 Narrow layout: a "Sort by" lead-in; Trace path and Diagnose inherit bold weight.
 - [ ] #11 Wording: "18 clients" on chips; "Show 4 more networks"; the count line's three forms; "the text of this reply" in `ClientsViewModel.cs:67`; Wired / Wi-Fi tokens instead of console types; "Trace path" vs "Trace its path".
 - [ ] #12 Filter: an empty-result row; type and network not searched; bare hex matched only from four characters.

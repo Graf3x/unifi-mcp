@@ -177,6 +177,13 @@ function besideKey(root, key) {
   };
 }
 
+/* The height a table's header takes over the rows: its own where the head or its cells are sticky, none where the page
+   lets it scroll by (a narrow layout). */
+function pinnedHeight(head) {
+  var cell = head.querySelector("th");
+  return [head, cell].some(function (n) { return n && getComputedStyle(n).position === "sticky"; }) ? head.getBoundingClientRect().height : 0;
+}
+
 /* Keeps the focus out from under a table's sticky header. A browser that scrolls a focused control into sight (Shift+Tab
    up the rows) stops it at the top edge of what scrolls, where the header lies over it, so both things that may scroll,
    the tables' own box and the document, are padded there by the tallest header's height. The page calls the function
@@ -185,7 +192,7 @@ function besideKey(root, key) {
 function roomUnderHeaders(box) {
   function measure() {
     var tallest = 0;
-    box.querySelectorAll("thead").forEach(function (head) { tallest = Math.max(tallest, head.getBoundingClientRect().height); });
+    box.querySelectorAll("thead").forEach(function (head) { tallest = Math.max(tallest, pinnedHeight(head)); });
     box.style.scrollPaddingTop = document.documentElement.style.scrollPaddingTop = Math.ceil(tallest) + "px";
   }
   var watch = window.ResizeObserver ? new ResizeObserver(measure) : null;
