@@ -257,6 +257,8 @@ A spreadsheet never evaluates a cell as a formula, and numbers stay numbers. The
 **D13. Staleness.** Every view shows "As of <time>" from the pinned window end for log data and from `builtAt` for other results, plus "(older than 10 minutes)" once it is. There is
 no timer. A message screen is a view too. The time is written in `hostContext.locale` and `hostContext.timeZone` where
 the host gives them and the browser knows them, else in the browser's own; "today" is today in that time zone.
+The system log's header and window end are the exception: they use the console's time zone, as its events do, and the
+summary line names it.
 
 **D14. Rules in C#, once.**
 

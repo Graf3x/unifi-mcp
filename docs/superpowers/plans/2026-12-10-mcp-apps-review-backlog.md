@@ -83,6 +83,21 @@ New backlog from that verification:
 - [x] #7 Tests: 21 of 49 mutations survive. Add a real-input Copy CSV check with `writeText` refused; hostile samples with an ignorable character before a formula and a formula on a later line; per-range `IGNORABLE` cases. *Six of ten independent mutations of the CSV guard survived the old table cases, none survive now. All four export samples include a hidden prefix and a later-line formula. A real click with both copy methods refused checks the bytes, selection and instructions.*
 - [x] #8 Split the CHANGELOG entry; say the file name's time is UTC; update the plan's D7 to match the spec. *Two entries describe the export controls and the spreadsheet data. The filename time is UTC and the plan and spec share the D7 contract.*
 
+### From the review of this batch
+
+Fable reviewed c091bea..3d428ad: approved, nothing blocking. It also found D13 and the log's summary line misdescribed in the plan and spec; both are corrected. All of these are Lows:
+
+- [ ] After a refused "Open full view", the host's own Expand leaves "The host kept this view where it is." on the full-screen page (clients, radios, system log, client path; device diagnostics clears it). Fix once, on entering full screen.
+- [ ] A second question to Claude keeps the first one's "Sent to Claude." beside the buttons while it is pending.
+- [ ] System log: a selected category or severity shows both its pressed toggle and an "Active filters" chip; only event types show one.
+- [ ] System log: removing a search filter, which has no toggle, moves the focus to the first filter button.
+- [ ] System log: an inline card with all four filters at 200 characters is 844 px tall at 320 px, over the 600 px cap. Realistic cases are 227 to 479 px.
+- [ ] System log: in a host with a height cap and no full screen, the "Show all" list is cut at the cap, and "Load older" is reachable by keyboard only.
+- [ ] System log: "Loaded 8 of 9 events" with no "Load older" when a repeated id was dropped (seen in a sample only).
+- [ ] System log: an invalid `hostContext.locale` turns "As of" and the window end into labelled UTC, although the zone is valid.
+- [ ] Clients: for an answer about one named network, the model context calls that network's count "on the site" (since 0ae5fb4).
+- [ ] CHANGELOG: some "Changed" bullets say "no longer" about views that were never released.
+
 ## Gates before P6e and P7
 
 - [ ] **S0:** the `ui/initialize` exchange from a real Claude host (devtools).
