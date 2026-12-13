@@ -58,8 +58,8 @@ New backlog from that verification:
 - [x] #11 Wording: "18 clients" on chips; "Show 4 more networks"; the count line's three forms; "the text of this reply" in `ClientsViewModel.cs:67`; Wired / Wi-Fi tokens instead of console types; "Trace path" vs "Trace its path". *"Trace path" in both views, named for its client. The count line has one form, "14 of 44 clients", with "in this view, 400 in total" after it when the view holds part. The server writes the type's plain words; the text answer keeps the console's. The radios note has the same new words for notes left out.*
 - [x] #12 Filter: an empty-result row; type and network not searched; bare hex matched only from four characters. *Every column is searched as drawn. Dots count as a MAC's separators only in groups of four, so an address no longer finds MACs.*
 - [x] #13 `viaMac` and `subnets` are sent but never drawn: draw them or drop them from the view's copy. *Dropped. Each row already names its device and its network beside its IP, so neither tells a reader more, and a subnet would push the count off a narrow chip; the text still gives the subnets. The view's copy of 300 plain clients goes from 47,199 to 38,447 characters, and a crowded answer keeps whole names where it cut them to 16.*
-- [ ] #14 Self-test gaps: 18 of 56 accessibility/wording mutations survive. Assert accessible names, add refused and unanswered full-screen requests, one 320 px scenario without touch.
-- [ ] #15 Records: add the deviations to the P6a plan section; fold the CHANGELOG bullets.
+- [x] #14 Self-test gaps: 18 of 56 accessibility/wording mutations survive. Assert accessible names, add refused and unanswered full-screen requests, one 320 px scenario without touch. *A fresh set of 38 such mutations: 20 survived before, none after. The refused request showed a defect: its sentence stayed on the page after a later try opened the full view (clients, radios, system log), fixed.*
+- [x] #15 Records: add the deviations to the P6a plan section; fold the CHANGELOG bullets. *The client table's bullets are one entry under Added; those that also cover other views stay.*
 
 ### P6b, system log
 

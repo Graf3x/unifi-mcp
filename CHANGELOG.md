@@ -39,21 +39,17 @@ follow [Semantic Versioning](https://semver.org/).
   ordinary counts when it shortens a page, groups bulky counts to leave room for events, and uses space freed by
   shorter text to show more rows.
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
-  clients that sorts by any column and filters by text or network. A row with a MAC (or, to trace, a client ID) can
-  ask Claude to trace its path or diagnose it. The view holds up to 300 clients and says how many it left out; the
-  text still lists them all. On a site with more clients than the 5,000 read, every count says "at least". When
-  the view holds part of the list, what Claude is told after a sort or filter counts the rows in the view apart from
-  the site's total ("6 of the 44 clients in this view (400 on the site)"). A network asked for whose details could
-  not be read shows "Clients could not be checked" and the text's sentence, not "0 clients", and offers no full view;
-  where the host opens it full screen itself, it shows the same words and no empty table.
-  Typed
-  filter text, the table's scroll and an opened row survive the host redrawing the view. A `network` or `siteId` over
-  200 characters gets a one-line refusal.
+  clients that sorts by any column and filters by network or by text in any column. Narrower than 760 px, each client
+  is a block of labelled lines and the whole page scrolls. A row with a MAC (or, to trace, a client ID) can ask Claude
+  to trace its path or diagnose it. The filter, the scroll and an opened row survive the host redrawing the view.
+  The view holds up to 300 clients and says how many it left out; the text still lists them all. On a site with more
+  clients than the 5,000 read, every count says "at least". Claude is told the counts after a sort or filter, with the
+  rows in the view apart from the site's total, and never the filter's text. A network asked for whose details could
+  not be read shows "Clients could not be checked", not "0 clients". A `network` or `siteId` over 200 characters gets a
+  one-line refusal.
 - A view too large for the answer keeps shrinking until its limits are exhausted, so a large client table still
   shows ten rows with shortened names rather than falling back to the text. The answer's size is measured as it is
   sent, with the fields the SDK adds and the JSON-RPC envelope, so it never passes the limit on the wire.
-- In the client table, opening a row near the bottom keeps its Trace path and Diagnose actions in sight, under a
-  host's height cap and in short frames.
 - `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
   "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
   negotiation take priority over historical errors or link drops. The answer reports when measurements are missing
@@ -78,14 +74,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 - In the client and radio tables, moving the focus up with Shift+Tab no longer leaves a control under the header that
   stays over the rows, and a focus ring is whole at the table's left edge.
-- The client table keeps its six columns only from 760 px of width, where an IP, a MAC and a type each fit on one line.
-  Narrower, each client is a block of labelled lines, and the whole page scrolls under no pinned header, so a phone
-  shows several clients at a time instead of less than one.
-- The client table's filter searches every column, type and network included, and says so when no client matches. One to
-  three hex digits alone no longer match nearly every MAC. Types read "Wired", "Wi-Fi" and "Teleport", in the CSV too,
-  and a network's chip says "18 clients".
-- The device diagnostics view's "Trace its path" is now "Trace path", as in the client table.
+- The device diagnostics view's "Trace its path" is now "Trace path", and is read out with the client's name.
 - "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
+  A host's earlier refusal no longer stays on the page after that.
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.
 - Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
