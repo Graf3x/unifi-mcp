@@ -48,14 +48,14 @@ public partial class FaqTests
         Assert.Equal(2, (int)v["networkTotal"]!);
         Assert.Null(v["partial"]); // the whole list was read
         Same("""
-            [{"name":"Main","vlan":1,"subnets":"192.168.1.1/24","known":true,"count":1},
-             {"name":"IoT","vlan":20,"subnets":"10.20.0.1/24","known":true,"count":1}]
+            [{"name":"Main","vlan":1,"known":true,"count":1},
+             {"name":"IoT","vlan":20,"known":true,"count":1}]
             """, v["networks"]);
-        // The official device list gives the name and the MAC of the device a client connects through; neither client
+        // The official device list gives the name of the device a client connects through; neither client
         // id here is a UUID, so none is carried.
         Same("""
-            [{"name":"nas","ip":"192.168.1.50","mac":"aa:bb:cc:00:00:01","type":"WIRED","network":"Main","vlan":1,"via":"Core Switch","viaMac":"00:00:00:00:00:02"},
-             {"name":"bulb","ip":"10.20.0.9","mac":"aa:bb:cc:00:00:02","type":"WIRELESS","network":"IoT","vlan":20,"via":"Core Switch","viaMac":"00:00:00:00:00:02"},
+            [{"name":"nas","ip":"192.168.1.50","mac":"aa:bb:cc:00:00:01","type":"WIRED","network":"Main","vlan":1,"via":"Core Switch"},
+             {"name":"bulb","ip":"10.20.0.9","mac":"aa:bb:cc:00:00:02","type":"WIRELESS","network":"IoT","vlan":20,"via":"Core Switch"},
              {"name":"laptop","ip":"172.16.0.5","type":"VPN"}]
             """, v["clients"]);
         Assert.Null(v["message"]);
@@ -112,7 +112,7 @@ public partial class FaqTests
         var (v, text, _) = await WhoResult(h);
         Same("""
             [{"name":"Main","vlan":1,"known":false,"count":0},
-             {"name":"IoT","vlan":20,"subnets":"10.20.0.1/24","known":true,"count":1}]
+             {"name":"IoT","vlan":20,"known":true,"count":1}]
             """, v["networks"]);
         Assert.Equal(1, (int)v["unknownSubnets"]!);
         Assert.Contains("## Main (VLAN 1): subnet unknown", text);
@@ -231,10 +231,10 @@ public partial class FaqTests
         Assert.Contains(client, text);
     }
 
-    // Ten rows whose names are between 17 and 32 characters look the same cut to 64 or to 32, but not to 16: an attempt
-    // that changes nothing must not end the shrink loop while it can still cut the names. Here the text, dense with
-    // accents that swell sixfold on the wire, leaves about 10,500 characters; ten rows with 30-character names (and each
-    // network's 18 additional subnets) need about 12,000, and with 16-character names about 8,000.
+    // A text dense with accents that swell sixfold on the wire leaves the view about 10,500 characters: ten rows with
+    // 30-character names (and the ten networks) fit in it whole. That an attempt which changes nothing (names of 17 to 32
+    // characters look the same cut to 64 or to 32) does not end the shrink loop is pinned in
+    // AnswerTests.A_view_that_cannot_shrink_falls_back_to_the_message.
     [Fact]
     public async Task Who_view_keeps_a_table_for_2000_clients_whose_names_fit_32_characters()
     {
@@ -245,6 +245,7 @@ public partial class FaqTests
         Assert.Equal(2000, (int)v["total"]!);
         var rows = v["clients"]!.AsArray();
         Assert.InRange(rows.Count, 10, 299);
+        Assert.All(rows, r => Assert.Equal(30, ((string)r!["name"]!).Length)); // none cut
         Assert.Equal(10, v["networks"]!.AsArray().Count);
         Assert.StartsWith($"This view has {rows.Count} of 2000 clients.", text);
         Assert.DoesNotContain("too large to send", text);
@@ -396,7 +397,7 @@ public partial class FaqTests
         // Each heading's count is its group's, and the group's rows are the rows under the heading.
         foreach (var n in v["networks"]!.AsArray())
         {
-            Assert.Contains($"## {(string?)n!["name"]} (VLAN {(int)n["vlan"]!}, {(string?)n["subnets"]}): {(int)n["count"]!} client(s)", text);
+            Assert.Matches($@"(?m)^## {(string?)n!["name"]} \(VLAN {(int)n["vlan"]!}, [^)]+\): {(int)n["count"]!} client\(s\)$", text);
             Assert.Equal((int)n["count"]!, rows.Count(r => (string?)r!["network"] == (string?)n["name"] && (int?)r["vlan"] == (int)n["vlan"]!));
         }
         Assert.Equal((int?)v["unmatched"] ?? 0, rows.Count(r => r!["network"] is null));
@@ -697,7 +698,7 @@ public partial class FaqTests
         Assert.Equal(64, clippedNet.Length);
         Same($$"""
             {"name":"{{ViewText.Clip(longName, ViewText.Name)}}","ip":"192.168.1.50","mac":"aa:bb:cc:00:00:01","type":"{{ViewText.Clip(new string('T', 40), 16)}}",
-             "network":"{{clippedNet}}","vlan":1,"via":"{{ViewText.Clip(longDevice, ViewText.Name)}}","viaMac":"00:00:00:00:00:0a"}
+             "network":"{{clippedNet}}","vlan":1,"via":"{{ViewText.Clip(longDevice, ViewText.Name)}}"}
             """, rows[0]);
         Assert.Equal(clippedNet, (string?)v["networks"]![0]!["name"]); // the chip and the row name the network alike
         // A MAC or an id that is not one is not carried (the page could only show it, never act on it); a device the
@@ -719,7 +720,6 @@ public partial class FaqTests
         var (v, _, _) = await WhoResult(h, "Main");
         Assert.Equal(["Device names could not be read, so Via shows the console's device ids."], Notes(v));
         Assert.Equal(Switch, (string?)v["clients"]![0]!["via"]);
-        Assert.Null(v["clients"]![0]!["viaMac"]);
     }
 
     [Fact]

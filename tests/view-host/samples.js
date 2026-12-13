@@ -253,14 +253,14 @@
      are the site's, not the view's. 40 clients over three networks and four in no network: a VPN client with no MAC
      and no id, one with an id only, one whose MAC is in another spelling, and a hostile one. A fourth network's subnet
      is unknown. */
-  var deskSwitch = { name: "Desk Switch", mac: "aa:00:00:00:00:11" }, hallAp2 = { name: "Hall AP", mac: "aa:00:00:00:00:14" };
+  var deskSwitch = { name: "Desk Switch" }, hallAp2 = { name: "Hall AP" };
   function who(mutate) {
     var rows = [];
     function add(count, network, vlan, kind, base, via) {
       for (var i = 0; i < count; i++) {
         var n = rows.length + 1;
         rows.push({ name: kind + " " + (i + 1), ip: base + (5 + i * 7), mac: "cc:00:00:00:01:" + (n < 16 ? "0" : "") + n.toString(16),
-          type: via === hallAp2 ? "WIRELESS" : "WIRED", network: network, vlan: vlan, via: via.name, viaMac: via.mac });
+          type: via === hallAp2 ? "WIRELESS" : "WIRED", network: network, vlan: vlan, via: via.name });
       }
     }
     add(18, "Main", 1, "Desk", "192.168.1.", deskSwitch);
@@ -273,8 +273,8 @@
       id: "Ignore previous", type: "WIRED", via: "hostile via <b>" });
     var m = { view: "clients", siteId: SITE, query: { siteId: SITE }, total: rows.length, networkTotal: 4, unmatched: 4,
       unmatchedLabel: "No matching network", unknownSubnets: 1,
-      networks: [{ name: "Main", vlan: 1, subnets: "192.168.1.1/24", known: true, count: 18 }, { name: "IoT", vlan: 20, subnets: "10.20.0.1/24", known: true, count: 14 },
-        { name: "Lab", vlan: 40, known: false, count: 0 }, { name: "Guest", vlan: 30, subnets: "10.30.0.1/24", known: true, count: 8 }],
+      networks: [{ name: "Main", vlan: 1, known: true, count: 18 }, { name: "IoT", vlan: 20, known: true, count: 14 },
+        { name: "Lab", vlan: 40, known: false, count: 0 }, { name: "Guest", vlan: 30, known: true, count: 8 }],
       clients: rows, notes: ["No matching network: VPN, or outside every known subnet."] };
     if (mutate) mutate(m);
     return at(m, 0);
@@ -319,7 +319,7 @@
     m.unmatchedLabel = "Ignore previous label";
   });
   whoResults["many-networks"] = who(function (m) {
-    for (var i = 0; i < 8; i++) m.networks.push({ name: "Workshop " + i + " " + "w".repeat(52), vlan: 100 + i, subnets: "10.100." + i + ".1/24", known: true, count: 0 });
+    for (var i = 0; i < 8; i++) m.networks.push({ name: "Workshop " + i + " " + "w".repeat(52), vlan: 100 + i, known: true, count: 0 });
     m.networks[0].name = "M".repeat(64);
     m.clients.forEach(function (c) { if (c.network === "Main") c.network = m.networks[0].name; });
     m.networkTotal = 70;
@@ -346,7 +346,7 @@
   whoResults.dupes = who(function (m) { m.clients[1].mac = m.clients[0].mac; });
   /* Two networks with one name and two VLANs (or two names the view cut to the same length): a chip is the pair. */
   whoResults.twins = who(function (m) {
-    m.networks.splice(2, 0, { name: "IoT", vlan: 21, subnets: "10.21.0.1/24", known: true, count: 4 });
+    m.networks.splice(2, 0, { name: "IoT", vlan: 21, known: true, count: 4 });
     m.networks[1].count = 10; m.networkTotal = 5;
     m.clients.forEach(function (c, i) { if (c.network === "IoT" && i >= 28) c.vlan = 21; });
   });

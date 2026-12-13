@@ -17,14 +17,14 @@ internal sealed record ClientsView(string View, string? SiteId, string BuiltAt, 
 internal sealed record ClientsQuery(string? Network, string? SiteId);
 
 /// <summary>A network's heading. <see cref="Known"/> is false when its details could not be read: subnet unknown, no rows.</summary>
-internal sealed record NetworkGroup(string Name, int Vlan, string? Subnets, bool Known, int Count);
+internal sealed record NetworkGroup(string Name, int Vlan, bool Known, int Count);
 
 /// <summary>
 /// One connected client. <see cref="Network"/> and <see cref="Vlan"/> are null for a client in no network that was read.
-/// In the view's copy <see cref="Mac"/> and <see cref="ViaMac"/> are canonical MACs and <see cref="Id"/> a UUID, or
-/// absent: they are the only fields the page may put into a message.
+/// In the view's copy <see cref="Mac"/> is a canonical MAC and <see cref="Id"/> a UUID, or absent: they are the only
+/// fields the page may put into a message.
 /// </summary>
-internal sealed record ClientRow(string Name, string? Id, string? Ip, string? Mac, string Type, string? Network, int? Vlan, string? Via, string? ViaMac);
+internal sealed record ClientRow(string Name, string? Id, string? Ip, string? Mac, string Type, string? Network, int? Vlan, string? Via);
 
 internal static class ClientsReading
 {
@@ -72,7 +72,7 @@ internal static class ClientsReading
         var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), $"{all.Count - (MaxNotes - 1)} more notes are in the text of this reply."];
         var model = screen with
         {
-            Networks = kept.Select(g => g with { Name = ViewText.Clip(g.Name, names), Subnets = ViewText.Clip(g.Subnets, ViewText.Note) }).ToList(),
+            Networks = kept.Select(g => g with { Name = ViewText.Clip(g.Name, names) }).ToList(),
             Clients = taken.Select(r => ForView(r, names)).ToList(), Total = rows.Count, NetworkTotal = groups.Count,
             UnknownSubnets = groups.Count(g => !g.Known) is > 0 and var unknown ? unknown : null,
             Notes = shown.Count == 0 ? null : shown.Select(n => ViewText.Clip(n, ViewText.Note)).ToList(),

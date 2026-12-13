@@ -57,7 +57,7 @@ New backlog from that verification:
 - [x] #10 Narrow layout: a "Sort by" lead-in; Trace path and Diagnose inherit bold weight.
 - [ ] #11 Wording: "18 clients" on chips; "Show 4 more networks"; the count line's three forms; "the text of this reply" in `ClientsViewModel.cs:67`; Wired / Wi-Fi tokens instead of console types; "Trace path" vs "Trace its path".
 - [ ] #12 Filter: an empty-result row; type and network not searched; bare hex matched only from four characters.
-- [ ] #13 `viaMac` and `subnets` are sent but never drawn: draw them or drop them from the view's copy.
+- [x] #13 `viaMac` and `subnets` are sent but never drawn: draw them or drop them from the view's copy. *Dropped. Each row already names its device and its network beside its IP, so neither tells a reader more, and a subnet would push the count off a narrow chip; the text still gives the subnets. The view's copy of 300 plain clients goes from 47,199 to 38,447 characters, and a crowded answer keeps whole names where it cut them to 16.*
 - [ ] #14 Self-test gaps: 18 of 56 accessibility/wording mutations survive. Assert accessible names, add refused and unanswered full-screen requests, one 320 px scenario without touch.
 - [ ] #15 Records: add the deviations to the P6a plan section; fold the CHANGELOG bullets.
 

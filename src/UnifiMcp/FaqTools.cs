@@ -125,13 +125,13 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 if (n.Details is null)
                 {
                     a.Line($"## {n.Name} (VLAN {n.Vlan}): subnet unknown").Line(notChecked).Line();
-                    groups.Add(new NetworkGroup(n.Name, n.Vlan, null, false, 0));
+                    groups.Add(new NetworkGroup(n.Name, n.Vlan, false, 0));
                     continue;
                 }
                 var members = homes.Where(c => ReferenceEquals(c.Home, n)).Select(c => c.Row with { Network = n.Name, Vlan = n.Vlan }).ToList();
                 a.Line($"## {n.Name} (VLAN {n.Vlan}, {n.Subnets}): {members.Count} client(s)");
                 a.Line(ClientTable(members));
-                groups.Add(new NetworkGroup(n.Name, n.Vlan, n.Subnets, true, members.Count));
+                groups.Add(new NetworkGroup(n.Name, n.Vlan, true, members.Count));
                 rows.AddRange(members);
                 if (n.Unreadable is { Count: > 0 })
                 {
@@ -464,10 +464,10 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         return new Networks(result, list.Complete);
     }
 
-    /// <summary>The site's devices by id: the name that labels a client's Via, and the MAC a view may ask about.</summary>
-    private async Task<Dictionary<string, (string Name, string? Mac)>> DevicesAsync(string site, CancellationToken ct) =>
+    /// <summary>The site's devices by id: the name that labels a client's Via.</summary>
+    private async Task<Dictionary<string, string>> DevicesAsync(string site, CancellationToken ct) =>
         (await console.GetAllAsync($"/v1/sites/{site}/devices", ct)).ToDictionary(d => TextOrNull(d, "id") ?? "",
-            d => (TextOrNull(d, "name") ?? "?", PathReading.Mac(d, "macAddress")));
+            d => TextOrNull(d, "name") ?? "?");
 
     private static string DescribePool(Net net, string? ip, Match match)
     {
@@ -490,12 +490,11 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
     /// A client as the console wrote it, with the device it connects through: the device's name, or the id the console
     /// gave when the device list does not name it (or could not be read). The caller sets its network.
     /// </summary>
-    private static ClientRow Row(JsonElement c, Dictionary<string, (string Name, string? Mac)>? devices)
+    private static ClientRow Row(JsonElement c, Dictionary<string, string>? devices)
     {
         var via = TextOrNull(c, "uplinkDeviceId");
-        var device = via is not null && devices is not null && devices.TryGetValue(via, out var found) ? found : ((string Name, string? Mac)?)null;
         return new(TextOrNull(c, "name") ?? "?", PathReading.Id(c), Ip(c), TextOrNull(c, "macAddress"), TextOrNull(c, "type") ?? "?", null, null,
-            via is null ? null : device?.Name ?? via, device?.Mac);
+            via is null ? null : devices?.GetValueOrDefault(via) ?? via);
     }
 
     private static string ClientTable(IEnumerable<ClientRow> rows) =>
