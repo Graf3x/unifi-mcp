@@ -33,10 +33,10 @@ Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as 
 
 New backlog from that verification:
 
-- [ ] On a 394 px phone the log's filters still take 705 px, so the first event row sits at y 967 of 731.
+- [x] On a 394 px phone the log's filters still take 705 px, so the first event row sits at y 967 of 731. *Filters start folded below 600 px. The first whole event and Find fit at 320, 371 and 394 px.*
 - [x] The host's own Expand on an unchecked clients answer opens bare column headers and a "Copy CSV" over no rows. *Full screen shows the card's sentence and notes there instead.*
-- [ ] With event types collapsed and one pressed, the "event: X ×" chip and the pressed chip both show.
-- [ ] (Same as P6b #2 below) the log full view scrolls sideways at 371–394 px.
+- [x] With event types collapsed and one pressed, the "event: X ×" chip and the pressed chip both show. *A selected event with a count has one pressed toggle. Values missing from the counts still have a remove button.*
+- [x] (Same as P6b #2 below) the log full view scrolls sideways at 371–394 px. *The same phone checks include the open filters.*
 
 ## Backlog
 
@@ -63,7 +63,7 @@ New backlog from that verification:
 
 ### P6b, system log
 
-- [ ] #2 The full view scrolls sideways below about 424 px: `input { width:100%; max-width:25rem }`.
+- [x] #2 The full view scrolls sideways below about 424 px: `input { width:100%; max-width:25rem }`. *Find takes the available width up to 25 rem.*
 - [ ] #8 Self-test pins the protocol but little of what the user sees (27 of 30 page mutations survive, including U4 "other" as a filter and U15 "Open full view" inside full view). Add a realistic sample, empty / no-counts / `isError` samples, width checks, touch check, first-row-in-view, focus checks, loading and error states, lifecycle screens.
 - [ ] #9 The count live region repeats itself; write only on change, debounce Find.
 - [ ] #10 "Load older" stays as a dead button at the end of the list.

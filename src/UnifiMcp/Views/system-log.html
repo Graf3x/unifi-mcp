@@ -56,16 +56,17 @@
   button[aria-disabled="true"] { border-style:dashed; cursor:default; }
   button[aria-pressed="true"] { border-color:var(--blue); font-weight:600; }
   button:focus-visible,input:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
-  input { width:25rem; padding:.4rem; }
+  input { width:100%; max-width:25rem; padding:.4rem; }
   textarea.copy { width:100%; min-height:6em; padding:.4rem; resize:vertical; color:inherit; background:var(--surface);
     border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
   textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
-  label { display:grid; gap:.2rem; }
+  summary { cursor:pointer; padding:.4rem 0; }
+  label { display:grid; grid-template-columns:minmax(0,1fr); gap:.2rem; }
   .highlights li,.categories li { min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .skeleton { min-height:38px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
   #status:not(:empty) { padding:.5rem 0; }
-  @media (max-width:479px), (any-pointer:coarse) { button,input { min-height:44px; min-width:44px; } }
-  html[data-touch="1"] :is(button,input) { min-height:44px; min-width:44px; }
+  @media (max-width:479px), (any-pointer:coarse) { button,input,summary { min-height:44px; min-width:44px; } }
+  html[data-touch="1"] :is(button,input,summary) { min-height:44px; min-width:44px; }
 </style>
 </head>
 <body>
@@ -134,7 +135,9 @@
   var highlights = el("ul", null, "highlights");
   compact.append(categories, highlights);
   var detail = el("section"), filters = el("div", null, "filters"), find = el("input");
-  var inlineFilters = el("details"); inlineFilters.append(el("summary", "Filters"));
+  var filterDisclosure = el("details"); filterDisclosure.append(el("summary", "Filters"));
+  var narrow = matchMedia("(max-width:599px)");
+  narrow.addEventListener("change", draw);
   find.type = "search"; find.maxLength = 200;
   var label = el("label", "Find in loaded events"); label.append(find);
   var count = el("p", "", "count"), events = el("ol", "", "events");
@@ -303,6 +306,7 @@
   }
   function drawFilters() {
     filters.replaceChildren();
+    var pressedEvents = new Set();
     [["category","categories","Categories"],["event","events","Events"]].forEach(function (field) {
       var bins = rowsOf(field[1]);
       if (!bins.length) return;
@@ -315,7 +319,10 @@
       (allEventTypes ? bins : top).forEach(function (r) {
         var text = r.name + " · " + r.count.toLocaleString();
         if (r.aggregate || !r.name || r.name.includes(",")) list.append(el("span", text, "chip"));
-        else toggleFilter(list, field[0], r.name, text);
+        else {
+          toggleFilter(list, field[0], r.name, text);
+          if (field[0] === "event" && app.canCallTools()) pressedEvents.add(r.name.toUpperCase());
+        }
       });
       if (top.length < bins.length) {
         var more = button(allEventTypes ? "Show fewer event types" : "Show all " + bins.length + " event types", "event-types", function () {
@@ -331,6 +338,7 @@
     var active;
     fields.forEach(function (key) {
       values(key).forEach(function (v) {
+        if (key === "event" && pressedEvents.has(v.toUpperCase())) return;
         if (!active) active = group("Active filters");
         filterButton(active, key, v, key + ": " + v + " ×", remove(key, v), true, true);
       });
@@ -362,8 +370,9 @@
     toggle.hidden = full;
     toggle.textContent = app.canDisplay("fullscreen") ? "Open full view" : expanded ? "Show less" : "Show all";
     if (open) {
-      if (full && inlineFilters.isConnected) inlineFilters.replaceWith(filters);
-      if (!full && !inlineFilters.isConnected) { filters.replaceWith(inlineFilters); inlineFilters.append(filters); }
+      var foldFilters = !full || narrow.matches;
+      if (!foldFilters && filterDisclosure.isConnected) filterDisclosure.replaceWith(filters);
+      if (foldFilters && !filterDisclosure.isConnected) { filters.replaceWith(filterDisclosure); filterDisclosure.append(filters); }
       events.setAttribute("aria-busy", String(busy));
       drawFilters(); drawRows();
       exports.hidden = !full;
@@ -435,7 +444,7 @@
   }
   function reset() {
     generation++; clearTimeout(timer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; closeCopy();
-    inlineFilters.open = false;
+    filterDisclosure.open = false;
     disable(toggle, false); find.value = ""; beside.say(""); root.removeAttribute("aria-busy"); app.elect(null);
   }
   app.onContext(function (c) {

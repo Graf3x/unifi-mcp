@@ -250,6 +250,28 @@
     t.check(t.text("header + p").includes("30 events matching event EXAMPLE_EVENT_TYPE_38, severity HIGH or VERY_HIGH, search Example message"), "filtered total names the filters");
     t.equal(t.$$(".categories li").length, 0, "no unfiltered category totals");
   });
+  [320,371,394].forEach(function (width) {
+    S.scenario("Phone log fits the first event and Find at " + width + " px", {
+      sample:"eventTypes", width:width, flags:{ fullscreen:true, serverTools:true },
+      context:{ deviceCapabilities:{ touch:true } }
+    }, async function (t) {
+      t.settings.full = { width:width, height:731 }; t.host.display("fullscreen");
+      await t.until(function () { return rows(t).length && t.doc().documentElement.clientWidth <= width; }, "phone full view");
+      function fits() {
+        var doc = t.doc().documentElement;
+        t.check(doc.scrollWidth <= doc.clientWidth, "page width " + doc.scrollWidth + " in " + doc.clientWidth);
+        t.check(t.$("input").getBoundingClientRect().right <= doc.clientWidth, "Find fits the page");
+      }
+      fits();
+      var row = rows(t)[0].getBoundingClientRect();
+      t.check(row.top >= 0 && row.bottom <= 731, "first event at " + row.top + " to " + row.bottom + " of 731");
+      var disclosure = t.$("details > summary");
+      t.check(disclosure && disclosure.getBoundingClientRect().height >= 44, "Filters has a touch-sized target");
+      t.tap(disclosure); fits();
+      t.check(chip(t, "event", "EXAMPLE_EVENT_TYPE_38").getBoundingClientRect().height >= 44, "pressed filter has a touch-sized target");
+      t.equal(calls(t).concat(context(t)), [], "opening Filters is local");
+    });
+  });
   S.scenario("H34c event types expand locally and leave room for events", { sample:"eventTypes", width:760, flags:{ serverTools:true, max600:true } }, function (t) {
     t.tap(t.button("Show all"));
     t.check(rows(t)[0].getBoundingClientRect().bottom <= 600, "the first event fits under the cap");
@@ -257,6 +279,7 @@
     var eventChips = function () { return t.$$("button[data-filter=event][aria-pressed]"); };
     t.equal(eventChips().map(function (b) { return b.dataset.value; }), [0,1,2,3,4,5,38].map(function (i) { return "EXAMPLE_EVENT_TYPE_" + i; }), "top six event types plus the pressed one");
     t.check(chip(t, "event", "EXAMPLE_EVENT_TYPE_38").getAttribute("aria-pressed") === "true", "pressed chip retained");
+    t.check(!t.button("event: EXAMPLE_EVENT_TYPE_38 ×"), "one control for the selected event");
     t.check(t.text(".filters").includes("Counts for the whole window, before filters."), "count scope is visible");
     t.tap(t.button("Show all 40 event types"));
     t.equal(eventChips().length, 40, "all types");
