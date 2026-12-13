@@ -126,6 +126,22 @@
       await t.sleep(150);
       t.equal(at(), title, "the focus after the host redraws the view");
     },
+    /* A host that keeps the view where it is (moderefuse): the card says so, and its button stays free, with the focus.
+       Asked again, and opened this time, the view has nothing left of the refusal. */
+    refusedFullView: async function (t) {
+      var KEPT = "The host kept this view where it is.";
+      t.button("Open full view").focus();
+      t.tap(t.button("Open full view"));
+      await t.until(function () { return t.text("#status") === KEPT; }, "the sentence");
+      await t.sleep(60);
+      var b = t.button("Open full view");
+      t.check(t.doc().documentElement.dataset.display !== "fullscreen" && b.getAttribute("aria-disabled") !== "true" && t.doc().activeElement === b, "still the card, the button free and focused");
+      t.flags.moderefuse = false;
+      t.tap(b);
+      await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "the host opens it the second time");
+      await t.sleep(60);
+      t.equal([t.text("#status"), t.fromView("ui/request-display-mode").length], ["", 2], "nothing is left of the refusal");
+    },
     /* The controls in a table's rows that the sticky header still covers once they take the focus, as Shift+Tab gives
        it: each is first scrolled to lie just under the header, at the top edge of what scrolls (box, else the
        document), then focused, which is when the browser brings it into sight. [] when none is. */

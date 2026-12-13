@@ -222,6 +222,7 @@
     t.equal(sent(t).length, 0, "nothing sent");
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", inline("mesh"), S.fullViewFocus);
+  S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", Object.assign(inline("mesh"), { flags: Object.assign({}, inline("mesh").flags, { moderefuse: true }) }), S.refusedFullView);
   S.scenario("Open full view asks the host once, and the way back is the host's", inline("mesh"), async function (t) {
     t.settings.full = { width: 800, height: 620 };
     var button = t.button("Open full view");

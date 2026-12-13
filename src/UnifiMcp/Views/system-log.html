@@ -154,6 +154,7 @@
   var toggle = button("Open full view", "toggle", function (event) {
     if (!app.canDisplay("fullscreen")) { expanded = !expanded; draw(); return; }
     var current = generation;
+    status.textContent = ""; // what an earlier try said
     disable(toggle, true);
     app.requestDisplayMode("fullscreen", event).then(function (r) {
       if (current === generation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";

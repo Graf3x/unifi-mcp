@@ -29,6 +29,13 @@
   function box(t) { return t.$("input[type=search]"); }
   function result(model) { return { _meta: { "unifi-network/view": model }, content: [{ type: "text", text: "Unrelated long answer" }] }; }
   function context(words) { return "The user is looking at the client table: " + words + ", on site " + SITE + "."; }
+  /* A node's accessible name as these pages give one: aria-label, else its text without what is hidden from a reader. */
+  function spoken(n) {
+    if (n.hasAttribute("aria-label")) return n.getAttribute("aria-label");
+    var copy = n.cloneNode(true);
+    Array.prototype.forEach.call(copy.querySelectorAll("[aria-hidden=true]"), function (h) { h.remove(); });
+    return copy.textContent;
+  }
   /* The host moves the view full screen, into a frame of this size, and states it. */
   async function open(t, width, height) {
     t.settings.full = { width: width, height: height };
@@ -263,6 +270,41 @@
     await t.until(function () { return !t.$("table") && t.button("Open full view"); }, "the summary again");
     t.check(t.doc().documentElement.scrollHeight <= 600, "short again");
     t.equal(sent(t).length, 0, "moving the view tells the model nothing");
+  });
+  /* "Open full view" where the host does not open it: the button locks while the host has the question, and the card says
+     how it ended. */
+  S.scenario("A host that keeps the view in the conversation: the card says so, and can ask again", inline("all", 320, { moderefuse: true }), async function (t) {
+    await S.refusedFullView(t);
+    t.check(!!t.$("table"), "the table");
+  });
+  S.scenario("A host that answers the full view with an error: the card says so, and opens the table in place instead", inline("all"), async function (t) {
+    t.flags.fullscreen = t.flags.inline = false; // what it declared, it no longer serves: -32601
+    t.tap(t.button("Open full view"));
+    await t.until(function () { return t.text("#status") === "The host did not open the full view."; }, "the sentence");
+    await t.until(function () { return t.button("Show all"); }, "another way to the rows");
+    t.check(!t.button("Open full view"), "and no button the host would refuse again");
+    t.tap(t.button("Show all"));
+    t.equal(rows(t).length, 44, "every row, in the card");
+    t.equal(t.text(".cut"), "The host may cut this card off below. Filter the table, or ask Claude about one network.", "and what to do where the host cuts it");
+  });
+  var silent = inline("all", 320, { modenever: true });
+  silent.clock = 0.02;
+  S.scenario("A host that never answers the full view: one question at a time, then the card says so", silent, async function (t) {
+    t.button("Open full view").focus();
+    t.tap(t.button("Open full view"));
+    t.check(locked(t.button("Open full view")), "locked while the host has the question");
+    t.tap(t.button("Open full view"));
+    t.equal(t.text("#status"), "", "nothing to say yet");
+    await t.until(function () { return t.text("#status") === "The host did not open the full view."; }, "the wait ends");
+    t.equal(t.fromView("ui/request-display-mode").length, 1, "one request");
+    t.check(!t.$("table") && !locked(t.button("Open full view")) && t.doc().activeElement === t.button("Open full view"), "still the card, the button free and focused");
+  });
+  S.scenario("A narrow frame has 44 px targets where the host says nothing of touch", inline("all", 320, { phone: false }), async function (t) {
+    t.equal(t.doc().documentElement.dataset.touch, undefined, "no word on touch");
+    t.check(tall(t) && fits(t, 320), "the card's button");
+    await open(t, 320, 620);
+    t.tap(pick(t, "Desk 1"));
+    t.check(tall(t) && fits(t, 320), "every control full screen, a row's actions too");
   });
   [320, 760].forEach(function (width) {
   S.scenario("Without full screen the table opens in place, and says when the host's cap cuts it: " + width + " px", inline("all", width, { fullscreen: false }), async function (t) {
@@ -774,6 +816,22 @@
     t.equal([pick(t, "Desk 1"), t.button("Trace path"), t.button("Diagnose")].map(function (b) { return style(t, b).fontWeight; }), ["600", "400", "400"], "name, actions");
     await open(t, 900, 620);
     t.equal(style(t, t.$("thead tr"), "::before").content, "none", "no lead-in over the columns of a wide table");
+  });
+  S.scenario("Every control and region has the name a screen reader should say", wide("all"), async function (t) {
+    t.equal([t.doc().documentElement.lang, t.doc().title, t.text("h1")], ["en", "Who is on the network", "Who is on the network"], "the page");
+    t.equal(t.$$("button").map(spoken), ["Open full view"], "the card's one control");
+    t.equal(t.$("#status").getAttribute("role"), "status", "what the page says later is read out");
+    await open(t, 900, 620);
+    t.tap(pick(t, "Desk 1"));
+    t.tap(sortButton(t, "IP"));
+    t.equal(t.$$("button, input").filter(function (n) { return !n.hidden && !n.closest("tbody"); }).map(spoken),
+      ["Copy CSV", "Filter clients by any column", "Main · VLAN 1 · 18 clients", "IoT · VLAN 20 · 14 clients", "Guest · VLAN 30 · 8 clients", "No matching network · 4 clients",
+        "Name", "IP", "MAC", "Type", "Network", "Via"], "the controls over the rows; the sort arrow is drawn only");
+    t.equal(t.$$("td .actions button").concat(pick(t, "Desk 1"), pick(t, "Sensor 1")).map(spoken), ["Trace path of Desk 1", "Diagnose Desk 1", "Desk 1", "Sensor 1"],
+      "a row's button is the client, its actions say whose they are");
+    t.equal([".chips", "table", "textarea.copy"].map(function (s) { return [t.$(s).getAttribute("role"), spoken(t.$(s))]; }),
+      [["group", "Networks"], ["table", "Connected clients"], [null, "The table as CSV, to copy"]], "the regions");
+    t.equal(box(t).placeholder, "Filter by any column", "and what the eye reads in the box says the same");
   });
   /* Text a stylesheet adds is part of an accessible name, unless its content gives an empty alternative after a "/". */
   S.scenario("The row's marker and the narrow layout's labels are drawn, and not read out", wide("all"), async function (t) {

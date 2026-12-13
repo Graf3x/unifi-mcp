@@ -245,6 +245,7 @@
     t.check(t.doc().documentElement.scrollHeight <= 600 && t.doc().documentElement.scrollWidth <= 320, "fits the cap");
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true } }, S.fullViewFocus);
+  S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true, moderefuse: true } }, S.refusedFullView);
   S.scenario("H34c a filtered summary names its filters and omits whole-window chips", { sample:"eventTypes" }, function (t) {
     t.check(t.text("header + p").includes("30 events matching event EXAMPLE_EVENT_TYPE_38, severity HIGH or VERY_HIGH, search Example message"), "filtered total names the filters");
     t.equal(t.$$(".categories li").length, 0, "no unfiltered category totals");

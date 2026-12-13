@@ -38,6 +38,7 @@
     });
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", options("wired"), S.fullViewFocus);
+  S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", Object.assign(options("wired"), { flags: Object.assign({}, options("wired").flags, { moderefuse: true }) }), S.refusedFullView);
   S.scenario("H25 stale port response", options("wired", true), async function (t) {
     t.host.holdNextAnswer();
     t.tap(t.button("Show port 7"));

@@ -616,6 +616,7 @@
     if (!expanded && app.canDisplay("fullscreen")) {
       actions.append(action("toggle", "Open full view", function (event, b) {
         var from = navigation;
+        status.textContent = ""; // what an earlier try said
         pending(b, true);
         app.requestDisplayMode("fullscreen", event).then(function (r) {
           if (from === navigation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";
