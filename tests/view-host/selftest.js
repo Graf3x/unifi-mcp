@@ -190,6 +190,7 @@
         t.check(text.slice(-2) === "\r\n", "the last row ends in CRLF");
         t.equal(text.split("\r\n").length - 1, rows, "a CRLF ends each row, and none is inside a cell");
         cells.formula.forEach(function (c) { t.check(text.indexOf("\"'" + quoted(c).slice(1)) >= 0, "prefixed and quoted: " + JSON.stringify(c)); });
+        t.check(text.includes(quoted(cells.multiline[1])) && !text.includes(quoted(cells.multiline[0])), "a later line keeps its formula guard");
         cells.plain.forEach(function (c) {
           t.check(text.indexOf(quoted(c)) >= 0 && text.indexOf("\"'" + quoted(c).slice(1)) < 0, "only quoted: " + JSON.stringify(c));
         });
@@ -548,7 +549,13 @@
     [[["=h", "b"], [[1, "x"], [2], "not a row", null]], "\uFEFF\"'=h\",\"b\"\r\n1,\"x\"\r\n2\r\n\r\n\r\n"],
     [[["h"], null], "\uFEFF\"h\"\r\n"],
     [[["h"], []], "\uFEFF\"h\"\r\n"],
-  ]);
+  ].concat([
+    // Ends of each control or format range, and singletons, at the start and after a pasted line break.
+    0x0001, 0x001F, 0x007F, 0x009F, 0x00AD, 0x061C, 0x180E, 0x200B, 0x200F, 0x202A, 0x202E, 0x2060, 0x2064, 0x2066, 0x206F
+  ].map(function (code) {
+    var part = String.fromCharCode(code) + "=2+2";
+    return one(part + "\n" + part, "\"'" + part + "\n'" + part + "\"");
+  })));
 
   /* A file's bytes, written out here by hand (UTF-8, as hex) and not built by csv, so a csv that drops or replaces a
      character outside the BMP, a quote or a line break cannot build the expected text too. The cell is a literal quote

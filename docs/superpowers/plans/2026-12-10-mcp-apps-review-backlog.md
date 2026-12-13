@@ -80,7 +80,7 @@ New backlog from that verification:
 ### P6c, CSV export
 
 - [ ] #6 Docs: a guarded cell shows a leading `'`; Excel may reformat date- or number-like strings; `;` locales and Data > From Text/CSV. D7 should promise "never evaluates a cell" and "numbers stay numbers", not that every cell shows as drawn.
-- [ ] #7 Tests: 21 of 49 mutations survive. Add a real-input Copy CSV check with `writeText` refused; hostile samples with an ignorable character before a formula and a formula on a later line; per-range `IGNORABLE` cases.
+- [x] #7 Tests: 21 of 49 mutations survive. Add a real-input Copy CSV check with `writeText` refused; hostile samples with an ignorable character before a formula and a formula on a later line; per-range `IGNORABLE` cases. *Six of ten independent mutations of the CSV guard survived the old table cases, none survive now. All four export samples include a hidden prefix and a later-line formula. A real click with both copy methods refused checks the bytes, selection and instructions.*
 - [ ] #8 Split the CHANGELOG entry; say the file name's time is UTC; update the plan's D7 to match the spec.
 
 ## Gates before P6e and P7

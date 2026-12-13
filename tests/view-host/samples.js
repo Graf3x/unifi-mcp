@@ -15,10 +15,11 @@
      "plain" ones only quoted. Each set carries them as csvCells. */
   var CSV_CELLS = {
     formula: ["=HYPERLINK(\"http://example.com\",\"x\")", "+1", "-cmd", "@SUM(A1)", "\tTab first", "\rCR first", "\nLF first",
-      "\uFF1D1+1", "\uFF0B1", "\uFF0D1", "\uFF20x", "-61"],
+      "\uFF1D1+1", "\uFF0B1", "\uFF0D1", "\uFF20x", "-61", "\u180E=2+2"],
+    multiline: ["before\n\u2064=2+2", "before\n'\u2064=2+2"], // source and expected guarded text
     plain: ["say \"hi\"", "a,b", "two\nlines"],
   };
-  function csvCells() { return CSV_CELLS.formula.concat(CSV_CELLS.plain); }
+  function csvCells() { return CSV_CELLS.formula.concat(CSV_CELLS.plain, CSV_CELLS.multiline[0]); }
   function at(model, msAgo) {
     var copy = {};
     Object.keys(model).forEach(function (k) { copy[k] = model[k]; });

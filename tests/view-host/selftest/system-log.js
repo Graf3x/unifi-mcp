@@ -648,6 +648,21 @@
     t.equal(t.text("#status"), C.KEYS_ALL, "the user is told to copy it themselves");
   });
 
+  S.real("H37 a real Copy CSV click leaves the safe CSV selected when copying is refused", options("csv"), "click Copy CSV", async function (t) {
+    var written = C.clipboard(t, false), commands = C.exec(t, false);
+    t.prompt("click Copy CSV");
+    await t.until(function () { return written.length > 0; }, "clipboard request", 60000);
+    t.prompt(null);
+    await t.until(function () { return !!t.text("#status"); }, "manual copy instructions");
+    var area = t.$("textarea.copy"), model = t.sample.results.csv;
+    t.equal(commands, ["copy"], "the command also got a chance");
+    t.equal(written, [C.build(t, CSV_HEAD, csvRows(model.items)).slice(1)], "clipboard bytes");
+    C.safe(t, written[0], t.sample.csvCells, model.items.length + 1, true);
+    t.check(area.readOnly && C.selected(t, area) && area.value === C.value(written[0]), "all CSV ready to copy by hand");
+    C.beside(t, "Press Ctrl+C (or Cmd+C) to copy.", t.button("Copy CSV"));
+    t.equal(sentOut(t), [], "the copy stays local");
+  });
+
   S.real("H36 a real click on Export CSV hands the host the file", options("csv", { downloadFile: true }), "click Export CSV", async function (t) {
     t.prompt("click Export CSV");
     await t.until(function () { return t.text("#status") === "Download started."; }, "the user's own export", 60000);
