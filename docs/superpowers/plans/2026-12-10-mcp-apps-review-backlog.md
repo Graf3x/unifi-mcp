@@ -12,9 +12,9 @@ Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as 
 
 ## Done
 
-- [x] **P6c #1 (High):** a formula after a tab or line break inside a CSV cell ran when the copied CSV was pasted into Excel. Fixed in a220097: every part after a run of tabs or line breaks gets the same `'` guard as the cell's start.
-- [x] **P6d:** all five of Astra's findings fixed (2b7fd6c) and confirmed by the Opus check; that check's L1 (sort button kept a stale scroll) and N1 fixed in 2f20985. The check counts as the phase's verification.
-- [x] **P6c second-round findings** (delayed refusal stealing the selection or focus, NUL): fixed and verified merge-ready by Astra at 53efbf9.
+- [x] **P6c #1 (High):** a formula after a tab or line break inside a CSV cell ran when the copied CSV was pasted into Excel. Fixed in 69a815d: every part after a run of tabs or line breaks gets the same `'` guard as the cell's start.
+- [x] **P6d:** all five of Astra's findings fixed (c036a49) and confirmed by the Opus check; that check's L1 (sort button kept a stale scroll) and N1 fixed in a627df2. The check counts as the phase's verification.
+- [x] **P6c second-round findings** (delayed refusal stealing the selection or focus, NUL): fixed and verified merge-ready by Astra at ecc2bad.
 
 ## Blocks merge
 
@@ -29,7 +29,7 @@ Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as 
 | 7 | P6b #5, #4 | The inline summary hides active filters and sets window-wide counts beside a filtered total; caption the full view's count groups. "Show all" in a host without full screen shows no events (the chips fill the 600 px cap). Collapse event chips to the top 6–8 plus pressed ones, behind a local "Show all N event types". | `system-log.html:196-219, 233, 246-256` | Astra |
 | 8 | P6b #6, #1 | No loading message (only dashed borders), no `aria-busy`, and a failed filter call's error appears off screen. Show "Loading…" and errors beside the control used. The inline card is clipped at 320 px with real data, against D12: add `minmax(0,1fr)` / `min-width:0`, give the summary sample a server-shaped time and a long message. | `system-log.html:46, 56, 61, 70, 250, 279-294`; `samples.js:337` | Astra |
 
-**Status: all eight fixed** (105944b..da39afd). Fable's verification confirmed 1–7, including a real paste into Excel for #1, and found "Load older" sentences drawn just below the fold for #8. da39afd fixes that in the shared `statusBeside` helper. All five view self-tests pass, normal and real input; `dotnet test` fails only the 7 ReleaseTests known on git 2.17.
+**Status: all eight fixed** (d72d492..a435c4c). Fable's verification confirmed 1–7, including a real paste into Excel for #1, and found "Load older" sentences drawn just below the fold for #8. a435c4c fixes that in the shared `statusBeside` helper. All five view self-tests pass, normal and real input; `dotnet test` fails only the 7 ReleaseTests known on git 2.17.
 
 New backlog from that verification:
 
@@ -85,7 +85,7 @@ New backlog from that verification:
 
 ### From the review of this batch
 
-Fable reviewed c091bea..3d428ad: approved, nothing blocking. It also found D13 and the log's summary line misdescribed in the plan and spec; both are corrected. All of these are Lows:
+Fable reviewed 0f4477c..6d5eb49: approved, nothing blocking. It also found D13 and the log's summary line misdescribed in the plan and spec; both are corrected. All of these are Lows:
 
 - [ ] After a refused "Open full view", the host's own Expand leaves "The host kept this view where it is." on the full-screen page (clients, radios, system log, client path; device diagnostics clears it). Fix once, on entering full screen.
 - [ ] A second question to Claude keeps the first one's "Sent to Claude." beside the buttons while it is pending.
@@ -95,7 +95,7 @@ Fable reviewed c091bea..3d428ad: approved, nothing blocking. It also found D13 a
 - [ ] System log: in a host with a height cap and no full screen, the "Show all" list is cut at the cap, and "Load older" is reachable by keyboard only.
 - [ ] System log: "Loaded 8 of 9 events" with no "Load older" when a repeated id was dropped (seen in a sample only).
 - [ ] System log: an invalid `hostContext.locale` turns "As of" and the window end into labelled UTC, although the zone is valid.
-- [ ] Clients: for an answer about one named network, the model context calls that network's count "on the site" (since 0ae5fb4).
+- [ ] Clients: for an answer about one named network, the model context calls that network's count "on the site" (since 74c5514).
 - [ ] CHANGELOG: some "Changed" bullets say "no longer" about views that were never released.
 
 ## Gates before P6e and P7

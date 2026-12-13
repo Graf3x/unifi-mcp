@@ -317,7 +317,7 @@ and [T]: `ui/initialize` (`protocolVersion`, `appInfo`, `appCapabilities`), `ui/
 
 | Date | Change | Why |
 |---|---|---|
-| 2026-12-08 | P2's acceptance now allows the added `createApp.pure = {};` line besides the two bracketing comment lines | Astra re-check N1: the old wording contradicted the plan's own "Bridge file" step. P2 shipped at `18a097a` with that line (`mcp-app-bridge.js:69`), so the amendment records what was accepted; no code changes. |
+| 2026-12-08 | P2's acceptance now allows the added `createApp.pure = {};` line besides the two bracketing comment lines | Astra re-check N1: the old wording contradicted the plan's own "Bridge file" step. P2 shipped at `3319b36` with that line (`mcp-app-bridge.js:69`), so the amendment records what was accepted; no code changes. |
 
 ### Host handshakes (S0, owner check A)
 
