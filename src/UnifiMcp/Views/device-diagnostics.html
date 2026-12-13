@@ -834,8 +834,9 @@
       buttons.appendChild(why);
     }
     if (canAsk && total === 1 && connected.length === 1 && connected[0].kind === "client" && isMac(connected[0].mac)) {
-      var trace = el("button", "action", "Trace its path");
+      var trace = el("button", "action", "Trace path");
       trace.type = "button";
+      trace.setAttribute("aria-label", "Trace path of " + connected[0].name);
       updateAction(trace);
       trace.addEventListener("click", function () {
         if (!trace.hasAttribute("aria-disabled")) say("Trace the network path of the client with MAC " + connected[0].mac + (state.model.siteId ? " on site " + state.model.siteId : "") + ".");

@@ -37,6 +37,9 @@ internal static class ViewText
     public const int Name = 64;
     public const int Note = 300;
 
+    /// <summary>The view's last note when it holds only some of them. The user reads it, and Claude has the rest in the text.</summary>
+    public static string MoreNotes(int left) => $"{left} more notes are not shown here; ask Claude for them.";
+
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(text))]
     public static string? Clip(string? text, int limit) =>
         text is null || text.Length <= limit ? text : Prefix(text, limit - 1) + "…";

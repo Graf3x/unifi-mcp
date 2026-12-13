@@ -32,14 +32,18 @@ internal static class ClientsReading
     private const int TypeLength = 16;
 
     /// <summary>
-    /// The view's copy of a row: names clipped, the MAC in canonical form or dropped when it is not one. The text keeps
-    /// the row as the console wrote it.
+    /// The view's copy of a row: names clipped, the MAC in canonical form or dropped when it is not one, and the type in
+    /// plain words. The text keeps the row as the console wrote it.
     /// </summary>
     public static ClientRow ForView(ClientRow r, int names) => r with
     {
         Name = ViewText.Clip(r.Name, names), Ip = Blank(ViewText.Clip(r.Ip, ViewText.Name)), Mac = PathReading.NormalizeMac(r.Mac),
-        Type = ViewText.Clip(r.Type, TypeLength), Network = ViewText.Clip(r.Network, names), Via = Blank(ViewText.Clip(r.Via, names)),
+        Type = TypeWord(r.Type), Network = ViewText.Clip(r.Network, names), Via = Blank(ViewText.Clip(r.Via, names)),
     };
+
+    // The client path view's words for a connection. A type this server does not know shows as the console wrote it.
+    private static string TypeWord(string type) =>
+        type switch { "WIRED" => "Wired", "WIRELESS" => "Wi-Fi", "TELEPORT" => "Teleport", _ => ViewText.Clip(type, TypeLength) };
 
     private static string? Blank(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
@@ -69,7 +73,7 @@ internal static class ClientsReading
 
         var lead = partial && notes.Count > 0 ? 1 : 0;
         var all = (narrowing is null ? notes : notes.Take(lead).Append(narrowing).Concat(notes.Skip(lead))).ToList();
-        var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), $"{all.Count - (MaxNotes - 1)} more notes are in the text of this reply."];
+        var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), ViewText.MoreNotes(all.Count - (MaxNotes - 1))];
         var model = screen with
         {
             Networks = kept.Select(g => g with { Name = ViewText.Clip(g.Name, names) }).ToList(),

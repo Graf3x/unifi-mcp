@@ -100,7 +100,7 @@ internal static class RadiosReading
             parts.Add($"The view cuts names to {ViewText.Name} characters; this text has them in full.");
         var narrowing = parts.Count == 0 ? null : string.Join(" ", parts);
         var all = (narrowing is null ? notes : notes.Prepend(narrowing)).ToList();
-        var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), $"{all.Count - (MaxNotes - 1)} more notes are in the text of this reply."];
+        var shown = all.Count <= MaxNotes ? all : [.. all.Take(MaxNotes - 1), ViewText.MoreNotes(all.Count - (MaxNotes - 1))];
         var model = screen with
         {
             Aps = kept.Select(ForView).ToList(), Offline = keptOffline.Select(ForView).ToList(),

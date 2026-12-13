@@ -16,7 +16,7 @@
   function sent(t) { return t.fromView("ui/message").concat(t.fromView("ui/update-model-context"), t.fromView("tools/call"), t.fromView("ui/download-file")); }
   function style(t, node, pseudo) { return t.frame.contentWindow.getComputedStyle(node, pseudo); }
   function text(n) { return n.textContent; }
-  function rows(t) { return t.$$("tbody tr"); }
+  function rows(t) { return t.$$("tbody tr:not(.empty)"); }
   function column(t, i) { return rows(t).map(function (r) { return r.children[i].textContent; }); }
   function names(t) {
     return rows(t).map(function (r) { var b = r.children[0].querySelector("button.pick"); return (b || r.children[0]).textContent; });
@@ -115,7 +115,7 @@
     t.type(input, "SENSOR");
     t.equal(rows(t).length, 14, "by name, in any case");
     t.check(t.doc().activeElement === input && input === box(t), "typing keeps the box, and its focus");
-    t.equal(t.text(".count"), "Showing 14 of 44 clients", "the count line");
+    t.equal(t.text(".count"), "14 of 44 clients", "the count line");
     await t.sleep(60);
     t.equal(sent(t).length, 0, "typing alone tells no one");
     t.type(input, "SENSOR", true);
@@ -129,9 +129,31 @@
     t.equal(names(t), ["Desk 10"], "by MAC without separators");
     t.type(input, "hall ap");
     t.equal(rows(t).length, 22, "by the device it connects through");
-    t.type(input, "wireless");
-    t.equal(rows(t).length, 0, "the type is not searched");
-    t.equal(t.text(".count"), "Showing 0 of 44 clients", "an empty result is counted");
+    t.type(input, "cc00.0000.010a");
+    t.equal(names(t), ["Desk 10"], "or in groups of four");
+    t.type(input, "CC:");
+    t.equal(rows(t).length, 41, "a part of a MAC, with its separator");
+    t.type(input, "cc00");
+    t.equal(rows(t).length, 41, "or from four bare digits");
+    ["cc", "c00", "00.00"].forEach(function (q) {
+      t.type(input, q);
+      t.equal(rows(t).length, 0, "too short, or an address, to be a part of a MAC: " + q);
+    });
+    t.type(input, "wi-fi");
+    t.equal(rows(t).length, 22, "by type");
+    t.type(input, "guest");
+    t.equal(names(t)[0] + rows(t).length, "Phone 18", "by network");
+    t.type(input, "vlan 20");
+    t.equal(rows(t).length, 14, "by its VLAN, as drawn");
+    t.type(input, "no matching");
+    t.equal(rows(t).length, 4, "and the clients in none, by what the table calls it");
+    t.check(!t.$("tr.empty"), "rows to show, and no more");
+    t.type(input, "nobody");
+    t.equal(rows(t).length, 0, "no client");
+    t.equal(t.text(".count"), "0 of 44 clients", "an empty result is counted");
+    var none = t.$("tbody tr.empty");
+    t.equal(none && [none.textContent, none.getAttribute("role"), none.children.length, none.children[0].getAttribute("role"), none.children[0].colSpan],
+      ["No client matches.", "row", 1, "cell", 6], "and the table says so, in a row across its columns");
     var clear = t.button("Clear filters");
     t.check(!clear.hidden, "a way back");
     t.tap(clear);
@@ -139,7 +161,7 @@
     t.check(t.doc().activeElement === box(t), "focus goes to the box when the button it was on is gone");
     t.equal(t.text(".count"), "44 clients", "everything again");
 
-    t.equal(t.$$("button.chip").map(text), ["Main · VLAN 1 · 18", "IoT · VLAN 20 · 14", "Guest · VLAN 30 · 8", "No matching network · 4"], "a chip per network, and one for the clients in none");
+    t.equal(t.$$("button.chip").map(text), ["Main · VLAN 1 · 18 clients", "IoT · VLAN 20 · 14 clients", "Guest · VLAN 30 · 8 clients", "No matching network · 4 clients"], "a chip per network, and one for the clients in none");
     t.equal(t.$$("span.chip").map(text), ["Lab · VLAN 40 · subnet unknown"], "a network with no rows is no filter");
     // The count is a live region that stays on the page, so a screen reader hears each new count: one that came new
     // with each redraw would be read as nothing.
@@ -147,7 +169,7 @@
     t.equal([live.getAttribute("role"), t.$$("[role=status]").filter(function (n) { return n.classList.contains("count"); }).length], ["status", 1], "the count is one status region");
     chip(t, "IoT").focus();
     t.tap(chip(t, "IoT"));
-    t.check(t.$(".count") === live && live.isConnected && live.textContent === "Showing 14 of 44 clients", "a chip changes the count in the same region: " + t.text(".count"));
+    t.check(t.$(".count") === live && live.isConnected && live.textContent === "14 of 44 clients", "a chip changes the count in the same region: " + t.text(".count"));
     t.equal(column(t, 4), new Array(14).fill("IoT (VLAN 20)"), "one network");
     t.equal(t.$$("button.chip").map(function (b) { return b.getAttribute("aria-pressed"); }), ["false", "true", "false", "false"], "pressed");
     t.check(t.doc().activeElement === chip(t, "IoT"), "the chip keeps focus");
@@ -173,11 +195,20 @@
     t.equal(t.fromView("tools/call").length, 0, "the page filters what it has: no call");
   });
 
+  S.scenario("A filter that leaves no client says so on a phone too, and of what: the rows in this view", wide("capped"), async function (t) {
+    await open(t, 394, 620);
+    t.type(box(t), "nobody");
+    var none = t.$("tbody tr.empty");
+    t.equal(none && none.textContent, "No client in this view matches.", "the site has more clients than this view");
+    t.equal(none && [style(t, none.children[0]).fontWeight, style(t, none.children[0], "::before").content], ["400", "none"], "a plain sentence, with no label and no bold");
+    t.check(fits(t, 394), "no sideways scroll");
+  });
+
   S.scenario("H30b inline at 320 px under the host's 600 px cap: the summary only", inline("all"), function (t) {
     var html = t.doc().documentElement;
     t.check(!t.$("table") && !t.$("input") && !t.$("button.chip"), "no table, filter or chip button in the conversation");
     t.equal(t.text(".summary"), "44 clients · No matching network: 4 · Subnet unknown: 1 network", "the counts");
-    t.equal(t.$$("li.chip").map(text), ["Main · VLAN 1 · 18", "IoT · VLAN 20 · 14", "Guest · VLAN 30 · 8", "Lab · VLAN 40 · subnet unknown"], "four networks, the busiest first");
+    t.equal(t.$$("li.chip").map(text), ["Main · VLAN 1 · 18 clients", "IoT · VLAN 20 · 14 clients", "Guest · VLAN 30 · 8 clients", "Lab · VLAN 40 · subnet unknown"], "four networks, the busiest first");
     t.check(!t.$("li.more"), "no more networks to count");
     t.equal(t.$$(".note").map(text), ["No matching network: VPN, or outside every known subnet."], "one note line");
     t.equal(t.$$("button").map(text), ["Open full view"], "one action");
@@ -204,7 +235,7 @@
   S.scenario("Inline: a named network, an empty one, a message and an old answer", inline("named"), async function (t) {
     t.equal(t.text(".summary"), "14 clients", "only that network's clients");
     t.equal(t.text(".asked"), "Network asked for: IoT", "what was asked for");
-    t.equal(t.$$("li.chip").map(text), ["IoT · VLAN 20 · 14"], "its chip");
+    t.equal(t.$$("li.chip").map(text), ["IoT · VLAN 20 · 14 clients"], "its chip");
     t.check(!t.$(".note"), "no note");
     t.host.sendResult("empty");
     await t.until(function () { return t.text(".summary") === "Clients could not be checked"; }, "the unread network: no count");
@@ -354,7 +385,7 @@
   S.scenario("H33 counts and VLANs that are not whole numbers are neither drawn as such nor sent", wide("hostile-numbers"), async function (t) {
     await open(t, 900, 620);
     t.equal(t.text(".count"), "44 clients", "the rows are counted when the total is not a number");
-    t.equal(chip(t, "IoT").textContent, "IoT · 0", "no VLAN and no count from text");
+    t.equal(chip(t, "IoT").textContent, "IoT · 0 clients", "no VLAN and no count from text");
     t.check(!chip(t, "Ignore"), "no chip for a count that is not one");
     t.tap(chip(t, "IoT"));
     t.equal(rows(t).length, 14, "the chip still filters");
@@ -499,10 +530,10 @@
   S.scenario("Two networks with one name are two chips: a chip is the name and the VLAN", wide("twins"), async function (t) {
     await open(t, 900, 620);
     function exact(label) { return t.$$("button.chip").filter(function (b) { return b.textContent === label; })[0] || null; }
-    t.check(exact("IoT · VLAN 20 · 10") && exact("IoT · VLAN 21 · 4"), "both chips");
-    t.tap(exact("IoT · VLAN 21 · 4"));
+    t.check(exact("IoT · VLAN 20 · 10 clients") && exact("IoT · VLAN 21 · 4 clients"), "both chips");
+    t.tap(exact("IoT · VLAN 21 · 4 clients"));
     t.equal(column(t, 4), new Array(4).fill("IoT (VLAN 21)"), "only the clients on VLAN 21");
-    t.tap(exact("IoT · VLAN 20 · 10"));
+    t.tap(exact("IoT · VLAN 20 · 10 clients"));
     t.equal(column(t, 4), new Array(10).fill("IoT (VLAN 20)"), "only the clients on VLAN 20");
     await t.until(function () { return contexts(t).length === 2; }, "the contexts");
     t.equal(contexts(t), [context("4 of 44 clients, network VLAN 21"), context("10 of 44 clients, network VLAN 20")], "each names its VLAN");
@@ -527,17 +558,17 @@
   S.scenario("Many networks: the busiest chips first, the rest behind one button", wide("many-networks"), async function (t) {
     await open(t, 900, 620);
     t.equal(t.$$("button.chip").length + t.$$("span.chip").length, 9, "eight networks and the clients in none");
-    var more = t.button("+4 networks");
+    var more = t.button("Show 4 more networks");
     t.check(more, "the rest are counted");
     t.check(t.text("#app").indexOf("+58 networks not in this view") > 0, "and so are the ones the answer left out");
     more.focus();
     t.tap(more);
     t.equal(t.$$("button.chip").length + t.$$("span.chip").length, 13, "every network");
-    t.check(t.doc().activeElement === t.button("Fewer networks"), "the button keeps focus");
+    t.check(t.doc().activeElement === t.button("Show fewer networks"), "the button keeps focus");
     t.check(fits(t, 900), "long names do not widen the page");
     t.tap(chip(t, "Workshop 7"));
     t.equal(rows(t).length, 0, "a network with no clients");
-    t.tap(t.button("Fewer networks"));
+    t.tap(t.button("Show fewer networks"));
     t.equal(t.$$("button.chip").length + t.$$("span.chip").length, 9, "eight again");
     t.equal(sent(t).filter(function (m) { return m.method !== "ui/update-model-context"; }).length, 0, "no call for any of it");
   });
@@ -564,9 +595,10 @@
   S.scenario("A view that holds part of the list says so", wide("capped"), async function (t) {
     await open(t, 900, 620);
     t.equal(t.$$(".note").map(text)[0], "This view has 44 of 400 clients. Ask for one network to see the rest.", "the narrowing note first");
-    t.equal(t.text(".count"), "Showing 44 of 44 clients in this view; 400 in total", "the count line tells loaded from total");
-    t.equal(chip(t, "Main").textContent, "Main · VLAN 1 · 374", "a chip counts the network, not the rows here");
+    t.equal(t.text(".count"), "44 clients in this view, 400 in total", "the count line tells loaded from total");
+    t.equal(chip(t, "Main").textContent, "Main · VLAN 1 · 374 clients", "a chip counts the network, not the rows here");
     t.tap(chip(t, "Main"));
+    t.equal(t.text(".count"), "18 of 44 clients in this view, 400 in total", "filtered, the same line counts what is left");
     await t.until(function () { return contexts(t).length === 1; }, "the context");
     t.equal(contexts(t)[0], context("18 of the 44 clients in this view (400 on the site), network VLAN 1"), "shown of the rows in this view, then the site's total");
   });
@@ -976,13 +1008,13 @@
 
   S.scenario("A cut client list: every count is a lower bound, and the context says so", inline("partial"), async function (t) {
     t.equal(t.text(".summary"), "At least 5000 clients · No matching network: at least 4 · Subnet unknown: 1 network · 44 in this view", "the counts, inline");
-    t.equal(t.$$("li.chip").map(text)[0], "Main · VLAN 1 · at least 4974", "a network's count too");
+    t.equal(t.$$("li.chip").map(text)[0], "Main · VLAN 1 · at least 4974 clients", "a network's count too");
     t.equal(t.$$(".note").map(text), [t.sample.results.partial.notes[0]], "the first note says why");
     t.settings.full = { width: 900, height: 620 };
     t.host.display("fullscreen");
     await t.until(function () { return t.$("table"); }, "the table");
-    t.equal(t.text(".count"), "Showing 44 of 44 clients in this view; at least 5000 in total", "the count line");
-    t.equal(chip(t, "No matching network").textContent, "No matching network · at least 4", "the chip of the clients in none");
+    t.equal(t.text(".count"), "44 clients in this view, at least 5000 in total", "the count line");
+    t.equal(chip(t, "No matching network").textContent, "No matching network · at least 4 clients", "the chip of the clients in none");
     t.tap(chip(t, "Main"));
     await t.until(function () { return contexts(t).length === 1; }, "the context");
     t.equal(contexts(t)[0], context("18 of the 44 clients in this view (at least 5000 on the site), network VLAN 1"), "shown of the rows in this view, then a lower bound");

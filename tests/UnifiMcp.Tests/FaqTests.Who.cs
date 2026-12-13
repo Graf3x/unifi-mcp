@@ -54,8 +54,8 @@ public partial class FaqTests
         // The official device list gives the name of the device a client connects through; neither client
         // id here is a UUID, so none is carried.
         Same("""
-            [{"name":"nas","ip":"192.168.1.50","mac":"aa:bb:cc:00:00:01","type":"WIRED","network":"Main","vlan":1,"via":"Core Switch"},
-             {"name":"bulb","ip":"10.20.0.9","mac":"aa:bb:cc:00:00:02","type":"WIRELESS","network":"IoT","vlan":20,"via":"Core Switch"},
+            [{"name":"nas","ip":"192.168.1.50","mac":"aa:bb:cc:00:00:01","type":"Wired","network":"Main","vlan":1,"via":"Core Switch"},
+             {"name":"bulb","ip":"10.20.0.9","mac":"aa:bb:cc:00:00:02","type":"Wi-Fi","network":"IoT","vlan":20,"via":"Core Switch"},
              {"name":"laptop","ip":"172.16.0.5","type":"VPN"}]
             """, v["clients"]);
         Assert.Null(v["message"]);
@@ -142,7 +142,7 @@ public partial class FaqTests
         // A client the console gives a UUID keeps it (lower case), the one handle a client without a MAC has.
         Same($$"""
             [{"name":"laptop","ip":"172.16.0.5","type":"VPN"},
-             {"name":"phone","id":"{{Remote.ToLowerInvariant()}}","type":"TELEPORT"}]
+             {"name":"phone","id":"{{Remote.ToLowerInvariant()}}","type":"Teleport"}]
             """, v["clients"]);
         Assert.Equal(2, (int)v["unmatched"]!);
         Assert.Contains("| laptop | 172.16.0.5 |  | VPN |  |", text);
@@ -390,8 +390,9 @@ public partial class FaqTests
         else Seed(h.Unifi);
         var (v, text, _) = await WhoResult(h);
         var rows = v["clients"]!.AsArray();
-        // Row for row, in the text's order: name, IP, MAC, type and via are the same words.
-        Assert.Equal(TableRows(text).Select(r => string.Join("|", r)),
+        // Row for row, in the text's order: name, IP, MAC and via are the same words, and the console's type in plain ones.
+        var types = new Dictionary<string, string> { ["WIRED"] = "Wired", ["WIRELESS"] = "Wi-Fi", ["VPN"] = "VPN" };
+        Assert.Equal(TableRows(text).Select(r => string.Join("|", r[0], r[1], r[2], types[r[3]], r[4])),
             rows.Select(r => string.Join("|", (string?)r!["name"], (string?)r["ip"] ?? "", (string?)r["mac"] ?? "", (string?)r["type"], (string?)r["via"] ?? "")));
         Assert.Equal(rows.Count, (int)v["total"]!);
         // Each heading's count is its group's, and the group's rows are the rows under the heading.
@@ -703,8 +704,8 @@ public partial class FaqTests
         Assert.Equal(clippedNet, (string?)v["networks"]![0]!["name"]); // the chip and the row name the network alike
         // A MAC or an id that is not one is not carried (the page could only show it, never act on it); a device the
         // list does not name shows as the id the console gave, as in the text.
-        Same($$"""{"name":"odd","ip":"192.168.1.51","type":"WIRED","network":"{{clippedNet}}","vlan":1,"via":"{{Gateway}}"}""", rows[1]);
-        Same($$"""{"name":"?","ip":"{{ViewText.Clip(longIp, ViewText.Name)}}","type":"WIRED"}""", rows[2]);
+        Same($$"""{"name":"odd","ip":"192.168.1.51","type":"Wired","network":"{{clippedNet}}","vlan":1,"via":"{{Gateway}}"}""", rows[1]);
+        Same($$"""{"name":"?","ip":"{{ViewText.Clip(longIp, ViewText.Name)}}","type":"Wired"}""", rows[2]);
         // The text keeps every name whole, and the MAC as the console wrote it.
         Assert.Contains($"## {longNet} (VLAN 1, 192.168.1.1/24): 2 client(s)", text);
         Assert.Contains($"| {longName} | 192.168.1.50 | AABBCC000001 | {new string('T', 40)} | {longDevice} |", text);
@@ -743,7 +744,7 @@ public partial class FaqTests
         Assert.All(notes, n => Assert.InRange(n.Length, 1, ViewText.Note));
         Assert.EndsWith("…", notes[0]);
         Assert.Equal(ViewText.Note, notes[1].Length);
-        Assert.Equal("5 more notes are in the text of this reply.", notes[4]); // the group and 8 unreadable subnets: 9, of which 4 are kept
+        Assert.Equal("5 more notes are not shown here; ask Claude for them.", notes[4]); // the group and 8 unreadable subnets: 9, of which 4 are kept
         Assert.Contains("Net 7's additional subnet", text);
     }
 }

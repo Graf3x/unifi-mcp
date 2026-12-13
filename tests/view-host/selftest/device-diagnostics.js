@@ -276,7 +276,8 @@
   S.scenario("H9 hostile: names are text; the messages carry the MAC and the exact question", { sample: "hostile", flags: ALL }, function (t) {
     t.equal(dd(t, "Connected"), "<img src=x onerror=alert(1)>", "the client's name as literal text");
     t.equal(t.$$("img").length + t.$$("b").length, 0, "no markup from a name");
-    t.tap(t.button("Trace its path"));
+    t.equal(t.button("Trace path").getAttribute("aria-label"), "Trace path of <img src=x onerror=alert(1)>", "the action names whose path, as the client table does");
+    t.tap(t.button("Trace path"));
     t.tap(t.button("Ask Claude why"));
     return t.until(function () { return t.fromView("ui/message").length === 2; }, "two ui/message").then(function () {
       var sent = t.fromView("ui/message").map(function (m) { return m.params; });
@@ -328,12 +329,12 @@
   S.scenario("H11 port 23: five names then +2 more, no trace; an unflagged port has no question and no note", { sample: "core", flags: ALL }, function (t) {
     t.port(23).click();
     t.equal(dd(t, "Connected"), "console, receiver, set-top box, speaker, tv +2 more", "connected");
-    t.equal(t.button("Trace its path"), null, "no trace for seven");
+    t.equal(t.button("Trace path"), null, "no trace for seven");
     t.equal(t.button("Ask Claude why"), null, "no question on an unflagged port");
     t.port(1).click();
     t.equal(t.button("Ask Claude why"), null, "no question on port 1");
     t.equal(t.$(".panel .note"), null, "no note on port 1");
-    t.equal(t.button("Trace its path"), null, "no trace for a device");
+    t.equal(t.button("Trace path"), null, "no trace for a device");
     return Promise.resolve();
   });
 
@@ -538,18 +539,18 @@
     t.tap(t.button("Ask Claude why"));
     return t.until(function () { return said(t) !== ""; }, "the status line", 3000).then(function () {
       t.equal(t.text("#status"), "Claude didn't confirm the message; it may be waiting for you in the chat.", "status");
-      t.check(t.button("Ask Claude why") && t.button("Trace its path"), "the buttons stay");
+      t.check(t.button("Ask Claude why") && t.button("Trace path"), "the buttons stay");
     });
   });
 
   // Without the bridge's -32601 latch this fails: the buttons would stay.
   S.scenario("H14 ui/message answered -32601 on a COMPAT host: the asking buttons go", { sample: "hostile", flags: caps({ message: false }), patch: compat("\"view-host|ui/message\": \"self-test only\"") }, function (t) {
-    t.check(t.button("Ask Claude why") && t.button("Trace its path"), "both drawn for a COMPAT host");
+    t.check(t.button("Ask Claude why") && t.button("Trace path"), "both drawn for a COMPAT host");
     t.tap(t.button("Ask Claude why"));
     return t.until(function () { return said(t) !== ""; }, "the status line").then(function () {
       t.equal(t.answerTo(t.fromView("ui/message")[0].id).error.code, -32601, "the host answered -32601");
       t.equal(t.text("#status"), "Claude did not take the message.", "status");
-      t.equal([t.button("Ask Claude why"), t.button("Trace its path")], [null, null], "the buttons are gone");
+      t.equal([t.button("Ask Claude why"), t.button("Trace path")], [null, null], "the buttons are gone");
       t.port(2).click();
       t.port(1).click();
       t.equal(t.button("Ask Claude why"), null, "and stay gone");
@@ -791,7 +792,7 @@
 
   function noAsking(t) {
     t.equal(t.button("Ask Claude why"), null, "no Ask Claude why on flagged port 1");
-    t.equal(t.button("Trace its path"), null, "no Trace its path for port 1's one client");
+    t.equal(t.button("Trace path"), null, "no Trace its path for port 1's one client");
     t.tap(t.port(2));
     t.tap(t.port(1));
     return t.sleep(300).then(function () {
@@ -936,7 +937,7 @@
     t.equal(t.$$("button.tile").length, 0, "no tile is a button");
     t.host.sendResult("hostile");
     return t.until(function () { return t.text("h1") === "Lab Switch"; }, "Lab Switch").then(function () {
-      t.equal([t.button("Ask Claude why"), t.button("Trace its path"), t.$("#refresh")], [null, null, null], "no asking buttons, no Refresh");
+      t.equal([t.button("Ask Claude why"), t.button("Trace path"), t.$("#refresh")], [null, null, null], "no asking buttons, no Refresh");
       t.tap(t.port(2));
       return t.sleep(300);
     }).then(function () {
@@ -948,7 +949,7 @@
   // own() this fails.
   S.scenario("synthetic input does not count as the user's: no message, no context", { sample: "hostile", flags: ALL, trusted: true }, function (t) {
     t.tap(t.button("Ask Claude why"));
-    t.key(t.button("Trace its path"));
+    t.key(t.button("Trace path"));
     t.activate(t.button("Ask Claude why"));
     return t.sleep(100).then(function () {
       t.equal(t.text("#status"), NOTHING_SENT, "the status says nothing was sent, not that Claude refused");
@@ -980,8 +981,8 @@
     t.equal(t.text("h1"), "Odd Switch", "the device");
     t.equal(t.$("#refresh"), null, "no Refresh");
     t.equal(t.button("Ask Claude why"), null, "no question on flagged port 1");
-    t.check(t.button("Trace its path"), "the trace names only the client's valid MAC: drawn");
-    t.tap(t.button("Trace its path"));
+    t.check(t.button("Trace path"), "the trace names only the client's valid MAC: drawn");
+    t.tap(t.button("Trace path"));
     t.tap(t.port(2));
     return t.until(function () { return t.fromView("ui/message").length === 1 && contexts(t).length === 1; }, "the trace and the context").then(function () {
       t.equal(contexts(t), ["The user is looking at Odd Switch in the device diagnostics view, port 2 (\"Port 2\"; up)."], "the context, without the MAC");
@@ -1044,7 +1045,7 @@
     return t.sleep(300).then(function () {
       t.equal(t.fromView("ui/message").length, 0, "no ui/message");
       t.equal(t.text("#status"), NOTHING_SENT, "status");
-      t.tap(t.button("Trace its path"));
+      t.tap(t.button("Trace path"));
       return t.until(function () { return t.fromView("ui/message").length === 1; }, "a short message still goes");
     });
   });
@@ -1145,7 +1146,7 @@
         t.host.send(resultOf(t.sample.results.hostile));
         return t.until(function () { return t.text("h1") === "Lab Switch"; }, "Lab Switch");
       }).then(function () {
-        t.equal([t.button("Ask Claude why"), t.button("Trace its path"), t.$("#refresh")], [null, null, null], "no asking buttons, no Refresh");
+        t.equal([t.button("Ask Claude why"), t.button("Trace path"), t.$("#refresh")], [null, null, null], "no asking buttons, no Refresh");
         t.tap(t.port(2));
         return t.sleep(300);
       }).then(function () {
@@ -1186,7 +1187,7 @@
     ["say(whyMessage(device, port));", "say(new Array(8001).join(\"x\"));"],
     ["say(\"Trace the network path of the client with MAC \" + connected[0].mac + (state.model.siteId ? \" on site \" + state.model.siteId : \"\") + \".\");", "say(new Array(8002).join(\"x\"));"],
   ] }, function (t) {
-    t.tap(t.button("Trace its path")); // 8,001
+    t.tap(t.button("Trace path")); // 8,001
     return t.sleep(300).then(function () {
       t.equal(t.fromView("ui/message").length, 0, "8,001 characters: no ui/message");
       t.equal(said(t), NOTHING_SENT, "status");
@@ -2265,7 +2266,7 @@
     t.check(liveRegion(t) && said(t) === notice.textContent, "the live region announces the notice");
     t.check(t.doc().activeElement === ask, "supersession leaves keyboard focus on Ask");
     var calls = t.fromView("tools/call").length;
-    [ask, t.button("Trace its path"), t.$("#refresh")].forEach(function (button) {
+    [ask, t.button("Trace path"), t.$("#refresh")].forEach(function (button) {
       t.check(!button.disabled && locked(button) && button.getAttribute("aria-describedby") === notice.id, button.textContent + " stays focusable and explains its lock");
       t.key(button);
     });
@@ -2370,7 +2371,7 @@
       t.tap(tileNamed(t, "Core Switch"));
       await t.until(function () { return yielded(t.doc()) && t.text("h1") === "Core Switch"; }, "the older copy to arrive superseded");
       t.equal(t.text("#notice"), banner("Core Switch"), "the notice identifies the destination");
-      [t.$("#refresh"), t.button("Ask Claude why"), t.button("Trace its path")].forEach(function (b) {
+      [t.$("#refresh"), t.button("Ask Claude why"), t.button("Trace path")].forEach(function (b) {
         t.check(locked(b) && b.getAttribute("aria-describedby") === "notice", b.textContent + " drawn locked");
         t.tap(b);
       });
@@ -3409,12 +3410,12 @@
   });
 
   S.scenario("H29 invalid site hides both questions", { sample: "hostileSite", flags: ALL }, function (t) {
-    t.equal([t.button("Ask Claude why"), t.button("Trace its path")], [null, null], "no question can send the supplied site");
+    t.equal([t.button("Ask Claude why"), t.button("Trace path")], [null, null], "no question can send the supplied site");
     t.equal([contexts(t), t.fromView("ui/message")], [[], []], "nothing sent");
   });
 
   S.scenario("H29 a saved device without a site still asks both questions", { sample: "savedDevice", flags: ALL }, async function (t) {
-    t.tap(t.button("Trace its path"));
+    t.tap(t.button("Trace path"));
     t.tap(t.button("Ask Claude why"));
     await t.until(function () { return t.fromView("ui/message").length === 2; }, "the two saved-card questions");
     var questions = t.fromView("ui/message").map(function (m) { return m.params.content[0].text; });

@@ -81,6 +81,10 @@ follow [Semantic Versioning](https://semver.org/).
 - The client table keeps its six columns only from 760 px of width, where an IP, a MAC and a type each fit on one line.
   Narrower, each client is a block of labelled lines, and the whole page scrolls under no pinned header, so a phone
   shows several clients at a time instead of less than one.
+- The client table's filter searches every column, type and network included, and says so when no client matches. One to
+  three hex digits alone no longer match nearly every MAC. Types read "Wired", "Wi-Fi" and "Teleport", in the CSV too,
+  and a network's chip says "18 clients".
+- The device diagnostics view's "Trace its path" is now "Trace path", as in the client table.
 - "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.
