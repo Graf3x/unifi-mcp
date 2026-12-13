@@ -65,11 +65,11 @@ New backlog from that verification:
 
 - [x] #2 The full view scrolls sideways below about 424 px: `input { width:100%; max-width:25rem }`. *Find takes the available width up to 25 rem.*
 - [ ] #8 Self-test pins the protocol but little of what the user sees (27 of 30 page mutations survive, including U4 "other" as a filter and U15 "Open full view" inside full view). Add a realistic sample, empty / no-counts / `isError` samples, width checks, touch check, first-row-in-view, focus checks, loading and error states, lifecycle screens.
-- [ ] #9 The count live region repeats itself; write only on change, debounce Find.
+- [x] #9 The count live region repeats itself; write only on change, debounce Find. *Find filters immediately and announces its settled count after 250 ms. Redrawing an unchanged count makes no announcement.*
 - [x] #10 "Load older" stays as a dead button at the end of the list. *The button disappears at the end of exact or partial results and at the 1,000-event cap.*
 - [x] #11 Focus after × goes to Find; consider focusing the first new row after "Load older". *Removal returns focus to the matching toggle or another filter. Paging focuses the first new Find match, or the count at the end, only while the button still holds focus.*
 - [x] #12 Filter groups lack `role="group"` and labels; "×" is read as "times"; inline lists have no caption. *Visible headings name the groups and summary lists. A remove button names the action, filter and value.*
-- [ ] #13 A filter change clears the Find text silently: keep it or pin the decision.
+- [x] #13 A filter change clears the Find text silently: keep it or pin the decision. *Keep Find across paging and filter changes in the same window. A new host answer starts with an empty box.*
 - [ ] #14 The summary mixes the viewer's and the console's time zones.
 - [ ] #15 `until` description says "Omit for now".
 - [ ] #16 CHANGELOG entry reads as a fix log; mention the 200-character refusal.

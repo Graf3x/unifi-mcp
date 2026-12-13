@@ -58,6 +58,7 @@
       await t.until(function () { return rows(t).length === (page + 1) * 200; }, "next 200");
     }
     t.check(older(t).hidden && disabled(older(t)) && t.text("#app").includes("Narrow with a filter to see older events"), "cap and guidance");
+    t.equal(t.text(".count"), "Loaded 1,000 of 1,200 events.", "formatted counts");
     t.tap(older(t)); await t.sleep(40); t.equal(calls(t).length, 4, "no sixth page");
   });
   S.scenario("H31b a smaller echoed limit walks the original order", options("shrunk"), async function (t) {
@@ -133,6 +134,39 @@
     await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "theme");
     t.check(t.$("input") === box && t.doc().activeElement === box, "same focused input");
     t.equal(calls(t).concat(context(t)), [], "no tool or model call");
+  });
+  S.scenario("Find updates rows immediately and announces the settled count once", options(), async function (t) {
+    var count = t.$(".count"), writes = [];
+    var watch = new MutationObserver(function () { writes.push(count.textContent); });
+    watch.observe(count, { childList:true, characterData:true, subtree:true });
+    try {
+      t.host.themeChanged(t.other);
+      await t.until(function () { return t.doc().documentElement.dataset.theme === t.other; }, "redraw");
+      t.equal(writes, [], "unchanged count stays silent");
+      t.type(t.$("input"), "missing", false); await t.sleep(40);
+      t.type(t.$("input"), "message 2", false); await t.sleep(40);
+      t.equal(messages(t), ["Example message 2"], "Find already filtered the list");
+      t.equal(writes, [], "no intermediate announcement while typing");
+      await t.until(function () { return count.textContent === "Loaded 3 of 9 events. Find shows 1."; }, "settled count");
+      t.equal(writes, ["Loaded 3 of 9 events. Find shows 1."], "one announcement");
+    } finally { watch.disconnect(); }
+  });
+  S.scenario("Find survives a server filter and resets for a different answer", options(), async function (t) {
+    t.type(t.$("input"), "message 5", false);
+    t.tap(chip(t, "category", "AUDIT"));
+    await t.until(function () { return context(t).length === 1; }, "filter accepted");
+    t.equal(t.$("input").value, "message 5", "same local Find");
+    t.equal(messages(t), ["Example message 5"], "applied to replacement rows");
+    t.check(!context(t)[0].includes("message 5") && !JSON.stringify(calls(t)).includes("message 5"), "local Find stays in the page");
+    t.host.sendResult("other");
+    await t.until(function () { return !t.$("input").value; }, "new answer clears Find");
+  });
+  S.scenario("Loaded count describes a later starting page until the filters change", options("laterStart"), async function (t) {
+    t.equal(t.text(".count"), "Loaded 3 of 9 events, starting at event 4.", "original page starts part way through");
+    t.tap(older(t)); await t.until(function () { return messages(t).length === 6; }, "last page");
+    t.equal(t.text(".count"), "Loaded 6 of 9 events, starting at event 4.", "the original offset survives paging");
+    t.tap(chip(t, "severity", "HIGH")); await t.until(function () { return context(t).length === 1; }, "filtered first page");
+    t.check(!t.text(".count").includes("starting at"), "filtered replacement starts at the beginning");
   });
   S.scenario("Event chips and severity toggles preserve the other filters", options(), async function (t) {
     var base = t.sample.results.first.query;

@@ -81,7 +81,7 @@
   var root = document.getElementById("app"), status = document.getElementById("status");
   var context = {}, model = null, counts = null, loaded = [], generation = 0, busy = false, answered = false, expanded = false, timer;
   var fields = ["category", "event", "severity", "search"];
-  var allEventTypes = false;
+  var allEventTypes = false, startOffset = 0, countTimer;
 
   function el(tag, text, cls) {
     var n = document.createElement(tag);
@@ -172,7 +172,7 @@
       .finally(function () { if (current === generation) { disable(toggle, false); draw(); } });
   });
   // Find is entirely local. No commit/change handler can send its value, including a browser commit during replacement.
-  find.addEventListener("input", function () { if (model && detail.isConnected) drawRows(); });
+  find.addEventListener("input", function () { if (model && detail.isConnected) drawRows(true); });
 
   function rowsOf(key) {
     var rows = counts && counts[key];
@@ -185,7 +185,7 @@
       return !needle || [e.time,e.severity,e.category,e.event,e.message].some(function (v) { return typeof v === "string" && v.toLowerCase().includes(needle); });
     });
   }
-  function drawRows() {
+  function drawRows(typing) {
     var needle = find.value.trim().toLowerCase(), fragment = document.createDocumentFragment();
     shown().forEach(function (e) {
       var row = el("li"), meta = el("div", null, "meta");
@@ -194,7 +194,13 @@
     });
     var visible = fragment.childElementCount;
     events.replaceChildren(fragment);
-    count.textContent = "This view has " + loaded.length + " of " + total() + " events." + (needle ? " " + visible + " match your search." : "");
+    var text = "Loaded " + loaded.length.toLocaleString() + " of " + total() + " events" +
+      (startOffset && loaded.length ? ", starting at event " + (startOffset + 1).toLocaleString() : "") + "." +
+      (needle ? " Find shows " + visible.toLocaleString() + "." : "");
+    clearTimeout(countTimer);
+    function announce() { if (count.textContent !== text) count.textContent = text; }
+    if (typing) countTimer = setTimeout(announce, 250);
+    else announce();
     if (!visible) events.append(el("li", needle ? "No loaded events match." : "No events."));
     if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the list shows
   }
@@ -449,7 +455,7 @@
       if (!change && next.partial) next.total = Math.max(model.total, next.total);
       if (!change && document.activeElement === older) firstNew = shown().length;
       model = next;
-      if (change) { loaded = []; counts = next.counts; find.value = ""; }
+      if (change) { loaded = []; counts = next.counts; startOffset = 0; }
       loaded = dedupe(loaded.concat(next.items)).slice(0, MAX);
       beside.say("");
       if (change) tell();
@@ -472,7 +478,7 @@
     return block ? block.text : "The answer is in the text of this reply.";
   }
   function reset() {
-    generation++; clearTimeout(timer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; closeCopy();
+    generation++; clearTimeout(timer); clearTimeout(countTimer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; closeCopy();
     filterDisclosure.open = false;
     disable(toggle, false); find.value = ""; beside.say(""); root.removeAttribute("aria-busy"); app.elect(null);
   }
@@ -493,7 +499,7 @@
       asOf.textContent = stamp(m.builtAt); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
     }
     if (!valid(m)) { root.textContent = answerText(r); return; }
-    model = m; counts = m.counts; loaded = dedupe(m.items);
+    model = m; counts = m.counts; loaded = dedupe(m.items); startOffset = m.page * m.query.limit;
     root.replaceChildren(head, summary, note, compact, toggle); draw();
   });
   app.onCancelled(function (c) { answered = true; reset(); root.textContent = "The call was cancelled." + (c.reason ? " " + c.reason : ""); });

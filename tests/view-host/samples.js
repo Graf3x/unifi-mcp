@@ -404,6 +404,7 @@
     summary: summaryLog, first: logPage(firstQuery), other: logPage(Object.assign({}, firstQuery, { siteId: BRANCH, category: "AUDIT" })),
     eventTypes: logPage(Object.assign({}, firstQuery, { until:end - 5, event:"EXAMPLE_EVENT_TYPE_38", severity:"HIGH,VERY_HIGH" })),
     shrunk: logPage(Object.assign({}, firstQuery, { until: end - 1, limit: 200 })),
+    laterStart: logPage(Object.assign({}, firstQuery, { page:1 })),
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
     partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
     historical: logPage(Object.assign({}, firstQuery, { until:end - 86400000, severity:"low" })),
