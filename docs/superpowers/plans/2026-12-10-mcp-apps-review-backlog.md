@@ -79,9 +79,9 @@ New backlog from that verification:
 
 ### P6c, CSV export
 
-- [ ] #6 Docs: a guarded cell shows a leading `'`; Excel may reformat date- or number-like strings; `;` locales and Data > From Text/CSV. D7 should promise "never evaluates a cell" and "numbers stay numbers", not that every cell shows as drawn.
+- [x] #6 Docs: a guarded cell shows a leading `'`; Excel may reformat date- or number-like strings; `;` locales and Data > From Text/CSV. D7 should promise "never evaluates a cell" and "numbers stay numbers", not that every cell shows as drawn. *The README and both D7 sections cover guarded text, Excel formatting and comma-delimited import in semicolon locales.*
 - [x] #7 Tests: 21 of 49 mutations survive. Add a real-input Copy CSV check with `writeText` refused; hostile samples with an ignorable character before a formula and a formula on a later line; per-range `IGNORABLE` cases. *Six of ten independent mutations of the CSV guard survived the old table cases, none survive now. All four export samples include a hidden prefix and a later-line formula. A real click with both copy methods refused checks the bytes, selection and instructions.*
-- [ ] #8 Split the CHANGELOG entry; say the file name's time is UTC; update the plan's D7 to match the spec.
+- [x] #8 Split the CHANGELOG entry; say the file name's time is UTC; update the plan's D7 to match the spec. *Two entries describe the export controls and the spreadsheet data. The filename time is UTC and the plan and spec share the D7 contract.*
 
 ## Gates before P6e and P7
 

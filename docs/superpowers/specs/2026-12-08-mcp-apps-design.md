@@ -176,18 +176,13 @@ Each decision states what was chosen and why. The plan holds the implementation 
 
 **D7. CSV.**
 
-- Built only in the page. Numbers stay numbers.
-- Any other cell that starts with `=`, `+`, `-`, `@`, tab, CR, LF or a full-width `＝ ＋ － ＠` is prefixed with `'`, and
-  every such cell is quoted. The same holds once leading white space, control characters and zero-width or bidi marks
-  are looked past, since a spreadsheet may drop them first.
-- The same rule holds for each part of a cell that follows a run of tabs or line breaks, because a paste splits cells
-  at tabs and rows at line breaks whatever the quotes say. The `'` goes after the run, so such a cell, opened as a file,
-  shows a `'` inside it. This cost is intended.
-- NUL is dropped from every text cell, as a spreadsheet would drop it on reading: `A\0B` and `AB` export alike. This
-  loss is intended.
-- The file has a BOM and CRLF rows. Copied text (the box and the clipboard) has no BOM: pasted, it would be a stray
-  character before the first header. Filenames carry no names.
-- One download at a time. A timed-out download keeps the lock until the host answers.
+A spreadsheet never evaluates a cell as a formula, and numbers stay numbers. The export is built in the page and goes only to the user.
+
+- Finite numbers are written unquoted. Every other cell is quoted with doubled internal quotes. Null and undefined become empty text. NUL characters are dropped.
+- Text starting with `=`, `+`, `-`, `@`, tab, CR, LF or full-width `＝ ＋ － ＠` gets a leading apostrophe. The same guard applies after leading whitespace, controls or invisible marks, and after each run of tabs or line breaks inside a cell, where a paste may split it.
+- A guarded cell can display its apostrophe. Excel can reformat date-like or number-like text. Where the list separator is a semicolon, use **Data > From Text/CSV** and choose comma as the delimiter. Choose Text for columns whose spelling matters.
+- File rows end in CRLF and the file starts with a UTF-8 BOM. The selected box and clipboard get the same text without the BOM so the first header pastes cleanly.
+- Filenames use the kind and UTC `builtAt` time in `unifi-<kind>-<yyyyMMdd-HHmm>.csv`. A timed-out download keeps the lock until the host answers.
 
 **D8. Change preview.**
 

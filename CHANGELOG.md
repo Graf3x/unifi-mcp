@@ -19,20 +19,13 @@ follow [Semantic Versioning](https://semver.org/).
   The view holds up to 100 APs and says how many it left out. The text answer is byte for byte what it was, except for
   a one-line note at its head when the view leaves access points or radios out or cuts names. A `siteId` over 200
   characters gets a short message before anything is read.
-- In full screen, the client table, the loaded system log events and a device's ports export as CSV: "Export CSV"
-  where the host saves files, else "Copy CSV", which puts the CSV in a box, selected, and on the clipboard where the
-  browser allows. The client export holds the rows as filtered and sorted, the log export the events left by the find
-  box, and the port export every port. A cell that a spreadsheet would read as a formula gets a leading `'`, also when
-  spaces, control characters or invisible marks come before the formula, and after each tab or line break inside a
-  cell that a formula follows, since a paste splits cells there; NUL characters are dropped. The file starts with a
-  byte order mark; the copied text does not, so the first header pastes clean. The file is
-  named for its kind and the time the data was read, never for a device or client. One download runs at a time: when
-  the host does not confirm one, the next waits for its answer. Nothing about the export goes to Claude, and a copy of
-  the view that a newer one replaced, or that the host closed, exports nothing. What the export or the copy did is
-  shown beside the control, in sight on a long page, and read out once. The control follows the host's display
-  mode. A late clipboard answer for a copy that is no longer current says nothing. A refusal that arrives after the
-  user moved on, to the host, another control or part of the CSV, takes back no focus or selection; the view asks the
-  user to copy from the box instead.
+- Export the filtered and sorted clients, loaded log events matching Find, radio rows or device ports from full
+  screen. **Export CSV** hands the host one file at a time, named for the view and the UTC time the data was read.
+  Hosts without downloads offer **Copy CSV** with a selected text box and keyboard or touch instructions when
+  manual copying is needed. The outcome appears beside the button. A late answer respects the current selection.
+- CSV files and copied rows keep numbers numeric and guard formula-like text with an apostrophe, including after
+  tabs or line breaks that split pasted cells. The file has a byte order mark for encoding detection. Copied text
+  starts with the first header. The export stays on the user's device and never goes to Claude.
 - `system_log` shows recent high-severity events, category counts and active filters in chat. In full screen,
   filter by category, event type or severity, find text in loaded events, and load up to 1,000 events from the
   same time window. Filters start folded on phones. Whole-window counts are labelled, and the view explains a
@@ -81,8 +74,6 @@ follow [Semantic Versioning](https://semver.org/).
 - What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
   diagnostics view now says "Sent to Claude." too.
 - Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
-- A CSV export says it is waiting for the host to save the file. After "Copy CSV" the focus is back on the button, and
-  where the user must copy from the box themselves, the steps fit a keyboard or a finger.
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
   retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the

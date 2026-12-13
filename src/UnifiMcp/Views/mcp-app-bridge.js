@@ -73,8 +73,8 @@ var FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
    U+200B-U+200F, U+202A-U+202E, U+2060-U+2064, U+2066-U+206F). */
 var IGNORABLE = /^[\s\u0000-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F]+/;
 
-/* A CSV file of these rows under these headers (D7). Pure. A spreadsheet that opens it shows each cell as the text the
-   view showed, and evaluates none of them:
+/* A CSV file of these rows under these headers (D7). Pure. A spreadsheet never evaluates a cell as a formula, and
+   numbers stay numbers:
    - a finite number is written as it is, so -61 stays a number;
    - every other cell is its text (null and undefined are empty) without NUL, which a spreadsheet drops and a file
      should not hold; with a ' before it when it starts as FORMULA says, or would once what IGNORABLE matches is taken

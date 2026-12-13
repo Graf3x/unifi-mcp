@@ -92,9 +92,11 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   text in any column, without asking the console again. A client with a MAC can be sent to
   Claude to trace its path or diagnose it. Large networks show how many clients the view holds and how to narrow the
   request; the text lists them all. Other hosts get the same answer as text.
-- In full screen, the client table, the system log's loaded events and a device's ports export as CSV. Where the host
-  saves files the view hands it the file; elsewhere it puts the CSV in a box to copy. Cells that would run as a
-  spreadsheet formula are written as text, and the export never reaches Claude.
+- In full screen, export clients, loaded log events, radios or device ports with **Export CSV** or **Copy CSV**.
+  The file name gives the UTC time the data was read. Numbers stay numeric. Formula-like text gets a protective
+  apostrophe that can show in the cell. Excel can reformat date-like or number-like text. If your list separator
+  is a semicolon, import the file with **Data > From Text/CSV** and choose comma as the delimiter. Choose Text
+  for columns such as identifiers to preserve leading zeros. The export stays between the view and your device.
 - `wifi_health_faq` shows how many access points are online and offline inline, plus up to three of the worst-flagged
   radios. In full screen it compares every radio band by band: channel, width, and a bar for channel use (with
   interference), retries or clients. It also shows the server's flags, which APs share a channel, the offline APs,
