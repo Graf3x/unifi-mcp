@@ -42,9 +42,9 @@ New backlog from that verification:
 
 ### Shared (fix once, in the bridge or a shared pattern)
 
-- [ ] Focus goes under a sticky header when tabbing up (P6a #1): `scroll-padding-top` of the header's height on whatever scrolls. Applies to every table view.
+- [x] Focus goes under a sticky header when tabbing up (P6a #1): `scroll-padding-top` of the header's height on whatever scrolls. Applies to every table view. *Done in the bridge (`roomUnderHeaders`) for clients and radios; the other three views have no header over their rows and covered nothing when tabbed through.*
 - [ ] Focus lost on "Open full view" (P6a #7): focus the filter box or `h1` after moving to full screen. Clients and client path.
-- [ ] Focus ring cut at a scrolling box's left edge (P6a #8): `.tablebox { padding:0 4px; margin:0 -4px; }`.
+- [x] Focus ring cut at a scrolling box's left edge (P6a #8): `.tablebox { padding:0 4px; margin:0 -4px; }`. *Also the radios' `.radiobox`; the other views cut none.*
 - [ ] "Sent to Claude." is out of sight on a scrolling document (P6a #6): show the confirmation beside the row's actions too.
 - [ ] Decoration read out in accessible names (P6a #9): `content:"▸ " / ""`, `content:attr(data-label) / ""`.
 - [ ] The copy command is skipped when the frame misreports focus and `navigator.clipboard` exists (P6c #4; Astra verify2's Low is the same root cause). Try `execCommand("copy")` first, synchronously in the click. **Check in owner check B** whether real Claude needs it.

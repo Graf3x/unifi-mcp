@@ -78,7 +78,8 @@
   .flags { display:flex; flex-wrap:wrap; gap:4px; list-style:none; padding:0; }
   .flag { display:inline-block; border:1px solid var(--orange); color:var(--orange); border-radius:999px; padding:0 .55em; font-size:12.5px; }
   .shared { display:block; color:var(--orange); font-size:12.5px; }
-  .radiobox { min-width:0; }
+  /* The sides leave room for a focus ring (2 px, 2 px off), which the box would cut where it scrolls. */
+  .radiobox { min-width:0; padding:0 4px; margin:0 -4px; }
   table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
   th:nth-child(1) { width:26%; } th:nth-child(2) { width:17%; } th:nth-child(3) { width:10%; }
@@ -150,7 +151,7 @@
   var metric = "use", sortKey = null, sortDown = false;
   /* Nodes that stay on the page from one redraw to the next: the radios' box keeps its scroll, the copy box its text
      and selection. */
-  var box = null, copyBox = null;
+  var box = null, room = null, copyBox = null;
   /* CSV (D7), full screen only (D12): the radio rows as drawn, band by band, in the chosen order. exporting: a download
      is waiting for the host's answer, late or not, so no other may start (the bridge holds the same lock). copied: the
      text the copy box holds, and copying: the copy whose clipboard answer still counts (copy). */
@@ -530,6 +531,7 @@
   function lasting() {
     if (box) return;
     box = element("div", null, "radiobox");
+    room = roomUnderHeaders(box);
     copyBox = element("textarea", null, "copy");
     copyBox.readOnly = true;
     copyBox.rows = 6;
@@ -694,7 +696,7 @@
     if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
     var next = focused ? Array.from(root.querySelectorAll("button")).find(function (n) { return n.dataset.key === focused; }) : null;
     var row = detailed && !same && !!next && box.contains(next) && !next.closest("thead"); // an AP, not a sort button
-    if (detailed) box.scrollTop = same || row ? held : 0;
+    if (detailed) { room(); box.scrollTop = same || row ? held : 0; }
     fit();
     if (next && next !== document.activeElement) next.focus({ preventScroll:true });
     if (row) reveal(next);

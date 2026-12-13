@@ -633,6 +633,24 @@
       t.check(fits(t, 320), "still no sideways scroll");
     });
   });
+  /* Shift+Tab: the browser brings a control into sight at the top edge of what scrolls, where the header stays. */
+  [900, 394].forEach(function (width) {
+    S.scenario("Focus moving up the rows never lands under the sticky header, whatever scrolls: " + width + " px", wide("all"), async function (t) {
+      await open(t, width, 620);
+      t.equal(S.underHeader(t, t.$(".tablebox")), [], "a stated height: the rows scroll in their box");
+      t.equal(S.ringCut(t, t.$(".tablebox")), [], "no focus ring is cut at the side of the box");
+      t.frame.style.height = "400px";
+      t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: width, maxHeight: 400 } });
+      await t.until(function () { return t.doc().documentElement.dataset.fill === "most"; }, "a cap");
+      await t.sleep(60);
+      t.equal(S.underHeader(t, t.$(".tablebox")), [], "a cap: the document scrolls");
+      t.host.contextChanged({ displayMode: "fullscreen", containerDimensions: { width: width } });
+      await t.until(function () { return t.doc().documentElement.dataset.fill === undefined; }, "no height");
+      await t.sleep(60);
+      t.equal(S.underHeader(t, t.$(".tablebox")), [], "no height stated: the document scrolls");
+      t.check(fits(t, width), "nothing scrolls sideways");
+    });
+  });
   S.scenario("H34 long names do not widen a wide table", wide("long"), async function (t) {
     await open(t, 900, 620);
     var table = t.$(".tablebox");

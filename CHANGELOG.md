@@ -75,6 +75,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- In the client and radio tables, moving the focus up with Shift+Tab no longer leaves a control under the header that
+  stays over the rows, and a focus ring is whole at the table's left edge.
 - A pinned `system_log` answer gives the window's end in console time.
 - When the system log loads a shorter page, the note for Claude appears only in the text answer.
 - The system log names active filters beside the matching total and labels whole-window counts. Event types expand

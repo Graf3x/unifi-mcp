@@ -157,6 +157,27 @@ function statusBeside(region) {
   };
 }
 
+/* Keeps the focus out from under a table's sticky header. A browser that scrolls a focused control into sight (Shift+Tab
+   up the rows) stops it at the top edge of what scrolls, where the header lies over it, so both things that may scroll,
+   the tables' own box and the document, are padded there by the tallest header's height. The page calls the function
+   this returns after each redraw of the box; a header that changes height in between (its buttons wrap in a narrower
+   frame, or grow for a finger) is followed. */
+function roomUnderHeaders(box) {
+  function measure() {
+    var tallest = 0;
+    box.querySelectorAll("thead").forEach(function (head) { tallest = Math.max(tallest, head.getBoundingClientRect().height); });
+    box.style.scrollPaddingTop = document.documentElement.style.scrollPaddingTop = Math.ceil(tallest) + "px";
+  }
+  var watch = window.ResizeObserver ? new ResizeObserver(measure) : null;
+  return function () {
+    if (watch) {
+      watch.disconnect();
+      box.querySelectorAll("thead").forEach(function (head) { watch.observe(head); });
+    }
+    measure();
+  };
+}
+
 /* Keep the first occurrence of each supplied identity. Rows without one can legitimately be identical. */
 function dedupe(rows) {
   var seen = new Set();

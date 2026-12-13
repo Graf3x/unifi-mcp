@@ -108,6 +108,30 @@
     table: function (name, rows) { tables.push({ name: name, rows: rows }); },
     /* A check on createApp.pure that a table cannot state: fn(pure) returns what is wrong, [] when nothing is. */
     fixture: function (name, fn) { fixtures.push({ name: name, fn: fn }); },
+    /* The controls in a table's rows that the sticky header still covers once they take the focus, as Shift+Tab gives
+       it: each is first scrolled to lie just under the header, at the top edge of what scrolls (box, else the
+       document), then focused, which is when the browser brings it into sight. [] when none is. */
+    underHeader: function (t, box) {
+      var covered = [], scroller = getComputedStyle(box).overflowY === "auto" ? box : t.doc().scrollingElement;
+      t.$$("tbody button").reverse().forEach(function (b) {
+        // What stays put is each th in a wide table, and the whole thead where the rows are blocks.
+        var thead = b.closest("table").querySelector("thead"), header = getComputedStyle(thead).position === "sticky" ? thead : thead.querySelector("th");
+        t.doc().activeElement.blur();
+        for (var i = 0; i < 2; i++) scroller.scrollTop += b.getBoundingClientRect().top - Math.max(0, header.getBoundingClientRect().top) - 2;
+        b.focus();
+        var head = header.getBoundingClientRect(), r = b.getBoundingClientRect();
+        if (r.top < head.bottom - 1 || r.top < 0) covered.push(b.textContent + " at y " + Math.round(r.top) + ", header to y " + Math.round(head.bottom));
+      });
+      return covered;
+    },
+    /* The controls in box whose 2 px focus ring, drawn 2 px off, a side of the scrolling box cuts. */
+    ringCut: function (t, box) {
+      var b = box.getBoundingClientRect(), left = b.left + box.clientLeft, right = left + box.clientWidth;
+      return Array.prototype.filter.call(box.querySelectorAll("button"), function (n) {
+        var r = n.getBoundingClientRect();
+        return r.width > 0 && (r.left - 4 < left - 0.1 || r.right + 4 > right + 0.1);
+      }).map(function (n) { return n.textContent; });
+    },
     /* What the CSV scenarios share (H35-H37). */
     csv: {
       TIMED_OUT: "The download couldn't be confirmed. If a save dialog is open, finish or close it.",

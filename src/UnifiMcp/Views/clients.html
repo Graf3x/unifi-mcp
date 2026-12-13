@@ -71,7 +71,8 @@
   span.chip { border-style:dashed; }
   li.more { align-self:center; color:var(--muted); }
   button.chip[aria-pressed="true"] { border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); font-weight:600; }
-  .tablebox { min-width:0; }
+  /* The sides leave room for a focus ring (2 px, 2 px off), which the box would cut where it scrolls. */
+  .tablebox { min-width:0; padding:0 4px; margin:0 -4px; }
   table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
   th:nth-child(1) { width:24%; } th:nth-child(2) { width:15%; } th:nth-child(3) { width:17%; }
@@ -136,7 +137,7 @@
      trusted change event); the table's box its scroll; the count, a live region, its place, so each new count is
      read out. quiet is true while the page redraws, so a commit the browser makes then is not the user's, and typed is
      the box's text as last committed or cleared, so leaving the box with that text tells no one. */
-  var search = null, controls = null, count = null, box = null, quiet = false, typed = "";
+  var search = null, controls = null, count = null, box = null, room = null, quiet = false, typed = "";
   /* CSV (D7), full screen only (D12): the rows the table shows, in its order. exporting: a download is waiting for the
      host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
      fills, a node that stays (so it keeps its selection), copied: the text it holds, and copying: the copy whose
@@ -474,6 +475,7 @@
     count = element("p", null, "count subtle");
     count.setAttribute("role", "status");
     box = element("div", null, "tablebox");
+    room = roomUnderHeaders(box);
     copyBox = element("textarea", null, "copy");
     copyBox.readOnly = true;
     copyBox.rows = 6;
@@ -632,7 +634,7 @@
       if (body) fill();
     } finally { quiet = false; }
     out = [];
-    if (body) box.scrollTop = same ? held : 0;
+    if (body) { room(); box.scrollTop = same ? held : 0; }
     if (focused) {
       var next = Array.from(root.querySelectorAll("button, input")).find(function (n) { return n.dataset.key === focused; });
       if (next && next !== document.activeElement) next.focus({ preventScroll:true });
