@@ -734,6 +734,15 @@
       t.check(fits(t, width), "nothing scrolls sideways");
     });
   });
+  S.scenario("The narrow layout leads its sort buttons in, and bolds the client's name only", wide("all"), async function (t) {
+    await open(t, 394, 620);
+    var lead = style(t, t.$("thead tr"), "::before").content;
+    t.equal(lead, '"Sort by" / ""', "drawn before the buttons, and not read out: each button's cell is a column header");
+    t.tap(pick(t, "Desk 1"));
+    t.equal([pick(t, "Desk 1"), t.button("Trace path"), t.button("Diagnose")].map(function (b) { return style(t, b).fontWeight; }), ["600", "400", "400"], "name, actions");
+    await open(t, 900, 620);
+    t.equal(style(t, t.$("thead tr"), "::before").content, "none", "no lead-in over the columns of a wide table");
+  });
   /* Text a stylesheet adds is part of an accessible name, unless its content gives an empty alternative after a "/". */
   S.scenario("The row's marker and the narrow layout's labels are drawn, and not read out", wide("all"), async function (t) {
     await open(t, 394, 620);
