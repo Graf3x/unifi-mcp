@@ -286,8 +286,11 @@
     }).finally(function () { if (from === navigation) { sending = false; draw(); } });
   }
 
-  /* No client listed and no network in the answer whose clients could be read: nothing was checked, so no count. */
-  function unchecked() { return !rows.length && groups.length > 0 && !groups.some(function (g) { return g.known; }); }
+  /* No client listed and no network in the answer whose clients could be read: there is no table to show, so the summary
+     stands in full screen too, where the host may put the view with its own button. */
+  function hollow() { return !rows.length && !groups.some(function (g) { return g.known; }); }
+  /* The same with a network in the answer: nothing was checked, so no count. */
+  function unchecked() { return groups.length > 0 && hollow(); }
   function countsLine() {
     if (unchecked()) return "Clients could not be checked";
     var parts = [(partial ? "At least " : "") + plural(total, "client")];
@@ -312,7 +315,7 @@
       if (more > 0) list.append(element("li", "+" + plural(more, "network"), "more"));
       add(list);
     }
-    if (notes.length) add(element("p", notes[0], "note subtle"));
+    notes.slice(0, full() ? notes.length : 1).forEach(function (n) { add(element("p", n, "note subtle")); });
   }
 
   function nameCell(td, r) {
@@ -580,7 +583,7 @@
     if (by) scroller.scrollTop += by;
   }
   function toggle(actions) {
-    if (full() || (!rows.length && !groups.some(function (g) { return g.known; }))) return; // an empty table is no full view
+    if (full() || hollow()) return; // an empty table is no full view
     if (!expanded && app.canDisplay("fullscreen")) {
       actions.append(action("toggle", "Open full view", function (event, b) {
         var from = navigation;
@@ -625,7 +628,7 @@
     if (model.view === "message") add(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
     else {
       toggle(actions);
-      if (full() || expanded) table(actions);
+      if ((full() || expanded) && !hollow()) table(actions);
       else {
         summary();
         if (actions.childNodes.length) add(actions);

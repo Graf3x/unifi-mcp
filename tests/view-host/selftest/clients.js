@@ -548,6 +548,19 @@
     t.equal(t.$$(".note").map(text), ["Its details could not be read, so which clients are on it could not be checked."], "the text's sentence, as a note");
     t.check(!t.button("Open full view") && !t.button("Show all"), "no full view of an empty table");
   });
+  S.scenario("The host's own Expand on a network that could not be checked shows the card's words, no bare table and no CSV", wide("unchecked"), async function (t) {
+    t.settings.full = { width: 900, height: 620 };
+    t.host.display("fullscreen");
+    await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "full screen");
+    await t.sleep(80);
+    t.equal([!!t.$("table"), !!t.$("input"), !!t.button("Copy CSV"), !!t.button("Export CSV")], [false, false, false, false], "no headers, filter or CSV over no rows");
+    t.equal(t.text(".summary"), "Clients could not be checked", "the card's sentence");
+    t.equal(t.$$(".note").map(text), ["Its details could not be read, so which clients are on it could not be checked."], "and its note");
+    t.host.sendResult("all");
+    await t.until(function () { return rows(t).length === 44; }, "a later answer with clients has its table");
+    t.host.sendResult("unchecked");
+    await t.until(function () { return !t.$("table") && t.text(".summary") === "Clients could not be checked"; }, "and the card's words again");
+  });
   S.scenario("A view that holds part of the list says so", wide("capped"), async function (t) {
     await open(t, 900, 620);
     t.equal(t.$$(".note").map(text)[0], "This view has 44 of 400 clients. Ask for one network to see the rest.", "the narrowing note first");

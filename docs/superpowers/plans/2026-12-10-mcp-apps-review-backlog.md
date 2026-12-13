@@ -34,7 +34,7 @@ Triage of the open findings from the P6a–P6d reviews (Fable, Astra, Opus), as 
 New backlog from that verification:
 
 - [ ] On a 394 px phone the log's filters still take 705 px, so the first event row sits at y 967 of 731.
-- [ ] The host's own Expand on an unchecked clients answer opens bare column headers and a "Copy CSV" over no rows.
+- [x] The host's own Expand on an unchecked clients answer opens bare column headers and a "Copy CSV" over no rows. *Full screen shows the card's sentence and notes there instead.*
 - [ ] With event types collapsed and one pressed, the "event: X ×" chip and the pressed chip both show.
 - [ ] (Same as P6b #2 below) the log full view scrolls sideways at 371–394 px.
 
