@@ -133,7 +133,14 @@
   head.append(heading("System log"), asOf);
   var summary = el("p"), compact = el("section"), categories = el("ul", null, "categories chips");
   var highlights = el("ul", null, "highlights");
-  compact.append(categories, highlights);
+  function caption(list, id, title) {
+    var h = el("h2", title); h.id = id;
+    list.setAttribute("aria-labelledby", id);
+    return h;
+  }
+  var categoryTitle = caption(categories, "top-categories", "Top categories");
+  var highlightTitle = caption(highlights, "recent-events", "");
+  compact.append(categoryTitle, categories, highlightTitle, highlights);
   var detail = el("section"), filters = el("div", null, "filters"), find = el("input");
   var filterDisclosure = el("details"); filterDisclosure.append(el("summary", "Filters"));
   var narrow = matchMedia("(max-width:599px)");
@@ -283,7 +290,9 @@
   function remove(key, value) { return values(key).filter(function (v) { return v !== value; }).join(","); }
   function group(title) {
     var section = el("div", null, "group"), list = el("div", null, "chips");
-    section.append(el("h2", title), list); filters.append(section); return list;
+    section.setAttribute("role", "group");
+    section.append(caption(section, "filters-" + title.toLowerCase().replace(/ /g, "-"), title), list);
+    filters.append(section); return list;
   }
   function filterButton(list, key, value, text, next, active, clearing) {
     if (!app.canCallTools()) { list.append(el("span", text, "chip")); return; }
@@ -292,7 +301,8 @@
       request({ key:key, value:next }, function () { return buttonWithKey(idKey); });
     });
     b.className = "chip"; b.dataset.filter = key; b.dataset.value = value;
-    if (!clearing) b.setAttribute("aria-pressed", String(active));
+    if (clearing) b.setAttribute("aria-label", "Remove " + key + " filter " + value);
+    else b.setAttribute("aria-pressed", String(active));
     var tooLong = next.length > 200;
     if (tooLong) {
       var id = key + "-limit";
@@ -307,7 +317,7 @@
   function drawFilters() {
     filters.replaceChildren();
     var pressedEvents = new Set();
-    [["category","categories","Categories"],["event","events","Events"]].forEach(function (field) {
+    [["category","categories","Categories"],["event","events","Event types"]].forEach(function (field) {
       var bins = rowsOf(field[1]);
       if (!bins.length) return;
       if (!filters.childElementCount) filters.append(el("p", "Counts for the whole window, before filters.", "hint"));
@@ -358,7 +368,7 @@
   }
   function draw() {
     if (!model) return;
-    var focus = document.activeElement.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
+    var previous = document.activeElement, focus = previous.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
     asOf.textContent = stamp(model.to);
     var active = fields.filter(function (key) { return values(key).length; }).map(function (key) {
       return key + " " + values(key).join(" or ");
@@ -388,7 +398,10 @@
       categories.replaceChildren();
       categories.hidden = active.length > 0;
       if (!categories.hidden) rowsOf("categories").slice(0,3).forEach(function (c) { categories.append(el("li", c.name + " · " + c.count.toLocaleString(), "chip")); });
+      categoryTitle.hidden = categories.hidden = !categories.childElementCount;
       var important = loaded.filter(high);
+      highlightTitle.hidden = !loaded.length;
+      highlightTitle.textContent = important.length ? "Recent high-severity events" : "Recent events";
       highlights.replaceChildren();
       (important.length ? important : loaded).slice(0,3).forEach(function (e) { highlights.append(el("li", e.time + " · " + e.severity + " · " + e.message)); });
     }
@@ -399,7 +412,13 @@
     } else if (root.lastElementChild !== toggle) root.append(toggle);
     if (full && focus === "toggle") head.firstChild.focus({ preventScroll:true }); // "Open full view" is gone there
     if (focus && !root.contains(document.activeElement)) {
-      (buttonWithKey(focus) || find).focus({ preventScroll:true });
+      var next = buttonWithKey(focus);
+      if (!next && previous.dataset.filter) {
+        next = Array.from(filters.querySelectorAll("[aria-pressed]")).find(function (b) {
+          return b.dataset.filter === previous.dataset.filter && b.dataset.value.toUpperCase() === previous.dataset.value.toUpperCase();
+        }) || filters.querySelector("button[aria-label], button");
+      }
+      (next || find).focus({ preventScroll:true });
     }
   }
   function tell() {

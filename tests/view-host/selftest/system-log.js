@@ -84,6 +84,26 @@
     }
     t.equal(t.fromView("ui/message"), [], "no messages");
   });
+  S.scenario("Log filter groups and removal keep their names and keyboard focus", options(), async function (t) {
+    t.tap(chip(t, "category", "SECURITY"));
+    await t.until(function () { return context(t).length === 1; }, "filter applied");
+    var groups = t.$$(".filters [role=group]");
+    t.equal(groups.map(function (g) { return t.doc().getElementById(g.getAttribute("aria-labelledby")).textContent; }),
+      ["Categories","Event types","Severity","Active filters"], "each filter group named by its heading");
+    var remove = t.button("category: SECURITY ×"); remove.focus();
+    t.equal(remove.getAttribute("aria-label"), "Remove category filter SECURITY", "spoken action");
+    t.key(remove); await t.until(function () { return context(t).length === 2; }, "category removed");
+    t.check(t.doc().activeElement === chip(t, "category", "SECURITY"), "focus returns to the category toggle");
+    var search = t.button("search: Example message ×"); search.focus(); t.key(search);
+    await t.until(function () { return context(t).length === 3; }, "search removed");
+    t.check(t.doc().activeElement === t.$(".filters button"), "a removed value without a toggle keeps focus in Filters");
+  });
+  S.scenario("Log summary names its lists", { sample:"summary" }, function (t) {
+    [".categories", ".highlights"].forEach(function (sel, i) {
+      var heading = t.doc().getElementById(t.$(sel).getAttribute("aria-labelledby"));
+      t.check(heading && heading.getClientRects().length && heading.textContent === ["Top categories","Recent high-severity events"][i], "visible caption for " + sel);
+    });
+  });
   S.scenario("Find filters only loaded events and survives a host redraw", options(), async function (t) {
     var box = t.$("input"); box.focus();
     t.type(box, "message 2", true);

@@ -68,7 +68,7 @@ New backlog from that verification:
 - [ ] #9 The count live region repeats itself; write only on change, debounce Find.
 - [ ] #10 "Load older" stays as a dead button at the end of the list.
 - [ ] #11 Focus after × goes to Find; consider focusing the first new row after "Load older".
-- [ ] #12 Filter groups lack `role="group"` and labels; "×" is read as "times"; inline lists have no caption.
+- [x] #12 Filter groups lack `role="group"` and labels; "×" is read as "times"; inline lists have no caption. *Visible headings name the groups and summary lists. A remove button names the action, filter and value.*
 - [ ] #13 A filter change clears the Find text silently: keep it or pin the decision.
 - [ ] #14 The summary mixes the viewer's and the console's time zones.
 - [ ] #15 `until` description says "Omit for now".
