@@ -33,11 +33,12 @@ follow [Semantic Versioning](https://semver.org/).
   mode. A late clipboard answer for a copy that is no longer current says nothing. A refusal that arrives after the
   user moved on, to the host, another control or part of the CSV, takes back no focus or selection; the view asks the
   user to copy from the box instead.
-- `system_log` now shows event counts, filters and older pages in an interactive view. Its new optional `until`
-  argument pins the window end shown in the view and in the text's next-page instructions. Category, event and
-  severity chips toggle within that window and show when a selection would exceed 200 characters. The view keeps
-  ordinary counts when it shortens a page, groups bulky counts to leave room for events, and uses space freed by
-  shorter text to show more rows.
+- `system_log` shows recent high-severity events, category counts and active filters in chat. In full screen,
+  filter by category, event type or severity, find text in loaded events, and load up to 1,000 events from the
+  same time window. Filters start folded on phones. Whole-window counts are labelled, and the view explains a
+  failed request beside the control. The optional `until` argument pins the window end for subsequent pages.
+  The text answer gives that end in console time. A filter or `siteId` over 200 characters gets a short refusal
+  before the console is read.
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
   clients that sorts by any column and filters by network or by text in any column. Narrower than 760 px, each client
   is a block of labelled lines and the whole page scrolls. A row with a MAC (or, to trace, a client ID) can ask Claude
@@ -82,13 +83,6 @@ follow [Semantic Versioning](https://semver.org/).
 - Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
 - A CSV export says it is waiting for the host to save the file. After "Copy CSV" the focus is back on the button, and
   where the user must copy from the box themselves, the steps fit a keyboard or a finger.
-- A pinned `system_log` answer gives the window's end in console time.
-- When the system log loads a shorter page, the note for Claude appears only in the text answer.
-- The system log names active filters beside the matching total and labels whole-window counts. Event types expand
-  from the top six plus selected types. In a capped inline view, “Show all” puts the events in sight with filters folded.
-- The system log shows loading and retry messages beside the filter or paging control, marks the list busy during
-  the request, and fits long event highlights within a 320 px inline card. A message beside a control at the bottom
-  edge, such as "Load older" at the end of the list, scrolls just far enough to be seen.
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
   retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the

@@ -72,8 +72,8 @@ New backlog from that verification:
 - [x] #13 A filter change clears the Find text silently: keep it or pin the decision. *Keep Find across paging and filter changes in the same window. A new host answer starts with an empty box.*
 - [x] #14 The summary mixes the viewer's and the console's time zones. *The window end and events use console time. An unrecognised zone falls back to explicitly labelled UTC for the window end.*
 - [x] #15 `until` description says "Omit for now". *The published parameter description explains that omitting it ends the window at the current time.*
-- [ ] #16 CHANGELOG entry reads as a fix log; mention the 200-character refusal.
-- [ ] #17 README wording ("Claude can pass…", the dev section's `?view=`).
+- [x] #16 CHANGELOG entry reads as a fix log; mention the 200-character refusal. *One entry describes the log in chat and full screen, the pinned window and the 200-character refusal.*
+- [x] #17 README wording ("Claude can pass…", the dev section's `?view=`). *The text answer gives the next call’s window end. The development guide names the view picker and gives the log’s real-input URL.*
 - [x] #18 Nits: "Loaded 50 of 1,200", unformatted 1000, "match your search" vs the `search` filter, "Event types" heading, host error wording, answers starting past page 1, stale pinned window, sticky Find, unused `at`. *Loaded and Find counts are formatted, later starts give their offset, errors name the action, and an old window explains how to get newer events. Find scrolls with the page to leave phone rows in sight. Keep `at`: the CSV exports it as UTC.*
 - [ ] #18 Extend `ViewTokens.Log` with real event names after owner check B.
 

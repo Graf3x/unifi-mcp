@@ -103,7 +103,8 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   leaves access points out or cuts names, and other hosts get it as before.
 - `system_log` shows recent high-severity events and category counts inline. Open the full view to filter by
   category, event or severity, load older events, or find text in the events already loaded. Each page keeps the
-  original site and time window. Text callers can pass the same `until` (Unix milliseconds) to pin their own pages.
+  original site and time window. In the text answer, the next-page instructions give the same `until` value
+  (Unix milliseconds) for the next call.
 - 4 guide tools: `getting_started`, `unifi_status`, `search_operations`, `describe_operation`.
 
 ## Safety
@@ -1270,8 +1271,9 @@ After a release that changes either script, install it again (step 3's first two
 
 `dotnet test unifi-mcp.slnx`. Tests run against a fake UniFi handler; nothing here talks to a real console.
 For a local run: `MCP_LISTEN=http://127.0.0.1:5199 MCP_ALLOW_LOOPBACK_TCP=true MCP_ALLOWED_LOGINS=you@example.com dotnet run --project src/UnifiMcp`.
-To exercise the device diagnostics view without a host, serve the repository root with any static file server and open
-`tests/view-host/index.html`: it plays the host's side with sample answers, and splices the shared bridge
+To exercise a view without a host, serve the repository root with a static file server and open
+`tests/view-host/index.html?view=system-log` for the log. Other `view` values are `clients`, `client-path`, `radios`
+and `device-diagnostics` (the default). The page plays the host's side with sample answers and splices the shared bridge
 (`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. The host declares no capability
 until you tick it, as a strict host would, and answers `-32601` to what it does not offer. `?selftest=1` runs the scripted
 checks in both themes and prints a pass/fail table; keep its tab in the foreground, since one check waits out a real
@@ -1280,7 +1282,7 @@ host on a phone would, saying the user touches the screen. It plays a host's dis
 large as the window, or a 400 px side panel), a host that refuses the mode or never answers, a cap of 600 px on the
 inline height, and a view that starts full screen as an entry point does. With downloadFile ticked it takes the CSV
 exports (the file is in its log), and can answer that a download didn't finish, never answer one, or answer `-32601`
-though it declared downloads. `?selftest=1&input=real` adds the checks
+though it declared downloads. For the log, use `?view=system-log&selftest=1&input=real` to run the checks
 that need a real click or key press, from a person or a browser driver.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to
