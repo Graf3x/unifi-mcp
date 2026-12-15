@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.15.0-views.1
+
 ### Added
 
 - `wifi_health_faq` shows its radios in an interactive view. In the conversation it shows the count of online and
