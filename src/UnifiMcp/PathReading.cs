@@ -10,7 +10,7 @@ internal sealed record PathDevice(JsonElement Detail, JsonElement Listed, JsonEl
     public bool Joined => Record.ValueKind == JsonValueKind.Object;
     public bool Gateway => Text(Record, "type") is "udm" or "ugw" or "uxg" || Obj(Obj(Detail, "features"), "gateway") is not null
         || Items(Listed, "features").Any(f => f.ValueKind == JsonValueKind.String && f.GetString() == "gateway");
-    public string? Mac => PathReading.Mac(Listed, "macAddress");
+    public string? Mac => PathReading.Mac(Listed, "macAddress") ?? PathReading.Mac(Detail, "macAddress");
 }
 
 internal static partial class PathReading

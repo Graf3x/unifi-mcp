@@ -134,6 +134,13 @@ The rest are the bot's claims, not yet checked against the code:
 - [ ] Self-tests: `readOnce` counts a status hidden from screen readers.
 - [ ] Self-tests: the `several` sample answers every candidate with candidate 8's path.
 
+From the review of those fixes (Opus). Its one Medium, hops without a MAC when the device list fails, is fixed with a test. Its Lows:
+
+- [ ] Client path: a roamed client's old access point still reads "Wi-Fi" under "In port".
+- [ ] Client path: with no `sw_mac`, the text can name another switch's port under this path without a note.
+- [ ] Client path: a `sw_port` of 0 reads "port 0" in the text.
+- [ ] Client path: when the path is incomplete and there is no client record, the view leaves out the missing-port note. The text has it.
+
 ## Gates before P6e and P7
 
 - [x] **S0, Claude web:** the `ui/initialize` exchange from a real Claude host (devtools). *Recorded in the spec's "Host handshakes": every method the views use is declared, full screen and downloads included.*

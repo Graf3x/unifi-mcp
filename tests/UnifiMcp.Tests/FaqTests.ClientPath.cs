@@ -311,7 +311,7 @@ public partial class FaqTests
         Assert.Equal(roamed, client["band"] is null);
         Assert.Equal(roamed, client["channel"] is null);
         Assert.Equal(roamed, !text.Contains("Signal -78 dBm between bulb and Core Switch"));
-        Assert.Equal(roamed, text.Contains("another device"));
+        Assert.Equal(roamed, text.Contains("another device (New AP)"));
         Assert.Equal(roamed, ((string?)v["note"] ?? "").Contains("Its signal on this path is unknown."));
     }
 
@@ -342,6 +342,24 @@ public partial class FaqTests
         Assert.Null(v["hops"]![0]!["uplink"]);
         Assert.Equal(1000, (int)v["client"]!["link"]!["speedMbps"]!); // the client's own reading
         Assert.Contains("plugged into Core Switch port 7", text); // the record names its switch itself
+    }
+
+    [Theory]
+    [InlineData("00:00:00:00:00:02", false)] [InlineData("00:00:00:00:00:99", true)]
+    public async Task Without_the_device_list_the_details_still_identify_each_hop(string stationSwitch, bool elsewhere)
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", $"{Site}/devices", "{}", 503);
+        h.Unifi.Route("GET", $"{Site}/devices/{Switch}", $$"""{"id":"{{Switch}}","name":"Core Switch","macAddress":"00:00:00:00:00:02","uplink":{"deviceId":"{{Gateway}}"} }""");
+        h.Unifi.Route("GET", $"{Site}/devices/{Gateway}", $$"""{"id":"{{Gateway}}","name":"UDM","macAddress":"00:00:00:00:00:01"}""");
+        h.Unifi.Route("GET", Internal + "sta", NasStation.Replace("00:00:00:00:00:02", stationSwitch));
+        h.Unifi.Route("GET", Internal + "device", InternalDevices.Replace("\"name\":\"Gateway\"", "\"name\":\"Gateway\",\"type\":\"udm\""));
+        var (v, text) = await PathResult(h, "nas");
+        Assert.True((bool)v["complete"]!, text);
+        Assert.Equal(4, (int)v["hops"]![1]!["inPort"]!);
+        Assert.Equal(elsewhere, v["hops"]![0]!["inPort"] is null);
+        Assert.Equal(elsewhere, ((string?)v["note"] ?? "").Contains("another device"));
     }
 
     [Fact]

@@ -273,7 +273,8 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 1 => "No weak link found (1 reported link).",
                 _ => $"No weak link among the {measured} reported links.",
             };
-            var movedNote = $"The console's client record places this client on another device. Its {(endpointInfo.Connection == "wifi" ? "signal" : "port")} on this path is unknown.";
+            var now = TextOrNull(station, "last_uplink_name") is { } uplinkName ? $" ({ViewText.Clip(uplinkName, ViewText.Name)})" : "";
+            var movedNote = $"The console's client record places this client on another device{now}. Its {(endpointInfo.Connection == "wifi" ? "signal" : "port")} on this path is unknown.";
             a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP", "In port", "Link to next"],
                 hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
                     Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? (i == 0 && endpointInfo.Connection == "wifi" ? "Wi-Fi" : "?"),
