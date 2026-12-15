@@ -27,6 +27,9 @@ public sealed class FakeUnifi : HttpMessageHandler
     /// <summary>A task a request waits for once it is recorded, before it is answered; null answers at once.</summary>
     public Func<Seen, Task?>? Hold { get; set; }
 
+    /// <summary>Answers are sent without a length, as a console that streams them does.</summary>
+    public bool Streamed { get; set; }
+
     public FakeUnifi Route(string method, string path, string json, int status = 200)
     {
         _routes[$"{method} {path}"] = (status, json);
@@ -51,8 +54,17 @@ public sealed class FakeUnifi : HttpMessageHandler
         var path = full.Split('?')[0];
         var hit = _routes.TryGetValue($"{req.Method.Method} {full}", out var r) || _routes.TryGetValue($"{req.Method.Method} {path}", out r);
         return hit
-            ? new HttpResponseMessage((HttpStatusCode)r.Status) { Content = new StringContent(r.Json, Encoding.UTF8, "application/json") }
+            ? new HttpResponseMessage((HttpStatusCode)r.Status) { Content = Streamed ? new Unsized(r.Json) : new StringContent(r.Json, Encoding.UTF8, "application/json") }
             : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"statusCode":404,"message":"no route"}""", Encoding.UTF8, "application/json") };
+    }
+}
+
+internal sealed class Unsized(string json) : StringContent(json, Encoding.UTF8, "application/json")
+{
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
     }
 }
 

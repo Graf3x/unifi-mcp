@@ -270,6 +270,96 @@ public partial class FaqTests
         }
     }
 
+    [Theory]
+    [InlineData("aa:bb:cc:00:00:01")] [InlineData("not-a-mac")]
+    public async Task A_path_to_the_gateway_is_complete_without_the_internal_api(string clientMac)
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", $"{Site}/clients", FakeUnifi.Page($$"""{"name":"nas","type":"WIRED","macAddress":"{{clientMac}}","uplinkDeviceId":"{{Switch}}"}"""));
+        var (v, text) = await PathResult(h, "nas");
+        Assert.True((bool)v["complete"]!);
+        Assert.DoesNotContain("no uplink", text);
+    }
+
+    [Fact]
+    public async Task A_path_that_ends_before_a_gateway_is_not_called_complete()
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", $"{Site}/devices/{Switch}", $$"""{"id":"{{Switch}}","name":"Core Switch"}""");
+        var (v, text) = await PathResult(h, "nas");
+        Assert.Single(v["hops"]!.AsArray());
+        Assert.False((bool)v["complete"]!);
+        Assert.Contains("no uplink", (string?)v["note"]);
+        Assert.Contains("no uplink", text);
+        Assert.DoesNotMatch(@"Core Switch[^\n]*—", text);
+    }
+
+    [Theory]
+    [InlineData("00:00:00:00:00:02", false)] [InlineData("00:00:00:00:00:99", true)]
+    public async Task A_roamed_clients_signal_is_not_put_on_the_old_access_point(string accessPoint, bool roamed)
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", Internal + "sta", $$"""{"meta":{"rc":"ok"},"data":[{"mac":"aa:bb:cc:00:00:02","is_wired":false,"ap_mac":"{{accessPoint}}","last_uplink_name":"New AP","radio":"na","channel":36,"signal":-78}]}""");
+        h.Unifi.Route("GET", Internal + "device", """{"meta":{"rc":"ok"},"data":[]}""");
+        var (v, text) = await PathResult(h, "bulb");
+        var client = v["client"]!;
+        Assert.Equal("wifi", (string?)client["connection"]);
+        Assert.Equal(roamed, client["link"] is null);
+        Assert.Equal(roamed, client["band"] is null);
+        Assert.Equal(roamed, client["channel"] is null);
+        Assert.Equal(roamed, !text.Contains("Signal -78 dBm between bulb and Core Switch"));
+        Assert.Equal(roamed, text.Contains("another device"));
+        Assert.Equal(roamed, ((string?)v["note"] ?? "").Contains("Its signal on this path is unknown."));
+    }
+
+    [Theory]
+    [InlineData("true", true)] [InlineData("false", false)]
+    public async Task A_port_reported_down_lends_no_errors_to_a_connected_client(string up, bool errors)
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", Internal + "sta", NasStation);
+        h.Unifi.Route("GET", Internal + "device", $$"""{"meta":{"rc":"ok"},"data":[{"mac":"00:00:00:00:00:02","port_table":[{"port_idx":7,"up":{{up}},"speed":1000,"rx_errors":9}]}]}""");
+        var (v, _) = await PathResult(h, "nas");
+        Assert.Equal(1000, (int)v["client"]!["link"]!["speedMbps"]!);
+        Assert.Equal(errors, v["client"]!["link"]!["rxErrors"] is not null);
+        Assert.Equal(errors, v["weakest"] is not null);
+    }
+
+    [Fact]
+    public async Task A_port_without_its_devices_mac_is_not_put_on_a_hop()
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Route("GET", Internal + "sta", NasStation.Replace("\"sw_mac\":\"00:00:00:00:00:02\",", ""));
+        h.Unifi.Route("GET", Internal + "device", InternalDevices.Replace(",\"uplink_mac\":\"00:00:00:00:00:01\"", ""));
+        var (v, text) = await PathResult(h, "nas");
+        Assert.Null(v["hops"]![0]!["inPort"]);
+        Assert.Null(v["hops"]![1]!["inPort"]);
+        Assert.Null(v["hops"]![0]!["uplink"]);
+        Assert.Equal(1000, (int)v["client"]!["link"]!["speedMbps"]!); // the client's own reading
+        Assert.Contains("plugged into Core Switch port 7", text); // the record names its switch itself
+    }
+
+    [Fact]
+    public async Task Link_data_too_large_to_read_does_not_cost_the_path()
+    {
+        await using var h = await Harness.StartAsync();
+        Seed(h.Unifi);
+        h.Unifi.Streamed = true; // no length to refuse it by, so the reads use the budget up
+        var pad = new string(' ', 15 * 1024 * 1024); // under the limit for one answer; with the clients, over the call's
+        h.Unifi.Route("GET", $"{Site}/clients", FakeUnifi.Page($$"""{"name":"nas","type":"WIRED","macAddress":"aa:bb:cc:00:00:01","uplinkDeviceId":"{{Switch}}"}""") + new string(' ', 4 * 1024 * 1024));
+        h.Unifi.Route("GET", Internal + "sta", NasStation + pad);
+        h.Unifi.Route("GET", Internal + "device", InternalDevices + pad);
+        var (v, text) = await PathResult(h, "nas");
+        Assert.Equal(["Core Switch", "UDM"], v["hops"]!.AsArray().Select(x => (string?)x!["name"]));
+        Assert.True((bool)v["complete"]!);
+        Assert.Contains("**Link speeds step failed:**", text);
+    }
+
     [Fact]
     public async Task First_hop_with_the_wrong_detail_id_has_no_in_port()
     {

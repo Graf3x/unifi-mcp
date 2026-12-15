@@ -67,6 +67,16 @@ public partial class DiagnosticTests
     }
 
     [Fact]
+    public async Task Log_view_entries_give_their_time_in_utc_whatever_the_consoles_zone()
+    {
+        await using var h = await StartAsync(); // a console in America/Los_Angeles
+        var (view, _) = await LogAsync(h);
+        var first = view.GetProperty("items")[0];
+        Assert.Equal("2026-11-17T07:03:20.000Z", first.GetProperty("at").GetString()); // the CSV's "UTC" column
+        Assert.Equal("2026-11-16 23:03:20", first.GetProperty("time").GetString());
+    }
+
+    [Fact]
     public async Task Log_view_entries_carry_the_console_id()
     {
         await using var h = await StartAsync();
