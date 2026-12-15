@@ -227,7 +227,24 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             }
 
             a.Line("## Path to the gateway");
-            List<JsonElement> listed = [], records = [];
+            // Only the list says which device is a gateway. It and the path are small; the client and device records,
+            // read last, can use up what one answer may read.
+            var listed = await a.Step("Devices", () => console.GetAllAsync($"/v1/sites/{id}/devices", ct)) ?? [];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            while (next is not null)
+            {
+                if (!seen.Add(next)) { stopped = "The console reports a cycle in the path."; break; }
+                if (path.Count == 10) { stopped = "Showing the first 10 hops. Ask about the last device to trace farther."; break; }
+                var detail = await a.Step($"Device {next}", () => console.GetJsonAsync($"/v1/sites/{id}/devices/{Uri.EscapeDataString(next)}", ct));
+                if (detail is { } reply && (reply.ValueKind != JsonValueKind.Object || TextOrNull(reply, "id") is { } returned &&
+                    !string.Equals(returned, next, StringComparison.OrdinalIgnoreCase))) detail = null;
+                var device = PathReading.Join(next, detail ?? default, listed);
+                path.Add(device);
+                if (detail is null) { stopped = "The console did not report the next device's details."; break; }
+                next = !device.Gateway && Obj(detail, "uplink") is { } uplink ? TextOrNull(uplink, "deviceId") : null;
+            }
+
+            List<JsonElement> records = [];
             if (PathReading.Mac(c, "macAddress") is { } mac)
             {
                 ConsoleSite? site = null;
@@ -239,28 +256,11 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 if (stations is not null)
                 {
                     station = stations.FirstOrDefault(s => PathReading.Mac(s, "mac") is { } local && DeviceReading.SameMac(local, mac));
-                    await a.Step("Link speeds", async () =>
-                    {
-                        listed = await console.GetAllAsync($"/v1/sites/{id}/devices", ct);
-                        records = await site!.DevicesAsync(ct);
-                        return records;
-                    });
+                    records = await a.Step("Link speeds", () => site!.DevicesAsync(ct)) ?? [];
                 }
             }
-
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            while (next is not null)
-            {
-                if (!seen.Add(next)) { stopped = "The console reports a cycle in the path."; break; }
-                if (path.Count == 10) { stopped = "Showing the first 10 hops. Ask about the last device to trace farther."; break; }
-                var detail = await a.Step($"Device {next}", () => console.GetJsonAsync($"/v1/sites/{id}/devices/{Uri.EscapeDataString(next)}", ct));
-                if (detail is { } reply && (reply.ValueKind != JsonValueKind.Object || TextOrNull(reply, "id") is { } returned &&
-                    !string.Equals(returned, next, StringComparison.OrdinalIgnoreCase))) detail = null;
-                var device = PathReading.Join(next, detail ?? default, listed, records);
-                path.Add(device);
-                if (detail is null) { stopped = "The console did not report the next device's details."; break; }
-                next = !device.Gateway && Obj(detail, "uplink") is { } uplink ? TextOrNull(uplink, "deviceId") : null;
-            }
+            path = path.Select(d => d with { Record = PathReading.Record(d.Mac, records) }).ToList();
+            if (stopped is null && !path[^1].Gateway) stopped = "The console reports no uplink for the last device, so the path may go on past it.";
 
             var endpointInfo = PathReading.Client(c, station, path.FirstOrDefault(), out var moved);
             var hops = PathReading.Hops(path, endpointInfo.SwitchPort);
@@ -273,7 +273,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 1 => "No weak link found (1 reported link).",
                 _ => $"No weak link among the {measured} reported links.",
             };
-            const string movedNote = "The console's client record places this client on another device. Its port on this path is unknown.";
+            var movedNote = $"The console's client record places this client on another device. Its {(endpointInfo.Connection == "wifi" ? "signal" : "port")} on this path is unknown.";
             a.Line(Answer.Table(["Hop", "Device", "Model", "State", "IP", "In port", "Link to next"],
                 hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
                     Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? (i == 0 && endpointInfo.Connection == "wifi" ? "Wi-Fi" : "?"),
@@ -283,7 +283,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             if (moved) a.Line(movedNote);
             else if (station.ValueKind == JsonValueKind.Object)
                 a.Line(endpointInfo.Connection == "wired"
-                    ? $"**Which port:** plugged into {Text(station, "last_uplink_name")} port {endpointInfo.SwitchPort?.ToString() ?? "?"} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
+                    ? $"**Which port:** plugged into {Text(station, "last_uplink_name")} port {(Text(station, "sw_port") is { Length: > 0 } port ? port : "?")} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
                     : $"**Which port:** none, it is on Wi-Fi '{Text(station, "essid")}' via {Text(station, "last_uplink_name")} (client_diagnostics_faq shows its signal).");
             else
             {

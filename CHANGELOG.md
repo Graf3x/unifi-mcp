@@ -25,7 +25,7 @@ follow [Semantic Versioning](https://semver.org/).
   manual copying is needed. The outcome appears beside the button. A late answer respects the current selection.
 - CSV files and copied rows keep numbers numeric and guard formula-like text with an apostrophe, including after
   tabs or line breaks that split pasted cells. The file has a byte order mark for encoding detection. Copied text
-  starts with the first header. The export stays on the user's device and never goes to Claude.
+  starts with the first header. The log's CSV has each event's time in console time and in UTC. The export stays on the user's device and never goes to Claude.
 - `system_log` shows recent high-severity events, category counts and active filters in chat. In full screen,
   filter by category, event type or severity, find text in loaded events, and load up to 1,000 events from the
   same time window. Filters start folded on phones. Whole-window counts are labelled, and the view explains a
@@ -48,8 +48,9 @@ follow [Semantic Versioning](https://semver.org/).
   sent, with the fields the SDK adds and the JSON-RPC envelope, so it never passes the limit on the wire.
 - `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
   "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
-  negotiation take priority over historical errors or link drops. The answer reports when measurements are missing
-  or the client record places a wired client on another switch.
+  negotiation take priority over historical errors or link drops. The answer reports when measurements are missing,
+  when the client record places the client on another switch or access point, and when the last device is not a
+  gateway and gives no uplink. A port number shows only when the console names the device it is on.
 - Client lookup prefers an exact client ID or MAC over a partial name. A missing uplink is distinguished from a VPN
   or Teleport connection. The switch faceplate and client path flag half duplex only when the console reports it.
 - `device_diagnostics_faq` accepts an optional `port` with `device` to open that port and include its details in the text.

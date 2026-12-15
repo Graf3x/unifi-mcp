@@ -28,13 +28,12 @@ internal static partial class PathReading
     private static int? Port(JsonElement e, string field) =>
         int.TryParse(Text(e, field), out var p) && p > 0 ? p : null;
 
-    public static PathDevice Join(string id, JsonElement detail, IReadOnlyList<JsonElement> listed, IReadOnlyList<JsonElement> devices)
-    {
-        var official = listed.FirstOrDefault(d => string.Equals(TextOrNull(d, "id"), id, StringComparison.OrdinalIgnoreCase));
-        var record = Mac(official, "macAddress") is { } mac
-            ? devices.FirstOrDefault(d => Mac(d, "mac") is { } local && DeviceReading.SameMac(local, mac)) : default;
-        return new(detail, official, record);
-    }
+    public static PathDevice Join(string id, JsonElement detail, IReadOnlyList<JsonElement> listed) =>
+        new(detail, listed.FirstOrDefault(d => string.Equals(TextOrNull(d, "id"), id, StringComparison.OrdinalIgnoreCase)), default);
+
+    /// <summary>The internal record of the device with this MAC, or an undefined element.</summary>
+    public static JsonElement Record(string? mac, IReadOnlyList<JsonElement> devices) => mac is null ? default
+        : devices.FirstOrDefault(d => Mac(d, "mac") is { } local && DeviceReading.SameMac(local, mac));
 
     public static LinkEvidence Wired(JsonElement p, long? max) =>
         new(false, Bool(p, "up") && Long(p, "speed") is > 0 and var speed ? speed : null, max, DeviceReading.FullDuplex(p),
@@ -50,7 +49,8 @@ internal static partial class PathReading
     {
         if (!parent.Joined || port is null) return null;
         var p = Items(parent.Record, "port_table").FirstOrDefault(p => Port(p, "port_idx") == port);
-        if (p.ValueKind != JsonValueKind.Object) return null;
+        // The path runs through this port, so a record that has it down is from another moment.
+        if (p.ValueKind != JsonValueKind.Object || Text(p, "up") == "false") return null;
         DeviceReading.Capabilities(parent.Detail).TryGetValue(Text(p, "port_idx"), out var cap);
         return Wired(p, cap?.MaxSpeedMbps);
     }
@@ -60,7 +60,8 @@ internal static partial class PathReading
         if (!child.Joined || !parent.Joined || Obj(child.Record, "uplink") is not { } up) return default;
         if (Text(up, "uplink_mac").Length > 0 && !(Mac(up, "uplink_mac") is { } mac && DeviceReading.SameMac(mac, parent.Mac!))) return default;
         if (Text(up, "type") is "wireless" or "wifi") return (null, Wireless(Dbl(up, "signal")));
-        var port = Port(up, "uplink_remote_port");
+        // A port number means nothing without the device it is on.
+        var port = Text(up, "uplink_mac").Length > 0 ? Port(up, "uplink_remote_port") : null;
         return (port, PortLink(parent, port));
     }
 
@@ -87,9 +88,12 @@ internal static partial class PathReading
             connection = Text(c, "uplinkDeviceId").Length == 0 ? "unknown"
                 : Text(sta, "is_wired") switch { "true" => "wired", "false" => "wifi", _ => connection };
         // The station and official path can be snapshots of different attachments.
-        moved = connection == "wired" && first?.Mac is { } mac && Text(sta, "sw_mac").Length > 0 &&
-            !(Mac(sta, "sw_mac") is { } stationSwitch && DeviceReading.SameMac(stationSwitch, mac));
-        var port = connection == "wired" && !moved ? Port(sta, "sw_port") : null;
+        var parent = connection == "wifi" ? "ap_mac" : "sw_mac";
+        var named = Text(sta, parent).Length > 0;
+        moved = connection is "wired" or "wifi" && named && first?.Mac is { } mac &&
+            !(Mac(sta, parent) is { } stationParent && DeviceReading.SameMac(stationParent, mac));
+        var port = connection == "wired" && named && !moved ? Port(sta, "sw_port") : null;
+        var wifi = connection == "wifi" && !moved;
         LinkEvidence? link = null;
         if (connection == "wired" && !moved && sta.ValueKind == JsonValueKind.Object)
         {
@@ -100,10 +104,10 @@ internal static partial class PathReading
             if (stationSpeed is not null && physical?.SpeedMbps is { } portSpeed && portSpeed != stationSpeed) physical = null;
             link = (physical ?? Wired(default, null)) with { SpeedMbps = stationSpeed ?? physical?.SpeedMbps };
         }
-        if (connection == "wifi" && sta.ValueKind == JsonValueKind.Object) link = Wireless(Dbl(sta, "signal"));
+        if (wifi && sta.ValueKind == JsonValueKind.Object) link = Wireless(Dbl(sta, "signal"));
         return new(TextOrNull(c, "name") ?? "?", Id(c), Mac(c, "macAddress"), TextOrNull(c, "ipAddress"), connection, link, port,
-            connection == "wifi" && TextOrNull(sta, "radio") is { } radio ? DiagnosticTools.Band(radio) : null,
-            connection == "wifi" ? Long(sta, "channel") : null);
+            wifi && TextOrNull(sta, "radio") is { } radio ? DiagnosticTools.Band(radio) : null,
+            wifi ? Long(sta, "channel") : null);
     }
 
     public static Weakest? Weakest(IReadOnlyList<(string Name, LinkEvidence? Link)> chain)

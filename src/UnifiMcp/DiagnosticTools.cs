@@ -354,7 +354,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
         DateTimeOffset? at = Long(e, "timestamp") is >= -62135596800000 and <= 253402300799999 and var ms
             ? TimeZoneInfo.ConvertTime(DateTimeOffset.FromUnixTimeMilliseconds(ms), zone) : null;
         return new LogEntry(TextOrNull(e, "id") ?? (NumberText(e, "id") is { Length: > 0 } number ? number : null),
-            at?.ToString("O", CultureInfo.InvariantCulture), at?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "?",
+            at?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture), at?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "?",
             Text(e, "severity"), Text(e, "category"), First(Text(e, "event"), Text(e, "key")), Message(e));
     }).ToList();
 

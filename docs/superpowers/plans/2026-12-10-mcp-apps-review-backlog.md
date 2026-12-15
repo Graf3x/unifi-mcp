@@ -99,6 +99,41 @@ Fable reviewed 0f4477c..6d5eb49: approved, nothing blocking. It also found D13 a
 - [x] CHANGELOG: some "Changed" bullets say "no longer" about views that were never released. *Only the device diagnostics view was in v0.14.0; the other bullets are gone or name that view.*
 - [x] Self-test H19d failed now and then on a busy machine: it counted the copies' announcements on a listener of its own before that listener had heard them. *It waits for both, then checks that no third comes.*
 
+### From CodeRabbit's review of #64
+
+28 comments on 7687f1d. These six were reproduced and fixed, each with a test that failed first:
+
+- [x] The log CSV's "UTC" column held console time with an offset. *The samples always had true UTC, so no self-test saw it.*
+- [x] A path whose last device is not a gateway and gives no uplink was called complete.
+- [x] A roamed Wi-Fi client's signal, band and channel showed on its old access point.
+- [x] A port the console has down lent its error counts to a connected client's link.
+- [x] A port number without its switch's MAC was put on the first hop, or on the next one.
+- [x] Client and device records streamed without a length could use up the answer's 32 MB before the path was read. *The device list and the path are now read first.*
+
+The rest are the bot's claims, not yet checked against the code:
+
+- [ ] Bridge: teardown leaves pending requests and the download lock unsettled.
+- [ ] Bridge: an `initialize` result without a protocol version or capabilities counts as connected.
+- [ ] Bridge: after a download times out, Copy CSV is not offered until the host answers. *D7 keeps the lock on purpose; only the copy path is in question.*
+- [ ] `ViewResources.Stamp` reads the clock and the sequence in two steps, so of two calls in one millisecond the earlier can win.
+- [ ] Client path: device details without an `id` are accepted as the device asked for.
+- [ ] Client path: after choosing A then B, and both failing, A's button stays disabled.
+- [ ] Client path: candidates that share a MAC are asked for by MAC, so the same list comes back. Prefer the UUID.
+- [ ] Client path: an older copy keeps "Reading port…" after a newer one takes over.
+- [ ] Clients: focus can move to another client when rows with the same MAC change order.
+- [ ] Device diagnostics: a refused full screen is announced below the height cap.
+- [ ] Radios: "The access points online report no radios" ignores access points the view left out.
+- [ ] Radios: "Select an access point" shows with no such button, and is missing when only offline ones are listed.
+- [ ] System log: once `until` is past the 720-hour limit, Load older and the filters repeat a refused request.
+- [ ] README and CHANGELOG: the text does not always list every client; it stops at 40,000 characters.
+- [ ] Tests: use `Answer.ResultBudget` in `DiagnosticTests.Log.cs`; measure the whole response in two `DiagnosticTests.cs` budget checks.
+- [ ] Tests: `DiagnosticTests.Radios.cs` looks for an echoed argument in escaped JSON.
+- [ ] Self-tests: device diagnostics waits for the UTC year, which fails on January 1.
+- [ ] Self-tests: device diagnostics answers the previous full-screen request, not the new one.
+- [ ] Self-tests: client path and system log assert a refusal before the view has handled it.
+- [ ] Self-tests: `readOnce` counts a status hidden from screen readers.
+- [ ] Self-tests: the `several` sample answers every candidate with candidate 8's path.
+
 ## Gates before P6e and P7
 
 - [x] **S0, Claude web:** the `ui/initialize` exchange from a real Claude host (devtools). *Recorded in the spec's "Host handshakes": every method the views use is declared, full screen and downloads included.*
