@@ -87,6 +87,12 @@ follow [Semantic Versioning](https://semver.org/).
   when its data was read, in the host's locale and time zone. Its light blue and orange are darker and a disabled
   port's number is no longer dimmed, so every text has at least 4.5:1 contrast.
 
+### Security
+
+- .NET 10.0.16 fixes a denial of service through crafted JSON or CBOR (CVE-2026-128145, GHSA-jhxf-6qff-p2jg). Both
+  images run ASP.NET Core 10.0.16 (from 10.0.15) and build with SDK 10.0.405. `Microsoft.Bcl.Cryptography`, which the
+  sign-in packages bring in at 10.0.2, is pinned at 10.0.16.
+
 ## 0.14.0
 
 ### Added
