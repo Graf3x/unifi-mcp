@@ -277,6 +277,9 @@
     await S.refusedFullView(t);
     t.check(!!t.$("table"), "the table");
   });
+  S.scenario("A refused full view leaves nothing of it once the host opens the view itself", inline("all", 320, { moderefuse: true }), S.refusedThenExpanded);
+  S.scenario("An unknown host locale keeps the host's time zone", Object.assign(wide("stale"), { context: { locale: "not a locale!", timeZone: "Asia/Tokyo" } }),
+    S.unknownLocale(function (t) { return t.sample.results.stale.builtAt; }, "Asia/Tokyo"));
   S.scenario("A host that answers the full view with an error: the card says so, and opens the table in place instead", inline("all"), async function (t) {
     t.flags.fullscreen = t.flags.inline = false; // what it declared, it no longer serves: -32601
     t.tap(t.button("Open full view"));
@@ -510,6 +513,7 @@
       S.csv.beside(t, "Sent to Claude.", t.button("Trace path"));
       t.flags.nomessage = true;
       t.tap(t.button("Diagnose"));
+      t.check(t.text("#status") === "" && !t.$(".beside"), "the last question's sentence goes as the next is asked");
       await t.until(function () { return t.text("#status") === "Claude could not take the message."; }, "the refusal");
       await t.sleep(60);
       S.csv.beside(t, "Claude could not take the message.", t.button("Diagnose"));
@@ -643,6 +647,17 @@
     t.equal(t.text(".count"), "18 of 44 clients in this view, 400 in total", "filtered, the same line counts what is left");
     await t.until(function () { return contexts(t).length === 1; }, "the context");
     t.equal(contexts(t)[0], context("18 of the 44 clients in this view (400 on the site), network VLAN 1"), "shown of the rows in this view, then the site's total");
+  });
+  S.scenario("A count for the networks asked about is not called the site's", wide("namedCapped"), async function (t) {
+    await open(t, 900, 620);
+    t.tap(sortButton(t, "Name"));
+    await t.until(function () { return contexts(t).length === 1; }, "the context");
+    t.equal(contexts(t)[0], context("14 of the 14 clients in this view (350 on the network asked about), sorted by name ascending"), "one network, by no name");
+    t.host.sendResult("namedSeveral");
+    await t.until(function () { return rows(t).length === 22; }, "two networks");
+    t.tap(sortButton(t, "Name"));
+    await t.until(function () { return contexts(t).length === 2; }, "the second context");
+    t.equal(contexts(t)[1], context("22 of the 22 clients in this view (at least 400 on the networks asked about), sorted by name ascending"), "several networks, a lower bound");
   });
   S.scenario("Two copies of the table are both live: no election", wide("all"), async function (t) {
     var other = await t.copy(t.sample.at(t.sample.results.all, 0));

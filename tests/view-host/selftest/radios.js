@@ -223,6 +223,9 @@
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", inline("mesh"), S.fullViewFocus);
   S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", Object.assign(inline("mesh"), { flags: Object.assign({}, inline("mesh").flags, { moderefuse: true }) }), S.refusedFullView);
+  S.scenario("A refused full view leaves nothing of it once the host opens the view itself", Object.assign(inline("mesh"), { flags: Object.assign({}, inline("mesh").flags, { moderefuse: true }) }), S.refusedThenExpanded);
+  S.scenario("An unknown host locale keeps the host's time zone", Object.assign(wide("stale"), { context: { locale: "not a locale!", timeZone: "Asia/Tokyo" } }),
+    S.unknownLocale(function (t) { return t.sample.results.stale.builtAt; }, "Asia/Tokyo"));
   S.scenario("Open full view asks the host once, and the way back is the host's", inline("mesh"), async function (t) {
     t.settings.full = { width: 800, height: 620 };
     var button = t.button("Open full view");
@@ -348,6 +351,7 @@
       S.csv.beside(t, "Sent to Claude.", apButton(t, "Hall AP"));
       t.flags.nomessage = true;
       t.tap(apButton(t, "Kitchen AP"));
+      t.check(t.text("#status") === "" && !t.$(".beside"), "the last question's sentence goes as the next is asked");
       await t.until(function () { return t.text("#status") === "Claude could not take the message."; }, "the refusal");
       await t.sleep(60);
       S.csv.beside(t, "Claude could not take the message.", apButton(t, "Kitchen AP"));

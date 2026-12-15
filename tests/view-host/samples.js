@@ -303,6 +303,14 @@
     m.networks = [m.networks[1]]; m.total = 14; m.networkTotal = 1;
     delete m.unmatched; delete m.unmatchedLabel; delete m.unknownSubnets; delete m.notes;
   });
+  /* The same with more clients than the view holds, then a name that two networks match on a list cut at the limit. */
+  whoResults.namedCapped = Object.assign({}, whoResults.named, { total: 350, networks: [{ name: "IoT", vlan: 20, known: true, count: 350 }] });
+  whoResults.namedSeveral = who(function (m) {
+    m.network = m.query.network = "t";
+    m.clients = m.clients.filter(function (c) { return c.network === "IoT" || c.network === "Guest"; });
+    m.networks = [m.networks[1], m.networks[3]]; m.networks[0].count = 392; m.total = 400; m.networkTotal = 2; m.partial = true;
+    delete m.unmatched; delete m.unmatchedLabel; delete m.unknownSubnets; delete m.notes;
+  });
   whoResults.empty = who(function (m) {
     m.network = "Lab"; m.query.network = "Lab"; m.clients = []; m.networks = [m.networks[2]]; m.total = 0; m.networkTotal = 1;
     delete m.unmatched; delete m.unmatchedLabel; delete m.notes;
@@ -427,7 +435,10 @@
     laterStart: logPage(Object.assign({}, firstQuery, { page:1 })),
     laterShrink: logPage(Object.assign({}, firstQuery, { until:end - 3 })),
     partial: logPage(Object.assign({}, firstQuery, { until:end - 4 })),
+    tokyo: Object.assign(logPage(Object.assign({}, firstQuery, { until:end - 86400000 })), { zone:"Asia/Tokyo" }),
     historical: logPage(Object.assign({}, firstQuery, { until:end - 86400000, severity:"low" })),
+    longFilters: Object.assign({}, summaryLog, { query: Object.assign({}, summaryLog.query,
+      { category: "C".repeat(200), event: "EVENT ".repeat(34).slice(0, 200), severity: "S".repeat(200), search: "word ".repeat(40) }) }),
     nearFilterLimit: logPage(Object.assign({}, firstQuery, { event:"E".repeat(186) })),
     many: logPage(Object.assign({}, firstQuery, { until: end - 2, limit: 200 })),
     csv: csvLog

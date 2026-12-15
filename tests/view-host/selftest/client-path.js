@@ -39,6 +39,9 @@
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", options("wired"), S.fullViewFocus);
   S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", Object.assign(options("wired"), { flags: Object.assign({}, options("wired").flags, { moderefuse: true }) }), S.refusedFullView);
+  S.scenario("A refused full view leaves nothing of it once the host opens the view itself", Object.assign(options("wired"), { flags: Object.assign({}, options("wired").flags, { moderefuse: true }) }), S.refusedThenExpanded);
+  S.scenario("An unknown host locale keeps the host's time zone", Object.assign(options("wired"), { context: { locale: "not a locale!", timeZone: "Asia/Tokyo" } }),
+    S.unknownLocale(function (t) { return t.sample.results.wired.builtAt; }, "Asia/Tokyo"));
   S.scenario("H25 stale port response", options("wired", true), async function (t) {
     t.host.holdNextAnswer();
     t.tap(t.button("Show port 7"));
@@ -105,6 +108,9 @@
     await t.until(function () { return t.text("#status") === "Sent to Claude."; }, "the confirmation");
     await t.sleep(60);
     S.csv.beside(t, "Sent to Claude.", t.button("Ask Claude why"));
+    t.flags.messagenever = true;
+    t.tap(t.button("Ask Claude why"));
+    t.check(t.text("#status") === "" && !t.$(".beside"), "the last question's sentence goes as the next is asked");
   });
   S.scenario("H26 identifiable hostile data uses only trusted tokens and ids", options("hostile-id", true), async function (t) {
     t.tap(t.button("Ask Claude why"));

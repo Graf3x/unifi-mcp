@@ -29,7 +29,9 @@ follow [Semantic Versioning](https://semver.org/).
 - `system_log` shows recent high-severity events, category counts and active filters in chat. In full screen,
   filter by category, event type or severity, find text in loaded events, and load up to 1,000 events from the
   same time window. Filters start folded on phones. Whole-window counts are labelled, and the view explains a
-  failed request beside the control. The optional `until` argument pins the window end for subsequent pages.
+  failed request beside the control. A selected value shows once, as its pressed button, and a search is removed from
+  "Active filters". The count says when an event the console gave twice is left out. On a host without full screen, an
+  opened list that passes the height cap says it may be cut off and keeps "Load older" above the list. The optional `until` argument pins the window end for subsequent pages.
   The text answer gives that end in console time. A filter or `siteId` over 200 characters gets a short refusal
   before the console is read.
 - `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
@@ -38,7 +40,7 @@ follow [Semantic Versioning](https://semver.org/).
   to trace its path or diagnose it. The filter, the scroll and an opened row survive the host redrawing the view.
   The view holds up to 300 clients and says how many it left out; the text still lists them all. On a site with more
   clients than the 5,000 read, every count says "at least". Claude is told the counts after a sort or filter, with the
-  rows in the view apart from the site's total, and never the filter's text. A network asked for whose details could
+  rows in the view apart from the total of the site or of the networks asked about, and never the filter's text. A network asked for whose details could
   not be read shows "Clients could not be checked", not "0 clients". A `network` or `siteId` over 200 characters gets a
   one-line refusal.
 - A view too large for the answer keeps shrinking until its limits are exhausted, so a large client table still
@@ -66,14 +68,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- In the client and radio tables, moving the focus up with Shift+Tab no longer leaves a control under the header that
-  stays over the rows, and a focus ring is whole at the table's left edge.
 - The device diagnostics view's "Trace its path" is now "Trace path", and is read out with the client's name.
-- "Open full view" keeps the keyboard in the view: the focus goes to the heading once the view is full screen.
-  A host's earlier refusal no longer stays on the page after that.
-- What became of a question to Claude shows beside the button that asked it, in sight on a long page. The device
-  diagnostics view now says "Sent to Claude." too.
-- Screen readers no longer read the client rows' triangles, or repeat the column names in the narrow layouts.
+- The device diagnostics view says "Sent to Claude." beside the button that asked, in sight on a long page. A refusal
+  shows there too, and the sentence goes when the next question is asked.
 - Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
   devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
   retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the

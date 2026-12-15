@@ -142,6 +142,23 @@
       await t.sleep(60);
       t.equal([t.text("#status"), t.fromView("ui/request-display-mode").length], ["", 2], "nothing is left of the refusal");
     },
+    /* The same refusal, then the host's own control opens the view: the sentence is no longer true, and goes. */
+    refusedThenExpanded: async function (t) {
+      t.tap(t.button("Open full view"));
+      await t.until(function () { return t.text("#status") === "The host kept this view where it is."; }, "the sentence");
+      t.host.display("fullscreen");
+      await t.until(function () { return t.doc().documentElement.dataset.display === "fullscreen"; }, "the host's own Expand");
+      await t.sleep(60);
+      t.equal(t.text("#status"), "", "nothing is left of the refusal");
+    },
+    /* A host locale the browser does not know costs only the locale (D13): the time stays in the host's zone. */
+    unknownLocale: function (iso, zone) {
+      return async function (t) {
+        var line = t.text(".stamp"), at = typeof iso === "function" ? iso(t) : iso;
+        var clock = new Date(at).toLocaleString(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit" });
+        t.check(line.indexOf(clock) > 0 && line.indexOf("UTC") < 0, "the time in " + zone + ", " + clock + ": " + line);
+      };
+    },
     /* The controls in a table's rows that the sticky header still covers once they take the focus, as Shift+Tab gives
        it: each is first scrolled to lie just under the header, at the top edge of what scrolls (box, else the
        document), then focused, which is when the browser brings it into sight. [] when none is. */

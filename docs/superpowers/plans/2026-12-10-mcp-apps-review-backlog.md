@@ -87,16 +87,17 @@ New backlog from that verification:
 
 Fable reviewed 0f4477c..6d5eb49: approved, nothing blocking. It also found D13 and the log's summary line misdescribed in the plan and spec; both are corrected. All of these are Lows:
 
-- [ ] After a refused "Open full view", the host's own Expand leaves "The host kept this view where it is." on the full-screen page (clients, radios, system log, client path; device diagnostics clears it). Fix once, on entering full screen.
-- [ ] A second question to Claude keeps the first one's "Sent to Claude." beside the buttons while it is pending.
-- [ ] System log: a selected category or severity shows both its pressed toggle and an "Active filters" chip; only event types show one.
-- [ ] System log: removing a search filter, which has no toggle, moves the focus to the first filter button.
-- [ ] System log: an inline card with all four filters at 200 characters is 844 px tall at 320 px, over the 600 px cap. Realistic cases are 227 to 479 px.
-- [ ] System log: in a host with a height cap and no full screen, the "Show all" list is cut at the cap, and "Load older" is reachable by keyboard only.
-- [ ] System log: "Loaded 8 of 9 events" with no "Load older" when a repeated id was dropped (seen in a sample only).
-- [ ] System log: an invalid `hostContext.locale` turns "As of" and the window end into labelled UTC, although the zone is valid.
-- [ ] Clients: for an answer about one named network, the model context calls that network's count "on the site" (since 74c5514).
-- [ ] CHANGELOG: some "Changed" bullets say "no longer" about views that were never released.
+- [x] After a refused "Open full view", the host's own Expand leaves "The host kept this view where it is." on the full-screen page (clients, radios, system log, client path; device diagnostics clears it). Fix once, on entering full screen. *The bridge's `fullViewRefusal`, in the four views. No refusal is written once the view is full screen, either.*
+- [x] A second question to Claude keeps the first one's "Sent to Claude." beside the buttons while it is pending. *Clients, radios and client path; device diagnostics already cleared it.*
+- [x] System log: a selected category or severity shows both its pressed toggle and an "Active filters" chip; only event types show one. *Any value with a pressed toggle shows there only. One without keeps its remove button.*
+- [x] System log: removing a search filter, which has no toggle, moves the focus to the first filter button. *To the next remove button, else to the count.*
+- [x] System log: an inline card with all four filters at 200 characters is 844 px tall at 320 px, over the 600 px cap. Realistic cases are 227 to 479 px. *The card shortens each filter to 40 characters; full screen has them whole.*
+- [x] System log: in a host with a height cap and no full screen, the "Show all" list is cut at the cap, and "Load older" is reachable by keyboard only. *The card says it may be cut off, as the other views do (D12), and "Load older" stands above the list while it is.*
+- [x] System log: "Loaded 8 of 9 events" with no "Load older" when a repeated id was dropped (seen in a sample only). *The count adds "1 repeat is not shown."*
+- [x] System log: an invalid `hostContext.locale` turns "As of" and the window end into labelled UTC, although the zone is valid. *Clients, radios and client path lost the host's time zone the same way. The bridge now leaves out a locale or time zone the browser does not know, each on its own (D13).*
+- [x] Clients: for an answer about one named network, the model context calls that network's count "on the site" (since 74c5514). *"on the network asked about", or "networks" when the name matches several.*
+- [x] CHANGELOG: some "Changed" bullets say "no longer" about views that were never released. *Only the device diagnostics view was in v0.14.0; the other bullets are gone or name that view.*
+- [x] Self-test H19d failed now and then on a busy machine: it counted the copies' announcements on a listener of its own before that listener had heard them. *It waits for both, then checks that no third comes.*
 
 ## Gates before P6e and P7
 

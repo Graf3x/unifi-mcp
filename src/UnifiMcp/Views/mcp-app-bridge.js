@@ -157,6 +157,21 @@ function statusBeside(region) {
   };
 }
 
+/* Says in a page's live region (region) that "Open full view" did not open it. The host's own control may open it all the
+   same, before the host's answer comes or after, and then the sentence is not true: none is written while the view is
+   full screen, and one already there goes when the view gets there. Anything else the region says stays. Called once,
+   when the page starts; the function it returns takes the sentence. */
+function fullViewRefusal(app, region) {
+  var said = null;
+  function full(context) { return !!context && context.displayMode === "fullscreen"; }
+  app.onContext(function (context) {
+    if (said === null || !full(context)) return;
+    if (region.textContent === said) region.textContent = "";
+    said = null;
+  });
+  return function (text) { if (!full(app.context())) region.textContent = said = text; };
+}
+
 /* What the user does to copy the text in a page's box themselves (D7), where the page could not. selected: all of it is
    still selected. For a finger, on a device the host says is touched and cannot hover (its context's
    deviceCapabilities) or whose main pointer is coarse, there is no Ctrl key to speak of; a laptop that also has a touch
@@ -499,9 +514,17 @@ function createApp(info, options) {
     else delete root.dataset.fill;
   }
 
+  /* Whether the browser can write a time in this locale, or in this time zone (D13). */
+  function writes(key, value) {
+    if (typeof value !== "string" || !value) return false;
+    try { new Intl.DateTimeFormat(key === "locale" ? value : undefined, key === "timeZone" ? { timeZone: value } : {}); } catch (e) { return false; }
+    return true;
+  }
   function merge(over) {
     var merged = {};
     [context, over].forEach(function (part) { Object.keys(part || {}).forEach(function (key) { merged[key] = part[key]; }); });
+    // One the browser cannot use is left out, on its own, so that the pages write in the other and not in neither.
+    ["locale", "timeZone"].forEach(function (key) { if (!writes(key, merged[key])) delete merged[key]; });
     context = merged;
     restyle();
     applyInsets(context.safeAreaInsets);

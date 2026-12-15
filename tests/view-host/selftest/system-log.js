@@ -30,6 +30,9 @@
     await t.until(function () { return disabled(older(t)) && rows(t).length === 8; }, "last page");
     t.equal(messages(t), [0, 0, 2, 4, 5, 6, 6, 8].map(function (i) { return "Example message " + i; }), "ids alone decide");
     t.equal(calls(t).length, 2, "only two calls");
+    t.equal(t.text(".count"), "Loaded 8 of 9 events. 1 repeat is not shown.", "the count accounts for the repeat");
+    t.tap(chip(t, "category", "AUDIT")); await t.until(function () { return context(t).length === 1; }, "a new list");
+    t.check(!t.text(".count").includes("repeat"), "a new list starts its own count");
   });
   S.scenario("Load older gives the keyboard the first new visible event", options(), async function (t) {
     var box = t.$("input");
@@ -85,7 +88,7 @@
     await t.until(function () { return context(t).length === 1; }, "category selected");
     compareCall(t, 1, Object.assign({}, q, { category: "AUDIT", page: 0 }));
     t.equal(messages(t), ["Example message 5"], "replaced, not appended");
-    t.tap(t.button("category: AUDIT ×"));
+    t.tap(chip(t, "category", "AUDIT"));
     await t.until(function () { return context(t).length === 2; }, "category cleared");
     compareCall(t, 2, q);
     t.equal(messages(t), ["Example message 0", "Example message 0", "Example message 2"], "first page restored");
@@ -100,7 +103,7 @@
       t.equal(context(t).at(-1), "The user is looking at the system log view: 24 h ending at " + t.sample.results.first.to + " UTC (Unix ms), category " +
         (value === "SECURITY" ? value : "(other)") + ", with a text search, " + n + " of " + (value === "SECURITY" ? 5 : n) + " events loaded when the filter was applied, on site " +
         t.sample.results.first.siteId + ".", "safe context");
-      t.tap(t.button("category: " + value + " ×"));
+      t.tap(chip(t, "category", value));
       updates++;
       await t.until(function () { return context(t).length === updates; }, "filter cleared");
     }
@@ -112,13 +115,32 @@
     var groups = t.$$(".filters [role=group]");
     t.equal(groups.map(function (g) { return t.doc().getElementById(g.getAttribute("aria-labelledby")).textContent; }),
       ["Categories","Event types","Severity","Active filters"], "each filter group named by its heading");
-    var remove = t.button("category: SECURITY ×"); remove.focus();
-    t.equal(remove.getAttribute("aria-label"), "Remove category filter SECURITY", "spoken action");
-    t.key(remove); await t.until(function () { return context(t).length === 2; }, "category removed");
-    t.check(t.doc().activeElement === chip(t, "category", "SECURITY"), "focus returns to the category toggle");
-    var search = t.button("search: Example message ×"); search.focus(); t.key(search);
+    chip(t, "category", "SECURITY").focus(); t.key(chip(t, "category", "SECURITY"));
+    await t.until(function () { return context(t).length === 2; }, "category removed");
+    t.check(t.doc().activeElement === chip(t, "category", "SECURITY"), "the toggle keeps the focus");
+    var search = t.button("search: Example message ×"); search.focus();
+    t.equal(search.getAttribute("aria-label"), "Remove search filter Example message", "spoken action");
+    t.key(search);
     await t.until(function () { return context(t).length === 3; }, "search removed");
-    t.check(t.doc().activeElement === t.$(".filters button"), "a removed value without a toggle keeps focus in Filters");
+    t.check(t.doc().activeElement === t.$(".count"), "a removed value without a toggle leaves the focus on what it changed, the count");
+  });
+  S.scenario("Log: a selected value with a toggle shows once; one without keeps its remove button", options(), async function (t) {
+    t.tap(chip(t, "category", "SECURITY"));
+    await t.until(function () { return context(t).length === 1; }, "category");
+    t.tap(chip(t, "severity", "HIGH"));
+    await t.until(function () { return context(t).length === 2; }, "severity");
+    ["category", "severity"].forEach(function (key) {
+      t.equal(t.$$("button[data-filter=" + key + "][aria-label]").length, 0, "no second control for the " + key);
+      t.equal(t.$$("button[data-filter=" + key + "][aria-pressed=true]").length, 1, "one pressed toggle for the " + key);
+    });
+    t.equal(t.$$("button[data-filter][aria-label]").map(function (b) { return b.textContent; }), ["search: Example message ×"], "only the search is left to remove");
+    t.host.sendResult("longFilters");
+    await t.until(function () { return t.$$("button[data-filter][aria-label]").length === 4; }, "values with no toggle keep their remove buttons");
+  });
+  S.scenario("Log: removing one of several filters without a toggle moves to the next one", options("nearFilterLimit"), async function (t) {
+    var search = t.button("search: Example message ×"); search.focus(); t.key(search);
+    await t.until(function () { return context(t).length === 1; }, "search removed");
+    t.check(t.doc().activeElement === t.$("button[data-filter=event][aria-label]"), "the event's remove button");
   });
   S.scenario("Log summary names its lists", { sample:"summary" }, function (t) {
     [".categories", ".highlights"].forEach(function (sel, i) {
@@ -321,6 +343,17 @@
   });
   S.scenario("Open full view keeps the keyboard in the view, on its heading", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true } }, S.fullViewFocus);
   S.scenario("A refused full view says so, and a later one that opens leaves nothing of it", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true, moderefuse: true } }, S.refusedFullView);
+  S.scenario("A refused full view leaves nothing of it once the host opens the view itself", { sample: "summary", width: 320, flags: { fullscreen: true, max600: true, moderefuse: true } }, S.refusedThenExpanded);
+  S.scenario("An unknown host locale keeps the console's time zone", Object.assign(options("tokyo"), { context: { locale: "not a locale!" } }),
+    S.unknownLocale(function (t) { return t.sample.results.tokyo.to; }, "Asia/Tokyo"));
+  S.scenario("H34b four long filters leave the summary under the cap; full screen has them whole", { sample: "longFilters", width: 320, flags: { fullscreen: true, max600: true } }, async function (t) {
+    var html = t.doc().documentElement, line = function () { return t.text("header + p"); };
+    t.check(html.scrollHeight <= 600 && html.scrollWidth <= 320, "fits the cap: " + html.scrollHeight);
+    t.check(["category C", "event E", "severity S", "search w"].every(function (s) { return line().includes(s); }) && line().includes("…"), "each filter is still named");
+    t.host.display("fullscreen");
+    await t.until(function () { return html.dataset.display === "fullscreen"; }, "full screen");
+    t.check(line().includes("C".repeat(200)) && !line().includes("…"), "whole there");
+  });
   S.scenario("H34c a filtered summary names its filters and omits whole-window chips", { sample:"eventTypes" }, function (t) {
     t.check(t.text("header + p").includes("30 events matching event EXAMPLE_EVENT_TYPE_38, severity HIGH or VERY_HIGH, search Example message"), "filtered total names the filters");
     t.equal(t.$$(".categories li").length, 0, "no unfiltered category totals");
@@ -368,6 +401,24 @@
     var less = t.button("Show less"), pos = less.getBoundingClientRect();
     t.check(pos.top >= 0 && pos.bottom < 600, "collapse is above the clipping edge");
     t.tap(less); t.check(!t.$("input") && !!t.button("Show all"), "summary restored");
+  });
+  S.scenario("H34b an opened log the host may cut says so, and keeps Load older above the cut", { sample:"many", width:320, flags:{ max600:true, serverTools:true, updateModelContext:true } }, async function (t) {
+    t.tap(t.button("Show all"));
+    await t.until(function () { return rows(t).length === 200; }, "the opened list");
+    function above(what) {
+      var r = older(t).getBoundingClientRect();
+      t.check(r.height > 0 && r.top >= 0 && r.bottom <= 600, what + ": Load older at " + r.top + " to " + r.bottom + " of 600");
+    }
+    t.check(t.text("#app").includes("The host may cut this card off below."), "the card says so");
+    above("opened");
+    older(t).focus(); t.key(older(t));
+    await t.until(function () { return rows(t).length === 400; }, "the next page");
+    above("after paging");
+    t.check(t.doc().activeElement === t.$(".count"), "the focus goes to the count, not to a row past the cut");
+    t.type(t.$("input"), "message 399", false);
+    t.equal(messages(t), ["Example message 399"], "Find reaches the events just loaded");
+    t.check(!t.text("#app").includes("The host may cut this card off below."), "a list that fits says nothing");
+    t.check(t.$(".events").nextElementSibling === older(t), "and has Load older after it");
   });
   ["filter", "page"].forEach(function (kind) {
     S.scenario("H34b loading and errors stay beside the " + kind + " control", options(kind === "page" ? "many" : null), async function (t) {

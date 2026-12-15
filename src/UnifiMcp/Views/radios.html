@@ -160,7 +160,7 @@
   var exporting = false, copied = null, copying = 0;
   /* A sentence about the CSV or a question to Claude shows beside its control, not at the end of the page; #status stays
      the one live region. */
-  var beside = statusBeside(status);
+  var beside = statusBeside(status), unopened = fullViewRefusal(app, status);
   function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
 
   function element(tag, text, cls) {
@@ -262,7 +262,7 @@
   function send(message, b) {
     if (sending) return;
     var from = navigation, near = besideKey(root, b.dataset.key);
-    sending = true; pending(b, true);
+    sending = true; pending(b, true); beside.say(""); // what became of the last question
     app.sendMessage(message).then(function () {
       if (from === navigation) beside.say("Sent to Claude.", near);
     }, function (e) {
@@ -619,8 +619,8 @@
         status.textContent = ""; // what an earlier try said
         pending(b, true);
         app.requestDisplayMode("fullscreen", event).then(function (r) {
-          if (from === navigation && r.mode !== "fullscreen") status.textContent = "The host kept this view where it is.";
-        }, function () { if (from === navigation) status.textContent = "The host did not open the full view."; })
+          if (from === navigation && r.mode !== "fullscreen") unopened("The host kept this view where it is.");
+        }, function () { if (from === navigation) unopened("The host did not open the full view."); })
           .finally(function () { if (from === navigation) { pending(b, false); if (!app.canDisplay("fullscreen")) draw(); } });
       }));
     } else {
