@@ -2340,7 +2340,11 @@
       await t.copy(later(t.sample.results.core));
       await t.until(function () { return yielded(t.doc()); }, "the two stamped copies to elect");
       t.check(!yielded(historical.doc) && !locked(historical.doc.getElementById("refresh")), "historical copy stays live");
-      t.equal(new Set(probe.messages.map(function (m) { return m.instance; })).size, 2, "only the two stamped mounts announced");
+      // The probe is a listener of its own, and may hear an announcement after the copies have acted on it.
+      function announced() { return new Set(probe.messages.map(function (m) { return m.instance; })).size; }
+      await t.until(function () { return announced() >= 2; }, "both stamped mounts to be heard");
+      await t.sleep(100);
+      t.equal(announced(), 2, "only the two stamped mounts announced");
     } finally { probe.channel.close(); }
   });
 
