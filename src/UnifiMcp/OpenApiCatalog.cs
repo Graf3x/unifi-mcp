@@ -38,7 +38,7 @@ public sealed record ApiOperation(string ToolName, string OperationId, HttpMetho
                 ["description"] = "Usually ignored: the server asks the owner on a confirmation form. Only when the client cannot show "
                                   + "that form and the owner set UNIFI_ALLOW_CONFIRM_FALLBACK=true: set to exactly "
                                   + $"\"{ToolName}\" to run this change; anything else returns a preview and sends nothing. "
-                                  + "Without that setting, such a client is refused every write.",
+                                  + "Without that setting it does nothing.",
             };
         }
         return new JsonObject

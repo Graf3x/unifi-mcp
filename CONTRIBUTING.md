@@ -29,7 +29,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/BundledDocuments.cs`, `ConsoleVersion.cs` | The bundle as the server reads it, which document fits a console version, and the console's version as last read |
 | `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`, and `drift`, the daily check. Never part of the server |
 | `.github/workflows/api-documents.yml`, `tools/api-documents-issue.sh` | The daily drift check (08:20 UTC, or by hand): runs `drift` with a read-only token, then keeps the one `api-documents` issue current. It only reports |
-| `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, or the `confirm` fallback where the owner opted in |
+| `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, their approvals page (`WaitingChanges.cs`), or the `confirm` fallback where the owner opted in |
 | `src/UnifiMcp/McpHost.cs`, `SseKeepAlive.cs`, `CallerAuth.cs` (`SessionBinding`) | The MCP transport: stateless for 2026-07-28, sessions for initialize clients with their idle limits, the keep-alive on held streams, and whom a session belongs to |
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
@@ -63,7 +63,8 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `UNIFI_ALLOW_WRITES` and `WriteApproval`: the owner's form, showing the whole change, sends it only when its required
   `approve` field comes back as the JSON `true`. A write tool asks through `WriteApproval.DecideAsync`, which returns
   the form in the result for a 2026-07-28 request and sends it as `elicitation/create` on a session, under a request id
-  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A client that cannot show it is refused, unless the owner set
+  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A signed-in client's change also waits on
+  the owner's `/approvals` page (`WaitingChanges`, ADR 0004). A client with neither is refused, unless the owner set
   `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.

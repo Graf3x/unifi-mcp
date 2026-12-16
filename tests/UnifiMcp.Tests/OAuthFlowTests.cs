@@ -441,7 +441,7 @@ public sealed partial class OAuthFlowTests
         else if (!fallback)
         {
             Assert.Contains("You approve each change yourself, on a confirmation form that shows the whole change.", html);
-            Assert.Contains("An application that cannot show the form cannot change anything.", html);
+            Assert.Contains($"If an application does not show you the form, you approve its changes at {Base}/approvals.", html);
             Assert.DoesNotContain("approves its own changes", html);
         }
         else

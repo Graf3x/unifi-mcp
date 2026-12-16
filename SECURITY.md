@@ -52,9 +52,11 @@ unless you prefer otherwise.
 - The setup page: anything that shows it, or the sign-in code, to someone without the link from the server's log, or
   reaches it through the tunnel or the tailnet.
 - Certificate checks being skipped or weakened.
-- Writes happening without `UNIFI_ALLOW_WRITES=true` and the owner's approval on the confirmation form. A write the model
-  approved for itself is a vulnerability, and so is a form that leaves out part of the change it sends, or a change
-  sent on an answer whose `approve` is not the JSON `true`. The one exception
+- Writes happening without `UNIFI_ALLOW_WRITES=true` and the owner's approval, on the confirmation form or on the
+  approvals page. A write the model
+  approved for itself is a vulnerability, and so is a form or page that leaves out part of the change it sends, a change
+  sent on an answer whose `approve` is not the JSON `true`, or an approval on the page that can be given without the
+  owner's sign-in cookie, from another site, or used twice or for another change. The one exception
   is the owner's own choice: with `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, a client that cannot show the form writes on a
   matching `confirm`, which the model sets. That is documented as the model approving its own writes; it is not a
   vulnerability, but a `confirm` write without that setting is.

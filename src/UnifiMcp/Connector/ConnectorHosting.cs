@@ -163,6 +163,7 @@ public static class ConnectorHosting
         if (!app.Services.GetRequiredService<ConnectorState>().Configured) return;
         OAuthEndpoints.Map(app);
         ConnectionsPage.Map(app);
+        ApprovalsPage.Map(app);
         if (app.Services.GetRequiredService<Settings>().SignIn == SignInMode.Code) CodeSignIn.Map(app);
     }
 

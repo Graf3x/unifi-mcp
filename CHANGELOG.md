@@ -7,6 +7,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- An approvals page at `/approvals`, behind the owner's sign-in, for clients that do not show the confirmation form. Some
+  say they can and then cancel it or never answer, as Claude Code does when another app hosts it, and until now that left
+  no way to approve a write. The page shows the whole change. An approval there holds once, for 10 minutes, for that exact
+  change, and the same call made again sends it. It serves clients signed in to the public connector, including those that
+  do not declare the form, which were refused before (with `UNIFI_ALLOW_CONFIRM_FALLBACK=true` they still use `confirm`).
 - `wifi_health_faq` shows its radios in an interactive view. In the conversation it shows the count of online and
   offline access points and up to three worst radios: the server ranks them by flag count, then by channel use. Under
   the host's height cap the card cuts those lines short, then leaves the last out with a "+N more" line, so its button
@@ -69,6 +74,9 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `getting_started` says that a client *says* it can show the form, which is all the server knows. When a form comes back
+  cancelled, the answer says what the owner can do, and that `UNIFI_ALLOW_CONFIRM_FALLBACK` does not help there.
+- The audit log names the path and the client on the `asked` line, and says when a form was never answered.
 - The device diagnostics view's "Trace its path" is now "Trace path", and is read out with the client's name.
 - The device diagnostics view says "Sent to Claude." beside the button that asked, in sight on a long page. A refusal
   shows there too, and the sentence goes when the next question is asked.

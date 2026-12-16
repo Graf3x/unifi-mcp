@@ -1,0 +1,42 @@
+---
+status: accepted
+---
+
+# An approvals page for clients that show no form
+
+A write needs the owner's yes on a confirmation form that the client shows (ADR 0003). The server can ask only a client
+that declares form elicitation, and it believes the declaration. On 2026-12-15 two hosted Claude Code clients declared it
+and showed nothing: one answered `cancel` by itself, the other never answered. Nothing unsafe happened, but the owner could
+not approve any write, and the confirm fallback did not apply, because it is only for clients that declare no form.
+
+## The decision
+
+- **The owner approves on the server.** `/approvals` on the public listener lists the changes that wait, each shown whole
+  with the same text as the form. It takes the `unifi.auth` cookie only, checked against the owner list on every use, and a
+  decision only from its own origin. No access token opens it.
+- **Every change a signed-in client asks for is listed when it is asked, not when the form fails.** A client that never
+  answers gets no further reply from the server, so there is no later moment to list it.
+- **The page records a yes; it sends nothing.** The same call made again takes the approval and runs. The result then
+  reaches the model and the owner in the conversation, and the request goes through the same checks as any other write.
+- **An approval is bound and single use.** It names the tool, the request, the arguments (byte for byte, less `confirm`),
+  the caller's binding and the login. It lapses 10 minutes after it is given, on the monotonic clock. Asking again does not
+  stretch it. Using it spends the tokens of the forms that showed the change, and an approval on the form takes the change
+  off the page, so the two ways never send one change twice.
+- **On a session, a decision on the page releases the call that waits for the form.** The form is withdrawn.
+- **Only a client signed in to the connector has the page.** Its token names the same subject as the owner's cookie. A
+  tailnet login, the LAN token and `MCP_ACCESS_TOKEN` name nobody who can sign in on the page, and matching them by email
+  would join two listeners that are kept apart.
+
+## Rejected
+
+- **Accepting `confirm` after a cancel, or reading a fast cancel as "could not show it".** Either lets the model approve its
+  own write.
+- **A longer wait.** The 2026-07-28 path does not wait at all, and the 120 seconds one client gave up after were its own.
+- **Sending the change from the page.** The model would not see the result, and could ask for the same change again.
+- **A secret link.** The model would hold it.
+
+## Consequences
+
+- Changes and approvals live in memory, at most 50; a restart forgets them.
+- The model must repeat the call exactly. If it alters anything, the owner sees a new change to approve.
+- An AI that controls the browser the owner is signed in with can click Approve. The server cannot tell; the README warns.

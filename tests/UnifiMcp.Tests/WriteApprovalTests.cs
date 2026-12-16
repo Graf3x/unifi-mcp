@@ -123,6 +123,9 @@ public class WriteApprovalTests
             Assert.Contains(answer.StartsWith("cancel", StringComparison.Ordinal) ? "The form was cancelled" : "The form was declined", text);
             Assert.DoesNotContain("The owner declined", text);
             Assert.Contains("Do not retry", text);
+            // No approvals page on the tailnet: the owner is told what does not help, and what does.
+            Assert.Contains("UNIFI_ALLOW_CONFIRM_FALLBACK does not help", text);
+            Assert.Contains("make the change in the UniFi console", text);
         }
         Assert.Equal(0, Changes(h));
         var audited = accepted ? "not approved: accepted without approve set to true"
@@ -193,7 +196,7 @@ public class WriteApprovalTests
 
         await CallAsync(mcp, Body());
 
-        Assert.Contains($"{Harness.Login} {Tool} -> asked", h.Logs.Lines);
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith($"{Harness.Login} {Tool} -> asked (via mrtr, client ", StringComparison.Ordinal));
         Assert.Contains($"{Harness.Login} {Tool} -> ok", h.Logs.Lines);
         Assert.DoesNotContain($"{Harness.Login} {Tool} -> failed", h.Logs.Lines);
     }
@@ -297,6 +300,25 @@ public class WriteApprovalTests
         Assert.Equal(0, asked);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_form_nobody_answers_leaves_a_line_in_the_log(bool answered)
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var h = await StartAsync(b => b.Services.AddSingleton<TimeProvider>(time));
+        await using var mcp = await ConnectOnAsync(h, "mrtr", _ => answered
+            ? new ElicitResult { Action = "cancel" }
+            : throw new InvalidOperationException("the client drops the form"));
+        try { await CallAsync(mcp, Body()); }
+        catch (Exception) when (!answered) { }
+
+        time.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1));
+
+        var lines = h.Logs.Lines.Count(l => l == $"{Harness.Login} {Tool} not sent: no answer to its form in time (via mrtr, client {ClientName} 9.9.9)");
+        Assert.Equal(answered ? 0 : 1, lines);
+    }
+
     /// <summary>Clients that cannot show a form, on a 2026-07-28 request and on a session: URL-only gets no form either.</summary>
     public static TheoryData<string> NoForm => ["url elicitation only", "no elicitation", "url elicitation only, session", "no elicitation, session"];
 
@@ -390,8 +412,8 @@ public class WriteApprovalTests
     }
 
     [Theory]
-    [InlineData("form, mrtr", false, "This client can show the owner's confirmation form")]
-    [InlineData("form, elicit", false, "This client can show the owner's confirmation form")]
+    [InlineData("form, mrtr", false, "This client says it can show the owner's confirmation form")]
+    [InlineData("form, elicit", false, "This client says it can show the owner's confirmation form")]
     [InlineData("no form, mrtr", false, "so every write is refused here")]
     [InlineData("no form, elicit", false, "so every write is refused here")]
     [InlineData("no form, elicit", true, "The owner turned on the confirm fallback")]

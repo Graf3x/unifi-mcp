@@ -45,6 +45,19 @@ public static class Pages
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Whether a form post came from this server's own page. Stricter than the request guard, which lets a missing Origin
+    /// through: a state change needs the page's own origin.
+    /// </summary>
+    public static bool FromOwnOrigin(HttpRequest request, Settings settings) =>
+        settings.PublicBaseUrl?.GetLeftPart(UriPartial.Authority) is { } own
+        && string.Equals(request.Headers.Origin.ToString(), own, StringComparison.OrdinalIgnoreCase);
+
+    internal const int MaxNameLength = 100;
+
+    /// <summary>Text a caller chose, cut short for a page or a log line.</summary>
+    internal static string Short(string s) => s.Length <= MaxNameLength ? s : s[..MaxNameLength] + "…";
+
     /// <summary>Writes a page: HTML, never cached, never framed, and no scripts allowed to run.</summary>
     /// <param name="formTarget">
     /// An origin (scheme://host[:port]) the page's form may end up at besides this one: browsers apply form-action to the

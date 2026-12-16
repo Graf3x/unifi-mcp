@@ -10,7 +10,6 @@ namespace UnifiMcp;
 /// </summary>
 public static class ConnectionsPage
 {
-    internal const int MaxNameLength = 100;
     private const string LogCategory = "UnifiMcp.Connections";
 
     private static readonly (int Size, byte[] Png)[] Icons =
@@ -50,12 +49,9 @@ public static class ConnectionsPage
                 ILoggerFactory lf, CancellationToken ct) =>
             {
                 var log = lf.CreateLogger(LogCategory);
-                // Stricter than the request guard (which lets a missing Origin through): a state change needs the page's own origin.
-                var publicOrigin = settings.PublicBaseUrl?.GetLeftPart(UriPartial.Authority);
-                var origin = http.Request.Headers.Origin.ToString();
-                if (publicOrigin is null || !string.Equals(origin, publicOrigin, StringComparison.OrdinalIgnoreCase))
+                if (!Pages.FromOwnOrigin(http.Request, settings))
                 {
-                    log.LogWarning("Connections: disconnect refused, Origin '{Origin}' is not this server's", Short(LogText.Clean(origin)));
+                    log.LogWarning("Connections: disconnect refused, Origin '{Origin}' is not this server's", Pages.Short(LogText.Clean(http.Request.Headers.Origin.ToString())));
                     return Results.StatusCode(StatusCodes.Status403Forbidden);
                 }
                 if (OAuthUser.From(http.User) is not { } user) return Results.Unauthorized();
@@ -67,7 +63,7 @@ public static class ConnectionsPage
                         Pages.ErrorPage("Not connected", "That application isn't connected."));
                     return Results.Empty;
                 }
-                log.LogInformation("Connections: {Email} disconnected client {ClientId}", LogText.Clean(user.Label), Short(LogText.Clean(clientId)));
+                log.LogInformation("Connections: {Email} disconnected client {ClientId}", LogText.Clean(user.Label), Pages.Short(LogText.Clean(clientId)));
 
                 http.Response.StatusCode = StatusCodes.Status303SeeOther;
                 http.Response.Headers.Location = "/connections";
@@ -87,13 +83,14 @@ public static class ConnectionsPage
         foreach (var c in consents)
         {
             var host = HostOf(c.ClientUri);
-            sb.Append("<div class=\"app\"><b>").Append(Pages.Encode(Short(c.ClientName))).Append("</b>");
-            if (host is not null) sb.Append(" <span class=\"muted\">").Append(Pages.Encode(Short(host))).Append("</span>");
+            sb.Append("<div class=\"app\"><b>").Append(Pages.Encode(Pages.Short(c.ClientName))).Append("</b>");
+            if (host is not null) sb.Append(" <span class=\"muted\">").Append(Pages.Encode(Pages.Short(host))).Append("</span>");
             sb.Append("<br><span class=\"muted\">Approved ").Append(Pages.Encode(When(c.CreatedAt)))
                 .Append(" · Last used ").Append(Pages.Encode(When(c.LastUsedAt))).Append("</span>");
             sb.Append("<form method=\"post\" action=\"/connections/").Append(Pages.Encode(Uri.EscapeDataString(c.ClientId))).Append("/disconnect\">")
                 .Append("<button type=\"submit\">Disconnect</button></form></div>");
         }
+        sb.Append($"<p><a href=\"{ApprovalsPage.Path}\">Changes waiting for you</a></p>");
         return Pages.Html("Connected applications", sb.ToString());
     }
 
@@ -103,6 +100,4 @@ public static class ConnectionsPage
     /// <summary>Approved-at is unknown (0) for a consent stored before the column existed.</summary>
     private static string When(DateTimeOffset t) =>
         t.ToUnixTimeMilliseconds() <= 0 ? "at an unknown time" : t.UtcDateTime.ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-
-    private static string Short(string s) => s.Length <= MaxNameLength ? s : s[..MaxNameLength] + "…";
 }

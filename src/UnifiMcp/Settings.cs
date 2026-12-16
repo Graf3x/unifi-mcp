@@ -53,7 +53,7 @@ public sealed partial record Settings
     /// <summary>
     /// UNIFI_ALLOW_CONFIRM_FALLBACK: a client that cannot show the owner a confirmation form may still write, with
     /// <c>confirm</c> set to the tool's own name. The model sets that argument, so on such a client the model approves its
-    /// own writes. Off (the default), such a client is refused every write.
+    /// own writes. Off (the default), its writes wait on the owner's approvals page when it signed in to the connector, and are refused otherwise.
     /// </summary>
     public bool AllowConfirmFallback { get; init; }
     public string Listen { get; init; } = "unix:/run/unifi-mcp/mcp.sock";

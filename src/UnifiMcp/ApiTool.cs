@@ -166,8 +166,8 @@ public static class Audit
     public static LogLevel Level(bool write) => write ? LogLevel.Information : LogLevel.Debug;
 
     /// <summary>
-    /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked" (it stopped to
-    /// ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
+    /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked (via mrtr, client …)" (it
+    /// stopped to ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
     /// the call, so that call logs only its outcome. A tool not marked read-only counts as a write.
     /// </summary>
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> Calls(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
@@ -183,7 +183,7 @@ public static class Audit
             }
             catch (InputRequiredException)
             {
-                outcome = "asked";
+                outcome = $"asked ({WriteApproval.Via(request.Server)})";
                 throw;
             }
             finally

@@ -13,7 +13,7 @@ on your network next to one UniFi Network console, and it only reads unless you 
   A step that fails is named in the answer, and an answer cut short says so and how to narrow the question
   ([What you can ask](#what-you-can-ask)).
 - **Read-only by default.** With writes on, each change is shown to you whole on a form you accept or decline, and the
-  model cannot approve it for you. A client that cannot show the form is refused writes unless you allow the
+  model cannot approve it for you. A client that does not show the form leaves the change on your approvals page if you signed it in, and is otherwise refused writes unless you allow the
   [confirm fallback](#writes).
 - **Credentials stay out of the chat.** Wi-Fi passphrases, per-network keys and hotspot voucher codes the console sends
   back become `[redacted]` before Claude sees them, unless you choose to show voucher codes. The API key is never
@@ -113,9 +113,10 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 
 - Read-only by default. Write tools exist only when `UNIFI_ALLOW_WRITES` is exactly `true`; each is marked destructive and
   asks you to approve it. A client that can show a confirmation form (MCP form elicitation, as Claude Code and Codex
-  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. A change too big to show
-  whole is refused. Any other client is refused every write, unless you turn on the confirm fallback (see
-  [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
+  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. If it says it
+  can but shows nothing, as some hosted Claude Code sessions do, you approve on the server's [approvals page](#when-no-form-appears). A change too big to show
+  whole is refused. A client without the form and without that page is refused every write, unless you turn on the confirm
+  fallback (see [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
 - TLS to the console is pinned to a SHA-256 fingerprint of its certificate or public key, or, with `UNIFI_CERT_TRUST=ca`,
   checked against a trusted CA. There is no default pin and no way to turn verification off.
 - The API key comes from the `UNIFI_API_KEY` environment variable, falling back to `/config/unifi-api-key` only when the
@@ -936,13 +937,36 @@ The form needs a client that declares form elicitation. On MCP revision 2026-07-
 answer. A client that starts with the initialize handshake (Codex, on 2025-06-18) gets a session, and the form arrives
 on it while the call waits; if that call's connection is gone by the time you answer, nothing is sent, and the model
 must call the tool again. Sessions end after 30 idle minutes and when the server restarts; the client gets 404 and
-must start a new one, which Codex is still to be checked doing on its own ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation is
-refused every write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
+must start a new one, which Codex is still to be checked doing on its own ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation
+uses the [approvals page](#when-no-form-appears) if you signed it in to the connector, and is refused every write otherwise.
+If yours has neither and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
 that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page
 says so when the fallback is on. Turn it on only if you trust the model, and what it reads, with your network.
-Clients that can show the form still get it, and ignore `confirm`.
+Clients that say they can show the form still get it, and ignore `confirm`, so the fallback does not help a client that
+says so and then shows nothing. With the fallback on, a client without the form uses `confirm`, not the approvals page.
+
+### When no form appears
+
+Some clients say they can show the form and then don't. Claude Code can do this when another app or a cloud session runs
+it: the form comes back cancelled at once, or the call ends with no answer. The server cannot tell that from a real cancel,
+so nothing is sent.
+
+If you connected the client by signing in (guides 2 and 3), approve the change on the server itself:
+
+1. Open `https://<your public address>/approvals` and sign in, as for `/connections`. Claude gives you the link.
+2. Read the change. The page shows all of it, as the form does. Decline anything you did not ask for.
+3. Click **Approve this change**, then tell Claude you approved it. Claude calls the tool again with the same arguments, and
+   the change is sent once.
+
+A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
+a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
+have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page
+forgets everything when the server restarts.
+
+A client that uses the tailnet, the LAN token or `MCP_ACCESS_TOKEN` has no approvals page. Use a client that shows the form,
+or make the change in the UniFi console.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example
 `UNIFI_WRITE_TOOLS=create_dns_policy,update_dns_policy,delete_dns_policy`. Only those are listed; the others do not exist
@@ -1070,7 +1094,8 @@ API key. Claude reaches the server only the way you set up: locally, through you
 over your LAN with a token.
 
 **Can Claude change my network?** Only if you set `UNIFI_ALLOW_WRITES=true`. Even then each change asks you first, on a
-confirmation form where you see the whole change and click Accept or Decline yourself. A client that cannot show the form
+confirmation form where you see the whole change and click Accept or Decline yourself. If your client shows no form, you
+approve on the server's [approvals page](#when-no-form-appears) instead. A client with neither
 cannot write at all, unless you also set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; then Claude approves its own writes there
 with `confirm`, as [Writes](#writes) explains.
 

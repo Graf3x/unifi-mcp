@@ -49,6 +49,7 @@ public static class RouteTable
         new(GoogleSignIn.CallbackPath, false, PublicOnly, Browser: true),
         new(CodeSignIn.Path, false, PublicOnly, Browser: true),
         new("/connections", true, PublicOnly, Browser: true, SendsToSignIn: true),
+        new(ApprovalsPage.Path, true, PublicOnly, Browser: true, SendsToSignIn: true),
 
         new(SetupPage.Path, true, [Listener.Setup]),
     ];
