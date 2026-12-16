@@ -17,8 +17,8 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
     /// <summary>The most changes one owner's page shows. Past it a new one is not listed: dropping an old one could lose the
     /// owner's yes. A form for it can still go out, and the change is kept off the page so that form ends with it.</summary>
     internal const int Max = 50;
-    /// <summary>The most changes kept for one owner: on the page, declined, or open on a form only. Past it no form goes out,
-    /// because nothing could end it.</summary>
+    /// <summary>The most undecided or approved changes kept for one owner, on the page or open on a form only. Past it no form
+    /// goes out, because nothing could end it. Declined ones do not count: each took a click, and lapses.</summary>
     internal const int MaxOpen = 500;
     /// <summary>The most unanswered forms watched at once; past it a form that lapses leaves no line of its own.</summary>
     internal const int MaxWatched = 500;
@@ -85,7 +85,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
             var room = _changes.Values.Count(c => c.Owner == owner && c.Listed && c.Verdict != Verdict.Declined) < Max;
             if (!_changes.TryGetValue(key, out var change))
             {
-                if (mustList && !room || _changes.Values.Count(c => c.Owner == owner) >= MaxOpen) return null;
+                if (mustList && !room || _changes.Values.Count(c => c.Owner == owner && c.Verdict != Verdict.Declined) >= MaxOpen) return null;
                 _changes[key] = change = new Change(owner, key, tool, form, client);
             }
             change.Listed |= room;

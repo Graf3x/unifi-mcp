@@ -120,7 +120,7 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
               + (page is null
                   ? "If the owner sees no form, this client did not show it. " + WriteApproval.NoPage
                   : $"If the owner sees no form, or the call ends with no answer, they can approve the change at {page} for {WriteApproval.Lifetime.TotalMinutes:0} minutes, unless the write's answer says it is not there. "
-                    + WriteApproval.ThenCallAgain)
+                    + WriteApproval.ThenCallAgain + " If they don't find it there, the page was full: once they have declined something on it, call the tool again.")
             : settings.AllowConfirmFallback
                 ? "This client cannot show the owner's confirmation form (it does not declare form elicitation). The owner turned on the confirm fallback, so a write runs when called with confirm set to the tool's own name: show the owner the preview and wait for their yes first."
                 : page is null

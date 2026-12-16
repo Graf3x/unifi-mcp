@@ -543,6 +543,10 @@ public sealed class ApprovalsPageTests
             Assert.False(asked);
         }
         Assert.Equal(0, Posts(h));
+
+        // The answer tells the owner to decline something, so that has to make room.
+        Assert.NotNull(waiting.Decide(new OAuthUser { Subject = OwnerSubject }, waiting.For(new OAuthUser { Subject = OwnerSubject })[0].Change.Id, approve: false));
+        Assert.NotNull(waiting.Ask(Signed(OwnerSubject), "one more", "t", "f", "c"));
     }
 
     [Fact]

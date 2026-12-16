@@ -965,8 +965,8 @@ If you connected the client by signing in (guides 2 and 3), approve the change o
 A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
 a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
 have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page holds
-50 changes. When it is full, a new one is not listed until one leaves: you decline it, it is sent, or its time runs out.
-The page forgets everything when the server restarts.
+50 changes. When it is full, a new one is not listed. Make room (decline a change, or have Claude send an approved
+one), then ask Claude to call the tool again. The page forgets everything when the server restarts.
 
 A client that uses the tailnet, the LAN token or `MCP_ACCESS_TOKEN` has no approvals page. Use a client that shows the form,
 or make the change in the UniFi console.
