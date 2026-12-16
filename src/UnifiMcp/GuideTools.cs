@@ -9,16 +9,16 @@ namespace UnifiMcp;
 [McpServerToolType]
 /// <remarks>search_operations and describe_operation go by the API document for the console as last read, which can be
 /// newer than the one the tool list was built from at startup (<see cref="ConsoleOperations"/>).</remarks>
-public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOperations operations, ConsoleVersion consoleVersion)
+public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOperations operations, ConsoleVersion consoleVersion, WaitingChanges waiting)
 {
     [McpServerTool(Name = "getting_started", Title = "Getting started", ReadOnly = true, Destructive = false, Idempotent = true, OpenWorld = false)]
     [Description("[Start] Read this first: whether the server is configured, whether writes are on, conventions for siteId, filters and paging, and which tools to use. Makes no calls to the console.")]
-    public string GettingStarted(McpServer server)
+    public string GettingStarted(RequestContext<CallToolRequestParams> request)
     {
         var sb = new StringBuilder();
         sb.AppendLine("# UniFi Network MCP").AppendLine();
         sb.AppendLine(StateLine()).AppendLine();
-        if (settings.AllowWrites) sb.AppendLine(FormLine(server)).AppendLine();
+        if (settings.AllowWrites) sb.AppendLine(FormLine(request.Server, waiting.PageFor(request.User))).AppendLine();
         sb.AppendLine("## Versions");
         foreach (var line in consoleVersion.Lines(consoleVersion.Last)) sb.AppendLine(line);
         sb.AppendLine();
@@ -112,13 +112,21 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
         return ToolText.Ok($"State: {state}. Run with: {how}.{own}\n\n{found.Describe()}");
     }
 
-    /// <summary>Whether this client can show the owner's confirmation form, so whether its writes can run at all.</summary>
-    private string FormLine(McpServer server) =>
+    /// <summary>How a write from this client gets the owner's approval. The server knows only what the client declares, so it
+    /// does not promise that the form shows.</summary>
+    private string FormLine(McpServer server, string? page) =>
         WriteApproval.CanAsk(server)
-            ? "This client can show the owner's confirmation form: each write asks the owner there, and only their ticked approve sends it."
+            ? "This client says it can show the owner's confirmation form: a write asks the owner there, and their ticked approve sends it. "
+              + (page is null
+                  ? "If the owner sees no form, this client did not show it. " + WriteApproval.NoPage
+                  : $"If the owner sees no form, or the call ends with no answer, they can approve the change at {page} for {WriteApproval.Lifetime.TotalMinutes:0} minutes, unless the write's answer says it is not there. "
+                    + WriteApproval.ThenCallAgain + " If they don't find it there, the page was full: once they have declined something on it, call the tool again.")
             : settings.AllowConfirmFallback
                 ? "This client cannot show the owner's confirmation form (it does not declare form elicitation). The owner turned on the confirm fallback, so a write runs when called with confirm set to the tool's own name: show the owner the preview and wait for their yes first."
-                : "This client cannot show the owner's confirmation form (it does not declare form elicitation), so every write is refused here.";
+                : page is null
+                    ? "This client cannot show the owner's confirmation form (it does not declare form elicitation), so every write is refused here."
+                    : $"This client cannot show the owner's confirmation form (it does not declare form elicitation), so a write waits for the owner at {page}, unless its answer says it is not there. "
+                      + WriteApproval.ThenCallAgain;
 
     private string StateLine()
     {

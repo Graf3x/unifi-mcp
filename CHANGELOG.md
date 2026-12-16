@@ -5,6 +5,103 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- An approvals page at `/approvals`, behind the owner's sign-in, for clients that do not show the confirmation form. Some
+  say they can and then cancel it or never answer, as Claude Code does when another app hosts it, and until now that left
+  no way to approve a write. The page shows the whole change. An approval there holds once, for 10 minutes, for that exact
+  change, and the same call made again sends it. It serves clients signed in to the public connector, including those that
+  do not declare the form, which were refused before (with `UNIFI_ALLOW_CONFIRM_FALLBACK=true` they still use `confirm`).
+- `wifi_health_faq` shows its radios in an interactive view. In the conversation it shows the count of online and
+  offline access points and up to three worst radios: the server ranks them by flag count, then by channel use. Under
+  the host's height cap the card cuts those lines short, then leaves the last out with a "+N more" line, so its button
+  stays in sight; when only radio events are there, it still opens to them. In full screen there is a table per band
+  with channel, width and a bar for channel use (interference drawn inside it), retries or clients. The table also has
+  the flags, the APs that share a channel (only where the band and the channel are both known), the offline APs and up
+  to 15 recent radio events, headed with the console's total or, when it gives none, as recent events. The radios sort
+  by AP, channel or the chosen reading and export as CSV. An AP with a checked MAC asks Claude for its device
+  diagnostics on the answer's site; when a new answer still has the AP that had focus, that row is brought into sight.
+  The view holds up to 100 APs and says how many it left out. The text answer is byte for byte what it was, except for
+  a one-line note at its head when the view leaves access points or radios out or cuts names. A `siteId` over 200
+  characters gets a short message before anything is read.
+- Export the filtered and sorted clients, loaded log events matching Find, radio rows or device ports from full
+  screen. **Export CSV** hands the host one file at a time, named for the view and the UTC time the data was read.
+  Hosts without downloads offer **Copy CSV** with a selected text box and keyboard or touch instructions when
+  manual copying is needed. The outcome appears beside the button. A late answer respects the current selection.
+- CSV files and copied rows keep numbers numeric and guard formula-like text with an apostrophe, including after
+  tabs or line breaks that split pasted cells. The file has a byte order mark for encoding detection. Copied text
+  starts with the first header. The log's CSV has each event's time in console time and in UTC. The export stays on the user's device and never goes to Claude.
+- `system_log` shows recent high-severity events, category counts and active filters in chat. In full screen,
+  filter by category, event type or severity, find text in loaded events, and load up to 1,000 events from the
+  same time window. Filters start folded on phones. Whole-window counts are labelled, and the view explains a
+  failed request beside the control. A selected value shows once, as its pressed button, and a search is removed from
+  "Active filters". The count says when an event the console gave twice is left out. On a host without full screen, an
+  opened list that passes the height cap says it may be cut off and keeps "Load older" above the list. The optional `until` argument pins the window end for subsequent pages.
+  The text answer gives that end in console time. A filter or `siteId` over 200 characters gets a short refusal
+  before the console is read.
+- `who_is_on_network_faq` shows a summary card in the conversation and, in full screen, a table of the connected
+  clients that sorts by any column and filters by network or by text in any column. Narrower than 760 px, each client
+  is a block of labelled lines and the whole page scrolls. A row with a MAC (or, to trace, a client ID) can ask Claude
+  to trace its path or diagnose it. The filter, the scroll and an opened row survive the host redrawing the view.
+  The view holds up to 300 clients and says how many it left out; the text still lists them all. On a site with more
+  clients than the 5,000 read, every count says "at least". Claude is told the counts after a sort or filter, with the
+  rows in the view apart from the total of the site or of the networks asked about, and never the filter's text. A network asked for whose details could
+  not be read shows "Clients could not be checked", not "0 clients". A `network` or `siteId` over 200 characters gets a
+  one-line refusal.
+- A view too large for the answer keeps shrinking until its limits are exhausted, so a large client table still
+  shows ten rows with shortened names rather than falling back to the text. The answer's size is measured as it is
+  sent, with the fields the SDK adds and the JSON-RPC envelope, so it never passes the limit on the wire.
+- `client_path_faq` shows each hop to the gateway and opens its port details in full screen. The text includes
+  "In port" and "Link to next" columns, with the flags on each link, and identifies the weakest measured link. Weak signal, half duplex and slow
+  negotiation take priority over historical errors or link drops. The answer reports when measurements are missing,
+  when the client record places the client on another switch or access point, and when the last device is not a
+  gateway and gives no uplink. A port number shows only when the console names the device it is on.
+- Client lookup prefers an exact client ID or MAC over a partial name. A missing uplink is distinguished from a VPN
+  or Teleport connection. The switch faceplate and client path flag half duplex only when the console reports it.
+- `device_diagnostics_faq` accepts an optional `port` with `device` to open that port and include its details in the text.
+- When Claude shows the same device, or the same site's device list, again in a conversation, the earlier copy of the
+  device diagnostics view shows a notice and stops refreshing and talking to Claude. Copies of different devices stay
+  live.
+- The device diagnostics view opens full screen where the host offers it ("Full screen", or "Open full view" on a
+  short card), with a port's details beside the faceplate from 720 px of width. Under a host's cap on the inline
+  height the card opens short enough to fit: the flagged ports, or fewer tiles, with "Show all" to open the rest.
+  It is fitted again when a safe area or the notice of a newer copy takes height. When what the user opened passes
+  the cap, a note under the header says so, with "Open full view" above the part the host may cut off, or, on a host
+  without full screen, what to ask Claude for and "Show less".
+- `device_diagnostics_faq` is a global entry point (`_meta["openai/ui"].entrypoints`), so Claude can open the view
+  from Claude's Artifacts page, in a new conversation, with no arguments, where the owner's plan and organisation
+  allow entry points.
+
+### Changed
+
+- `getting_started` says that a client *says* it can show the form, which is all the server knows. When a form comes back
+  cancelled, the answer says what the owner can do, and that `UNIFI_ALLOW_CONFIRM_FALLBACK` does not help there.
+- The audit log names the path and the client on the `asked` line, and says when a form was never answered.
+- The device diagnostics view's "Trace its path" is now "Trace path", and is read out with the client's name.
+- The device diagnostics view says "Sent to Claude." beside the button that asked, in sight on a long page. A refusal
+  shows there too, and the sentence goes when the next question is asked.
+- Large device diagnostics views fit more reliably in chat. A view holds up to 150 device tiles or 20 matching
+  devices and gives the site or match total. On a busy switch it can show fewer connected names per port while
+  retaining every port and its connection count, and shorten port and connected names to as few as 16 characters; the
+  text keeps them in full. The view clips names to 64 characters and notes to 300. A `device` or `siteId` over 200
+  characters, or a `port` that is not a whole number, gets a one-line refusal.
+- Opening or refreshing a device keeps its site. Questions sent to Claude include the resolved site UUID.
+  Questions from older saved cards without a site keep their original wording.
+- Write tools are marked for the model only (`_meta.ui.visibility: ["model"]`), so a conforming host refuses them to an
+  interactive view.
+- The views' host bridge is one shared file, spliced into each view when it is served.
+- The device view handles cancel, unanswered and refused requests and host pings, shows a skeleton while the call runs,
+  and tells the model nothing until the user acts.
+- The device view takes the host's colours, asks for no border, keeps phone-sized targets and safe areas, and shows
+  when its data was read, in the host's locale and time zone. Its light blue and orange are darker and a disabled
+  port's number is no longer dimmed, so every text has at least 4.5:1 contrast.
+
+### Security
+
+- .NET 10.0.16 fixes a denial of service through crafted JSON or CBOR (CVE-2026-128145, GHSA-jhxf-6qff-p2jg). Both
+  images run ASP.NET Core 10.0.16 (from 10.0.15) and build with SDK 10.0.405. `Microsoft.Bcl.Cryptography`, which the
+  sign-in packages bring in at 10.0.2, is pinned at 10.0.16.
+
 ## 0.14.0
 
 ### Added

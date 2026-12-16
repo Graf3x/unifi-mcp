@@ -1,0 +1,727 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Who is on the network</title>
+<style>
+  :root {
+    --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
+    --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
+  }
+  :root[data-theme="light"] {
+    --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  /* In the conversation the host sizes the frame to the page, so nothing may scroll there. Full screen the page scrolls:
+     the document itself when the host states no height, and under a stated cap too (the body is capped, and the browser
+     gives its overflow to the viewport), and under a stated height the table in its own box, below controls that stay
+     in sight; a narrow frame has no room for both, and there the document scrolls too (the last media query). Nothing
+     is ever hidden full screen. */
+  html:not([data-fill]):not([data-display="fullscreen"]) { overflow:hidden; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  html[data-fill="1"] body, html[data-fill="1"] #app { display:flex; flex-direction:column; }
+  html[data-fill="1"] #app { flex:1 1 auto; }
+  html[data-fill="1"] .tablebox { flex:1 1 12rem; min-height:12rem; overflow:auto; }
+  h1,h2,p,ul { margin:0; }
+  h1 { font-size:15px; font-weight:600; }
+  header,.actions,.controls { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+  header { justify-content:space-between; }
+  .stamp,.subtle { color:var(--muted); }
+  #app { display:grid; gap:8px; min-width:0; }
+  #app > * { min-width:0; }
+  #status:not(:empty) { padding:.5rem 0; }
+  .skeleton { min-height:38px; padding:.75rem; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+  .summary,.note { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+  html[data-display="fullscreen"] .note { display:block; }
+  .asked { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .actions,.controls { gap:6px; }
+  button,input { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%; }
+  button { padding:.4em .7em; cursor:pointer; overflow-wrap:anywhere; }
+  button[aria-disabled="true"] { cursor:default; border-style:dashed; }
+  button:focus-visible,input:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  input { padding:.4em .6em; width:26rem; }
+  input::placeholder { color:var(--muted); opacity:1; }
+  textarea.copy { width:100%; min-height:6em; padding:.4em .6em; resize:vertical; color:inherit; background:var(--surface);
+    border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
+  textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; list-style:none; padding:0; min-width:0; width:100%; }
+  .chip { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    border:1px solid var(--border); border-radius:999px; padding:.2em .7em; background:var(--surface); }
+  span.chip { border-style:dashed; }
+  li.more { align-self:center; color:var(--muted); }
+  button.chip[aria-pressed="true"] { border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); font-weight:600; }
+  /* The sides leave room for a focus ring (2 px, 2 px off), which the box would cut where it scrolls. */
+  .tablebox { min-width:0; padding:0 4px; margin:0 -4px; }
+  table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
+  /* An address, a MAC and a type have a known length, so their columns are that wide (a hex digit may be wider than a
+     "0", the measure of ch, but a ":" is narrower) and no value of theirs breaks; the name gets what is left. Fixed,
+     so a longer value wraps in its column rather than widening the table. */
+  th:nth-child(2) { width:calc(15ch + .5rem); } th:nth-child(3) { width:calc(17ch + .5rem); }
+  th:nth-child(4) { width:calc(9ch + .5rem); } th:nth-child(5) { width:17%; } th:nth-child(6) { width:14%; }
+  td:nth-child(2),td:nth-child(3) { font-variant-numeric:tabular-nums; }
+  /* The header stays in sight over the rows, so it needs an opaque ground of its own: the page's, or the host's under
+     its colours. A host ground that can be seen through (the bridge takes any colour for it) would let the rows show
+     through as they pass under, so then the header is a band in the page's own colours, ground, text and controls
+     alike, whose contrast is checked (data-band="own", set by the page). */
+  thead,th { background:var(--ground); }
+  html[data-host-colours="1"] thead, html[data-host-colours="1"] th { background:var(--color-background-primary); }
+  /* The band's colours are the palette's above, which the host's colours replace on :root (its ground they never do). */
+  html[data-host-colours="1"][data-band="own"] thead { --surface:#171C23; --border:#2A3340; --text:#E6EAF0; --muted:#9AA6B5; color:var(--text); }
+  html[data-host-colours="1"][data-band="own"][data-theme="light"] thead { --surface:#FFFFFF; --border:#D5DCE5; --text:#1B2430; --muted:#5B6877; }
+  html[data-host-colours="1"][data-band="own"] thead, html[data-host-colours="1"][data-band="own"] th { background:var(--ground); }
+  th { position:sticky; top:0; z-index:1; }
+  .sort { white-space:nowrap; }
+  .pick { text-align:left; font-weight:600; }
+  /* Decoration has an empty alternative after the "/", so it is no part of a name that is read out; a browser that does
+     not know the form takes the first content. */
+  .pick::before { content:"▸ "; content:"▸ " / ""; } .pick[aria-expanded="true"]::before { content:"▾ "; content:"▾ " / ""; }
+  .empty td { color:var(--muted); }
+  td .actions { margin-top:.35rem; font-weight:400; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  @media (max-width:479px) { button,input { min-width:44px; min-height:44px; } }
+  @media (any-pointer: coarse) { button,input { min-width:44px; min-height:44px; } }
+  html[data-touch="1"] :is(button,input) { min-width:44px; min-height:44px; }
+  /* Six columns do not fit a narrow frame, so there each client is a block of labelled lines, and the column headers a
+     row of sort buttons, above the clients and not pinned over them. The parts keep their table roles, which are stated
+     in the markup. The clients get the whole frame: the document scrolls, controls and all, whatever height is stated. */
+  @media (max-width:759px) {
+    html[data-fill="1"] body { height:auto; min-height:100%; }
+    html[data-fill="1"] #app { flex:none; }
+    html[data-fill="1"] .tablebox { flex:none; min-height:0; overflow:visible; }
+    input { width:100%; }
+    table,thead,tbody,tr,th,td { display:block; }
+    thead { border-bottom:1px solid var(--border); }
+    thead tr { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:.35rem 0; }
+    thead tr::before { content:"Sort by"; content:"Sort by" / ""; color:var(--muted); margin-right:.25rem; }
+    th { position:static; width:auto !important; padding:0; border:0; }
+    tbody tr { padding:.5rem 0; border-bottom:1px solid var(--border); }
+    td { display:grid; grid-template-columns:5.5em minmax(0, 1fr); gap:.5rem; padding:0; border:0; }
+    td::before { content:attr(data-label); content:attr(data-label) / ""; color:var(--muted); }
+    td:first-child { display:block; font-weight:600; }
+    .empty td { font-weight:400; }
+    td:first-child::before { content:none; }
+    /* An empty value takes no line but stays a cell, so the row's later cells keep their column headers. */
+    td.none { display:block; }
+    td.none::before { content:none; }
+  }
+  /* Between a phone and the table there is room for two of those lines side by side. */
+  @media (min-width:560px) and (max-width:759px) {
+    tbody tr { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); column-gap:1rem; }
+    td:first-child { grid-column:1 / -1; }
+  }
+</style>
+</head>
+<body>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META_KEY = "unifi-network/view";
+  /* No election (D2): two copies of this table are both right, so the page names no channel and locks nothing. */
+  var app = createApp({ name: "unifi-clients", version: "1" }, { metaKey: META_KEY, displayModes: ["inline", "fullscreen"] });
+  var root = document.getElementById("app"), status = document.getElementById("status");
+  var COLUMNS = [["name", "Name", "name"], ["ip", "IP", "IP"], ["mac", "MAC", "MAC"], ["type", "Type", "type"], ["network", "Network", "network"], ["via", "Via", "via"]];
+  var FEW = 8;
+  var model = null, last = null, context = {}, rows = [], groups = [], notes = [], total = 0, unmatched = 0, label = "", partial = false;
+  var expanded = false, answered = false, waiting = null, navigation = 0, sending = false;
+  var sortKey = null, sortDown = false, chip = null, allChips = false, selected = null, announced = null, shown = 0, reveal = false;
+  var body = null, clear = null, cut = null;
+  /* Nodes that stay on the page from one redraw to the next, so they keep what the browser holds for them: the filter
+     box its text, focus and caret (taken off the page with text the user typed, the browser would commit it, as a
+     trusted change event); the table's box its scroll; the count, a live region, its place, so each new count is
+     read out. quiet is true while the page redraws, so a commit the browser makes then is not the user's, and typed is
+     the box's text as last committed or cleared, so leaving the box with that text tells no one. */
+  var search = null, controls = null, count = null, box = null, room = null, quiet = false, typed = "";
+  /* CSV (D7), full screen only (D12): the rows the table shows, in its order. exporting: a download is waiting for the
+     host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
+     fills, a node that stays (so it keeps its selection), copied: the text it holds, and copying: the copy whose
+     clipboard answer still counts (copy). */
+  var exporting = false, copyBox = null, copied = null, copying = 0;
+  /* A sentence about the CSV or a question to Claude shows beside its control, not at the end of the page; #status stays
+     the one live region. */
+  var beside = statusBeside(status), unopened = fullViewRefusal(app, status);
+  function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
+
+  function element(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function action(key, text, click, cls) {
+    var b = element("button", text, cls);
+    b.type = "button";
+    b.dataset.key = key;
+    b.addEventListener("click", function (e) { if (!b.hasAttribute("data-pending") && app.isUserEvent(e)) click(e, b); });
+    return b;
+  }
+  function pending(b, value) {
+    b.toggleAttribute("data-pending", value);
+    if (value) b.setAttribute("aria-disabled", "true");
+    else b.removeAttribute("aria-disabled");
+    return b;
+  }
+  /* D9: what may leave the page. A MAC and a UUID are sent only when they are exactly one, in one spelling; a count or
+     a VLAN only as a whole number. Names, addresses and the filter's text are drawn, and never sent. */
+  function mac(s) { return typeof s === "string" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }
+  function whole(n) { return Number.isSafeInteger(n) && n >= 0 ? n : null; }
+  function words(s) { return typeof s === "string" ? s : ""; }
+  function item(o) { return o !== null && typeof o === "object"; }
+  function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id.toLowerCase() : null; }
+  function full() { return context.displayMode === "fullscreen"; }
+  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+  function stamp(iso) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
+    function local(date, fields) {
+      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
+    }
+    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
+      options.month = "short"; options.day = "numeric"; options.year = "numeric";
+    }
+    return "As of " + local(d, options) + (now - d > 600000 ? " (older than 10 minutes)" : "");
+  }
+  function invalidate() { navigation++; sending = false; clearTimeout(waiting); status.textContent = ""; }
+  function show(m) {
+    invalidate();
+    model = m; expanded = false; sortKey = null; sortDown = false; chip = null; allChips = false; selected = null; announced = null; reveal = false;
+    if (search) search.value = "";
+    typed = "";
+    closeCopy();
+    var seen = {};
+    rows = (Array.isArray(m.clients) ? m.clients : []).filter(item).map(function (c, i) {
+      var address = mac(c.mac) ? c.mac.toLowerCase().replace(/-/g, ":") : null, id = uuid(c.id) ? c.id.toLowerCase() : null;
+      var key = address || id;
+      if (key) { seen[key] = (seen[key] || 0) + 1; if (seen[key] > 1) key += "/" + seen[key]; }
+      return { index: i, key: key, address: address, id: id, name: words(c.name) || "?", ip: words(c.ip), mac: words(c.mac), type: words(c.type),
+        network: typeof c.network === "string" ? c.network : null, vlan: whole(c.vlan), via: words(c.via) };
+    });
+    groups = (Array.isArray(m.networks) ? m.networks : []).filter(item).map(function (g) {
+      return { name: words(g.name) || "?", vlan: whole(g.vlan), known: g.known !== false, count: whole(g.count) || 0 };
+    });
+    notes = (Array.isArray(m.notes) ? m.notes : []).filter(function (n) { return typeof n === "string" && n; });
+    total = Math.max(whole(m.total) || 0, rows.length);
+    partial = m.partial === true;
+    unmatched = whole(m.unmatched) || 0;
+    label = words(m.unmatchedLabel);
+    root.removeAttribute("aria-busy");
+    draw();
+  }
+  function blank(text) {
+    invalidate(); closeCopy(); model = last = null; root.removeAttribute("aria-busy");
+    quiet = true;
+    try { root.textContent = text; } finally { quiet = false; }
+  }
+  function data(result) { return result && result._meta && result._meta[META_KEY]; }
+  function answerText(result) {
+    var text = result && Array.isArray(result.content) && result.content.find(function (b) { return b.type === "text"; });
+    return text ? text.text : "The answer is in the text of this reply.";
+  }
+
+  /* A count of clients: when the server read only part of the list (partial), every count is a lower bound. */
+  function least(n) { return (partial ? "at least " : "") + n; }
+  function chipText(g) { return g.name + (g.vlan === null ? "" : " · VLAN " + g.vlan) + " · " + (g.known ? least(plural(g.count, "client")) : "subnet unknown"); }
+  /* The networks with the most clients first, at most this many; a tie keeps the answer's order. */
+  function busiest(most) {
+    return groups.map(function (g, i) { return i; }).sort(function (a, b) { return groups[b].count - groups[a].count || a - b; }).slice(0, most);
+  }
+  function networksLeft(drawn) { return Math.max(whole(model.networkTotal) || 0, groups.length) - drawn; }
+
+  /* A missing value sorts last either way, and equal values keep the answer's order. Numbers inside a value count as
+     numbers (192.168.1.5 before 192.168.1.12, "Desk 2" before "Desk 10"), except in a MAC, whose pairs are hex. */
+  function compare(a, b) {
+    var x = a[sortKey], y = b[sortKey], d;
+    if (!x || !y) return x ? -1 : y ? 1 : a.index - b.index;
+    if (sortKey === "mac") { x = x.toLowerCase(); y = y.toLowerCase(); d = x < y ? -1 : x > y ? 1 : 0; }
+    else d = x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+    return (sortDown ? -d : d) || a.index - b.index;
+  }
+  function filtering() { return !!(search && search.value.trim()); }
+  /* The loaded rows the filter box and the chosen network leave, in the chosen order. Nothing is fetched. The text is
+     looked for in every column as the table draws it, and in a MAC whatever separators either is written with; but one
+     to three hex digits alone ("de") are in some MAC by chance, and are not looked for there. */
+  function visible() {
+    var q = search ? search.value.trim().toLowerCase() : "", bare = /^[a-f0-9]{1,3}$/.test(q);
+    // Dots separate a MAC's digits only in groups of four; elsewhere they are an address's.
+    var hex = q.replace(/^[a-f0-9]{4}\./.test(q) ? /\./g : /[:-]/g, "");
+    var group = typeof chip === "number" ? groups[chip] : null;
+    var out = rows.filter(function (r) {
+      if (chip === "none" ? r.network !== null : group && !(r.network === group.name && r.vlan === group.vlan)) return false;
+      if (!q) return true;
+      return COLUMNS.some(function (c) { return !(bare && c[0] === "mac") && cellText(r, c[0]).toLowerCase().indexOf(q) >= 0; }) ||
+        (/^[a-f0-9]{4,}$/.test(hex) && r.mac.toLowerCase().replace(/[:-]/g, "").indexOf(hex) >= 0);
+    });
+    return sortKey ? out.sort(compare) : out;
+  }
+  /* Tells the model what the table shows after the user's own sort or filter: counts, a VLAN number and this page's own
+     words, never a name or the filter's text. The clients in no matched network are named by one fixed phrase, true
+     whether the server found them in no subnet or could not read every subnet; the server's label is never sent. */
+  function announce(event) {
+    if (quiet || !app.isUserEvent(event) || !site() || !body) return;
+    var group = typeof chip === "number" ? groups[chip] : null, column = COLUMNS.find(function (c) { return c[0] === sortKey; });
+    // Shown of the rows in this view, which is all the filter searched; the total apart when the view holds less: the
+    // site's, or that of the networks asked about, by no name.
+    var where = !words(model.network) ? "the site" : "the network" + (networksLeft(0) > 1 ? "s" : "") + " asked about";
+    var of = rows.length < total || partial ? "the " + plural(rows.length, "client") + " in this view (" + least(total) + " on " + where + ")" : total + " clients";
+    var text = "The user is looking at the client table: " + shown + " of " + of +
+      (group && group.vlan !== null ? ", network VLAN " + group.vlan : chip === "none" ? ", clients without a matched network" : "") +
+      (filtering() ? ", filtered by text" : "") +
+      (column ? ", sorted by " + column[2] + (sortDown ? " descending" : " ascending") : "") + ", on site " + site() + ".";
+    if (text === announced) return;
+    announced = text;
+    app.updateContext(text);
+  }
+  function send(message, b) {
+    if (sending) return;
+    var from = navigation, near = besideKey(root, b.dataset.key);
+    sending = true; pending(b, true); beside.say(""); // what became of the last question
+    app.sendMessage(message).then(function () {
+      if (from === navigation) beside.say("Sent to Claude.", near);
+    }, function (e) {
+      if (from === navigation) beside.say(e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.", near);
+    }).finally(function () { if (from === navigation) { sending = false; draw(); } });
+  }
+
+  /* No client listed and no network in the answer whose clients could be read: there is no table to show, so the summary
+     stands in full screen too, where the host may put the view with its own button. */
+  function hollow() { return !rows.length && !groups.some(function (g) { return g.known; }); }
+  /* The same with a network in the answer: nothing was checked, so no count. */
+  function unchecked() { return groups.length > 0 && hollow(); }
+  function countsLine() {
+    if (unchecked()) return "Clients could not be checked";
+    var parts = [(partial ? "At least " : "") + plural(total, "client")];
+    if (unmatched > 0 && label) parts.push(label + ": " + least(unmatched));
+    var unknown = whole(model.unknownSubnets) || 0;
+    if (unknown > 0) parts.push("Subnet unknown: " + plural(unknown, "network"));
+    if (rows.length < total) parts.push(rows.length + " in this view");
+    return parts.join(" · ");
+  }
+  /* What one redraw puts on the page, in order (draw places it). */
+  var out = [];
+  function add(node) { out.push(node); }
+  function asked() { if (words(model.network)) add(element("p", "Network asked for: " + model.network, "asked subtle")); }
+  function summary() {
+    add(element("p", countsLine(), "summary"));
+    asked();
+    var top = busiest(4);
+    if (top.length) {
+      var list = element("ul", null, "chips");
+      top.forEach(function (i) { list.append(element("li", chipText(groups[i]), "chip")); });
+      var more = networksLeft(top.length);
+      if (more > 0) list.append(element("li", "+" + plural(more, "network"), "more"));
+      add(list);
+    }
+    notes.slice(0, full() ? notes.length : 1).forEach(function (n) { add(element("p", n, "note subtle")); });
+  }
+
+  function nameCell(td, r) {
+    if (!r.key || !app.canMessage() || !site()) { td.textContent = r.name; return; }
+    var open = selected === r.key;
+    var pick = action("row:" + r.key, r.name, function () { selected = open ? null : r.key; reveal = !open; draw(); }, "pick");
+    pick.setAttribute("aria-expanded", String(open));
+    td.append(pick);
+    if (!open) return;
+    var actions = element("div", null, "actions");
+    var trace = action("trace:" + r.key, "Trace path", function (e, b) {
+      send("Trace the network path of the client with " + (r.address ? "MAC " + r.address : "id " + r.id) + " on site " + site() + ".", b);
+    });
+    trace.setAttribute("aria-label", "Trace path of " + r.name);
+    pending(trace, sending);
+    actions.append(trace);
+    if (r.address) {
+      var diagnose = action("diagnose:" + r.key, "Diagnose", function (e, b) {
+        send("Show client diagnostics for the client with MAC " + r.address + " on site " + site() + ".", b);
+      });
+      diagnose.setAttribute("aria-label", "Diagnose " + r.name);
+      pending(diagnose, sending);
+      actions.append(diagnose);
+    }
+    td.append(actions);
+  }
+  function cellText(r, column) {
+    return column !== "network" ? r[column] : r.network === null ? label : r.network + (r.vlan === null ? "" : " (VLAN " + r.vlan + ")");
+  }
+  function rowNode(r) {
+    var tr = element("tr");
+    tr.setAttribute("role", "row");
+    COLUMNS.forEach(function (c) {
+      var td = element("td");
+      td.setAttribute("role", "cell");
+      td.dataset.label = c[1];
+      if (c[0] === "name") nameCell(td, r);
+      else td.textContent = cellText(r, c[0]);
+      if (!td.textContent) td.className = "none";
+      tr.append(td);
+    });
+    return tr;
+  }
+  /* In place of the rows, where the filters leave none. */
+  function emptyRow(part) {
+    var tr = element("tr", null, "empty"), td = element("td", !rows.length ? "No clients." : part ? "No client in this view matches." : "No client matches.");
+    tr.setAttribute("role", "row");
+    td.setAttribute("role", "cell");
+    td.colSpan = COLUMNS.length;
+    tr.append(td);
+    return tr;
+  }
+  /* The rows and the line that counts them: all that changes while the user types in the filter box. */
+  function fill() {
+    var list = visible();
+    shown = list.length;
+    body.replaceChildren.apply(body, list.map(rowNode));
+    var part = rows.length < total || partial;
+    if (!shown) body.append(emptyRow(part));
+    count.textContent = (shown === rows.length ? "" : shown + " of ") + plural(rows.length, "client") + (part ? " in this view, " + least(total) + " in total" : "");
+    clear.hidden = !filtering() && chip === null;
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the table shows
+    fit();
+  }
+
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* The rows the table shows, in its order, every column as drawn but the network's VLAN, which gets a column of its own
+     as a number. Built here and handed to the user only: never to the model. */
+  function csvText() {
+    return csv(["Name", "IP", "MAC", "Type", "Network", "VLAN", "Via"], visible().map(function (r) {
+      return [r.name, r.ip, r.mac, r.type, r.network === null ? label : r.network, r.vlan, r.via];
+    }));
+  }
+  /* unifi-clients-<yyyyMMdd-HHmm>.csv, the time the server read the list (builtAt, UTC): no name of anything in it. */
+  function fileName() {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-clients" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  /* "Export CSV" where the host saves files, else "Copy CSV". */
+  function exportControl() {
+    return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. */
+  function download() {
+    if (exporting) return;
+    var from = navigation;
+    function say(text) { if (from === navigation) csvSay(text); }
+    function done() { exporting = false; draw(); }
+    exporting = true;
+    csvSay("Waiting for the host to save the file…");
+    draw();
+    app.downloadFile(fileName(), csvText()).then(function (r) {
+      say(r.ok ? "Download started." : "The download didn't finish.");
+      done();
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+      done();
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (its rows changed, a new
+     answer, teardown) and a move between display modes each end the last one. Even then the page takes back no focus
+     and no selection the user has put elsewhere meanwhile, nor narrows the one in the box: the user is told to copy from the box. */
+  function copy() {
+    var text = csvText(), attempt = ++copying;
+    copied = text;
+    text = text.slice(1); // the box and the clipboard get it without the file's BOM, which in pasted text is a stray character
+    copyBox.value = text;
+    copyBox.hidden = false;
+    csvSay("");
+    function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
+    function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    /* Copied: the keyboard goes back to the control that was pressed, when the box still has it (held). */
+    function succeeded(held) {
+      if (held) root.querySelector('button[data-key="export"]').focus({ preventScroll:true });
+      csvSay("Copied to the clipboard.");
+    }
+    /* now: still inside the user's click, with the box just selected; some hosts' frames report no focus even then. */
+    function fallback(now) {
+      if (!current()) return;
+      if (!now && !untouched()) {
+        csvSay(copyHint(app.context(), false));
+        return;
+      }
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      if (done) succeeded(true);
+      else csvSay(copyHint(app.context(), true));
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback(true);
+    try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { if (current()) succeeded(untouched()); },
+      function () { fallback(false); });
+  }
+  /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user
+     moved on (to the host, to another control, or to a part of the text), and the page takes none of it back. */
+  function untouched() {
+    return document.hasFocus() && document.activeElement === copyBox &&
+      copyBox.selectionStart === 0 && copyBox.selectionEnd === copyBox.value.length;
+  }
+  function closeCopy() {
+    copying++;
+    copied = null;
+    if (!copyBox) return;
+    copyBox.hidden = true;
+    copyBox.value = "";
+  }
+  /* An expanded card may pass the host's cap in the conversation, where the host cuts it off: say so above the table. */
+  function fit() {
+    if (!cut) return;
+    var cap = context.containerDimensions && context.containerDimensions.maxHeight;
+    cut.hidden = true;
+    cut.hidden = !(expanded && !full() && Number.isFinite(cap) && cap > 0 && document.body.offsetHeight > cap);
+  }
+  /* The nodes that stay, made once. A commit the box makes while it is off the page, or during a redraw, or with the
+     text it already had committed, is not the user's act. */
+  function lasting() {
+    if (search) return;
+    search = element("input");
+    search.type = "search";
+    search.dataset.key = "filter";
+    search.placeholder = "Filter by any column";
+    search.setAttribute("aria-label", "Filter clients by any column");
+    search.setAttribute("autocomplete", "off");
+    search.spellcheck = false;
+    search.addEventListener("input", function () { if (body && !quiet) fill(); });
+    search.addEventListener("change", function (e) {
+      if (quiet || !search.isConnected || search.value === typed) return;
+      typed = search.value;
+      announce(e);
+    });
+    controls = element("div", null, "controls");
+    count = element("p", null, "count subtle");
+    count.setAttribute("role", "status");
+    box = element("div", null, "tablebox");
+    room = roomUnderHeaders(box);
+    copyBox = element("textarea", null, "copy");
+    copyBox.readOnly = true;
+    copyBox.rows = 6;
+    copyBox.spellcheck = false;
+    copyBox.hidden = true;
+    copyBox.setAttribute("aria-label", "The table as CSV, to copy");
+  }
+  /* Puts nodes into parent in this order, removing the rest; a node already there is never taken off, so the nodes that
+     stay keep their state. Those that stay are always in this order, so none of them moves. */
+  function place(parent, nodes) {
+    Array.from(parent.childNodes).forEach(function (n) { if (nodes.indexOf(n) < 0) parent.removeChild(n); });
+    var at = parent.firstChild;
+    nodes.forEach(function (n) {
+      if (n === at) at = at.nextSibling;
+      else parent.insertBefore(n, at);
+    });
+  }
+  function table(actions) {
+    lasting();
+    cut = element("p", "The host may cut this card off below. Filter the table, or ask Claude about one network.", "cut subtle");
+    cut.hidden = true;
+    add(cut);
+    if (full()) actions.append(exportControl());
+    if (actions.childNodes.length) add(actions);
+    if (full()) add(copyBox);
+    notes.forEach(function (n) { add(element("p", n, "note subtle")); });
+    asked();
+    clear = action("clear", "Clear filters", function (e) { search.value = ""; typed = ""; chip = null; draw(); search.focus({ preventScroll:true }); announce(e); });
+    var parts = [search, clear];
+    var chips = element("div", null, "chips"), drawn = allChips ? groups.map(function (g, i) { return i; }) : busiest(FEW).sort(function (a, b) { return a - b; });
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", "Networks");
+    function choice(key, value, text) {
+      var b = action("chip:" + key, text, function (e) { chip = chip === value ? null : value; draw(); announce(e); }, "chip");
+      b.setAttribute("aria-pressed", String(chip === value));
+      chips.append(b);
+    }
+    drawn.forEach(function (i) {
+      if (groups[i].known) choice(i, i, chipText(groups[i]));
+      else chips.append(element("span", chipText(groups[i]), "chip"));
+    });
+    if (unmatched > 0 && label) choice("none", "none", label + " · " + least(plural(unmatched, "client")));
+    if (groups.length > FEW) chips.append(action("chips", allChips ? "Show fewer networks" : "Show " + (groups.length - drawn.length) + " more network" + (groups.length - drawn.length === 1 ? "" : "s"), function () { allChips = !allChips; draw(); }));
+    if (chips.childNodes.length) parts.push(chips);
+    place(controls, parts);
+    add(controls);
+    var left = networksLeft(groups.length);
+    if (left > 0) add(element("p", "+" + plural(left, "network") + " not in this view", "subtle"));
+    add(count);
+    if (rows.some(function (r) { return r.key; }) && !(app.canMessage() && site()))
+      add(element("p", "This host can't send a question from here; ask Claude about a client by its MAC.", "subtle"));
+    var grid = element("table"), head = element("thead"), line = element("tr");
+    grid.setAttribute("role", "table");
+    grid.setAttribute("aria-label", "Connected clients");
+    head.setAttribute("role", "rowgroup");
+    line.setAttribute("role", "row");
+    COLUMNS.forEach(function (c) {
+      var th = element("th"), on = sortKey === c[0];
+      th.setAttribute("role", "columnheader");
+      th.setAttribute("scope", "col");
+      th.setAttribute("aria-sort", on ? (sortDown ? "descending" : "ascending") : "none");
+      var b = action("sort:" + c[0], c[1], function (e) { sortDown = on && !sortDown; sortKey = c[0]; draw(); announce(e); }, "sort");
+      if (on) { var arrow = element("span", sortDown ? " ▼" : " ▲"); arrow.setAttribute("aria-hidden", "true"); b.append(arrow); }
+      th.append(b);
+      line.append(th);
+    });
+    head.append(line);
+    body = element("tbody");
+    body.setAttribute("role", "rowgroup");
+    grid.append(head, body);
+    place(box, [grid]);
+    add(box);
+  }
+  /* Brings the open row, actions and all, into sight in whatever scrolls the table, below a header that stays over
+     it; only as far as needed, and never its top under the header. A row taller than the space under the header gives
+     way to its actions: they are brought into sight, even if the row's top then goes under the header. Done here, not
+     by scrollIntoView, which would scroll the host's page around the frame too. */
+  function revealOpen() {
+    var open = body && body.querySelector('button.pick[aria-expanded="true"]');
+    if (!open) return;
+    var row = open.closest("tr"), head = pinnedHeight(box.querySelector("thead"));
+    /* The body scrolls in its own box only when the root does not let it: while html's overflow is visible the browser
+       gives the body's overflow to the viewport (CSS Overflow 3, propagation), so the document is what scrolls, even
+       though the body's computed overflow says auto (full screen under a stated cap). */
+    function scrolls(n) {
+      if (n === document.body && getComputedStyle(document.documentElement).overflowY === "visible") return false;
+      return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto";
+    }
+    var scroller = scrolls(box) ? box : scrolls(document.body) ? document.body : document.scrollingElement || document.documentElement;
+    var top = 0, bottom = document.documentElement.clientHeight;
+    if (scroller === box || scroller === document.body) {
+      var s = scroller.getBoundingClientRect();
+      top = s.top + scroller.clientTop; bottom = top + scroller.clientHeight;
+    }
+    top += head;
+    var r = row.getBoundingClientRect(), actions = row.querySelector(".actions");
+    if (actions && r.height > bottom - top) r = actions.getBoundingClientRect();
+    var by = r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : r.top < top ? r.top - top : 0;
+    if (by) scroller.scrollTop += by;
+  }
+  function toggle(actions) {
+    if (full() || hollow()) return; // an empty table is no full view
+    if (!expanded && app.canDisplay("fullscreen")) {
+      actions.append(action("toggle", "Open full view", function (event, b) {
+        var from = navigation;
+        status.textContent = ""; // what an earlier try said
+        pending(b, true);
+        app.requestDisplayMode("fullscreen", event).then(function (r) {
+          if (from === navigation && r.mode !== "fullscreen") unopened("The host kept this view where it is.");
+        }, function () { if (from === navigation) unopened("The host did not open the full view."); })
+          .finally(function () { if (from === navigation) { pending(b, false); if (!app.canDisplay("fullscreen")) draw(); } });
+      }));
+    } else {
+      actions.append(action("toggle", expanded ? "Show less" : "Show all", function () { expanded = !expanded; draw(); }));
+    }
+  }
+  /* Whether the sticky header can stand on the host's ground: only when that ground, as the browser resolves it for the
+     theme shown, is opaque (resolvedAlpha is the bridge's). Otherwise it is a band in the page's own colours. */
+  function band() {
+    var html = document.documentElement, own = false;
+    if (html.dataset.hostColours === "1") {
+      var probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--color-background-primary)";
+      html.appendChild(probe);
+      own = resolvedAlpha(getComputedStyle(probe).backgroundColor) < 1;
+      html.removeChild(probe);
+    }
+    if (own) html.dataset.band = "own";
+    else delete html.dataset.band;
+  }
+  /* Draws the answer again. A redraw of the same answer keeps the scroll of whatever holds the table; a new answer
+     starts at the top. Nothing the browser does while the page changes is taken for the user's act (quiet). */
+  function draw() {
+    if (!model) return;
+    band();
+    var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
+    var same = last === model, held = box && box.isConnected ? box.scrollTop : 0;
+    last = model;
+    body = clear = cut = null;
+    out = [];
+    var head = element("header");
+    head.append(heading("Who is on the network"), element("span", stamp(model.builtAt), "stamp"));
+    add(head);
+    var actions = element("div", null, "actions");
+    if (model.view === "message") add(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
+    else {
+      toggle(actions);
+      if ((full() || expanded) && !hollow()) table(actions);
+      else {
+        summary();
+        if (actions.childNodes.length) add(actions);
+      }
+    }
+    quiet = true;
+    try {
+      place(root, out);
+      if (body) fill();
+    } finally { quiet = false; }
+    out = [];
+    if (body) {
+      room();
+      box.scrollTop = same ? held : 0;
+      if (!same) document.scrollingElement.scrollTop = 0; // where the document scrolls the table
+    }
+    if (focused) {
+      if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
+      var next = Array.from(root.querySelectorAll("button, input, h1")).find(function (n) { return n.dataset.key === focused; });
+      if (next && next !== document.activeElement) next.focus({ preventScroll:true });
+    }
+    if (reveal && body) revealOpen();
+    reveal = false;
+  }
+  /* The system's theme can change a light-dark() host ground with no context from the host; the bridge restyles first. */
+  var scheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+  if (scheme && scheme.addEventListener) scheme.addEventListener("change", band);
+  app.onContext(function (next) {
+    var changedMode = context.displayMode !== next.displayMode;
+    context = next;
+    if (changedMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode
+    draw();
+  });
+  app.onInput(function () {
+    if (answered) return;
+    blank(""); root.setAttribute("aria-busy", "true");
+    root.append(element("span", "Waiting for the answer…", "sr-only"));
+    for (var i = 0; i < 4; i++) root.append(element("div", null, "skeleton"));
+    waiting = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    answered = true;
+    var m = data(r);
+    if (m && (m.view === "message" || (m.view === "clients" && Array.isArray(m.clients)))) show(m);
+    else blank(answerText(r));
+  });
+  app.onCancelled(function (c) { answered = true; blank("The call was cancelled." + (c.reason ? " " + c.reason : "")); });
+  app.onFailed(function () { blank("This view couldn't connect to Claude. The answer is in the text of this reply."); });
+  app.onTeardown(function () { blank(""); });
+})();
+</script>
+</body>
+</html>

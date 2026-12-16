@@ -242,7 +242,7 @@ public sealed class ConsoleOperations
         return $"Writes are on: {listed}. Each is marked destructive and asks the owner to approve it on a confirmation form that shows the whole change; a change too big for the form is refused, so make smaller changes. "
                + (_settings.AllowConfirmFallback
                    ? "UNIFI_ALLOW_CONFIRM_FALLBACK is on: a client that cannot show the form runs a write when `confirm` is set to its own tool name (without it you get a preview and nothing is sent). Show the owner the preview and wait for their yes before confirming."
-                   : "A client that cannot show the form is refused every write, and `confirm` does not change that; the owner can allow it with UNIFI_ALLOW_CONFIRM_FALLBACK=true.");
+                   : "`confirm` does nothing. A client that cannot show the form can write only if this page names an approvals page for the owner above; otherwise it is refused every write, and the owner can allow it with UNIFI_ALLOW_CONFIRM_FALLBACK=true.");
     }
 
     /// <summary>The writes part of the startup line: off, ON, or ON with how many tools UNIFI_WRITE_TOOLS leaves.</summary>

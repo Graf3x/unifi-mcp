@@ -29,12 +29,12 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/BundledDocuments.cs`, `ConsoleVersion.cs` | The bundle as the server reads it, which document fits a console version, and the console's version as last read |
 | `tools/ApiDocuments/` | The intake and check tool for `openapi/network/`: `add <version>`, `verify` (CI runs it), `regenerate`, `readme`, and `drift`, the daily check. Never part of the server |
 | `.github/workflows/api-documents.yml`, `tools/api-documents-issue.sh` | The daily drift check (08:20 UTC, or by hand): runs `drift` with a read-only token, then keeps the one `api-documents` issue current. It only reports |
-| `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, or the `confirm` fallback where the owner opted in |
+| `src/UnifiMcp/WriteApproval.cs` | Whether a write may run: the owner's confirmation form, their approvals page (`WaitingChanges.cs`), or the `confirm` fallback where the owner opted in |
 | `src/UnifiMcp/McpHost.cs`, `SseKeepAlive.cs`, `CallerAuth.cs` (`SessionBinding`) | The MCP transport: stateless for 2026-07-28, sessions for initialize clients with their idle limits, the keep-alive on held streams, and whom a session belongs to |
 | `src/UnifiMcp/FaqTools.cs`, `DiagnosticTools.cs`, `DiagnosticTools.Devices.cs` | The task-oriented and diagnostics tools |
 | `src/UnifiMcp/DeviceReading.cs` | The device reading: every rule about a console device record, for the text answers and the view alike |
 | `src/UnifiMcp/Answer.cs`, `ConsoleJson.cs` | A composite tool's answer (steps, failure lines, tables, the cap, the view) and reading the console's JSON by field name |
-| `src/UnifiMcp/ViewResources.cs`, `Views/`, `DeviceViewModel.cs` | Interactive views (MCP Apps): one embedded HTML file per view, and the data a tool hands it in `_meta` |
+| `src/UnifiMcp/ViewResources.cs`, `Views/`, `DeviceViewModel.cs` | Interactive views (MCP Apps): one embedded HTML file per view, the shared bridge (`Views/mcp-app-bridge.js`) spliced into each when it is served, and the data a tool hands it in `_meta` |
 | `src/UnifiMcp/Redaction.cs` | The credentials redacted from every console answer and error before it reaches the client |
 | `src/UnifiMcp/ConsoleTransport.cs` | The only code that talks to the console: the key, certificate trust (pin or CA), scrubbing, and each request's turn, deadline and byte limit |
 | `src/UnifiMcp/UpstreamBudget.cs` | What one composite answer may ask of the console in all, and why it stopped early |
@@ -45,7 +45,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `src/UnifiMcp/Connector/` | The connector Claude and Codex sign in to: OAuth, sign-in pages, token issuing |
 | `src/UnifiMcp/Setup/` | The setup page: its checks, its markup (with a Connect Claude and a Connect Codex panel), script and styles, and the README guide it renders |
 | `tests/UnifiMcp.Tests/` | xUnit tests; `ToolContractTests` checks every tool against Claude's tool rules and our own 64-character limit on Codex's names |
-| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers |
+| `tests/view-host/` | A development-only page that plays the host for a view, with sample answers (`samples.js`); `?selftest=1` runs its scripted checks, the view's own in `selftest/<view>.js` |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
 | `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
@@ -63,13 +63,21 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `UNIFI_ALLOW_WRITES` and `WriteApproval`: the owner's form, showing the whole change, sends it only when its required
   `approve` field comes back as the JSON `true`. A write tool asks through `WriteApproval.DecideAsync`, which returns
   the form in the result for a 2026-07-28 request and sends it as `elicitation/create` on a session, under a request id
-  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A client that cannot show it is refused, unless the owner set
-  `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
+  of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A signed-in client's change also waits on
+  the owner's `/approvals` page (`WaitingChanges`, ADR 0004). A client with neither is refused. With
+  `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, set by the owner, a client without the form uses `confirm` instead of the page, signed
+  in or not; only then does `confirm` run a write.
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.
 - **Devices:** a rule about a console device record (online, its state, a port's flags or look, what is plugged in
   where) goes in `DeviceReading`, and the text and the view render the records it returns. Neither the tools nor the
   view page decide such a thing themselves; `DeviceReadingTests` tests each rule over one record.
+- **Views:** a view is one HTML page under `src/UnifiMcp/Views/` with one `<script>`, whose first line is the bridge
+  marker (`ViewResources.BridgeMarker`); the server and the view-host splice `mcp-app-bridge.js` in its place. Add the
+  page to the csproj as an `EmbeddedResource` and as a row of `ViewResources.Views` (`ViewTests` fails on a page that
+  is not a row). The bridge knows nothing of any one view. Give the view a sample set in `tests/view-host/samples.js`,
+  with hostile names and identifiers, and its scenarios in `tests/view-host/selftest/<view>.js`; the self-test fails a
+  view with none.
 - **Clients:** whether a client or a redirect address is acceptable is decided in `Clients.cs`, for registrations and
   metadata documents alike; the OAuth endpoints only translate to and from HTTP. `OAuthClientsTests` tests the rules
   through `Clients`, with no HTTP.

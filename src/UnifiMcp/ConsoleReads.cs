@@ -13,11 +13,12 @@ namespace UnifiMcp;
 public sealed record SystemLogQuery(
     int Hours,
     int PageSize,
-    int PageNumber,
+    long PageNumber,
     string[]? Categories,
     string[]? Events,
     string[]? Severities,
-    string? SearchText);
+    string? SearchText,
+    long? UntilMs = null);
 
 /// <summary>The span a system-log answer covers: the last <paramref name="Hours"/> up to <paramref name="To"/> (Unix milliseconds).</summary>
 public sealed record LogWindow(int Hours, long From, long To);
@@ -47,7 +48,7 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     private sealed record Cached(long Stamp, long SentAt, UnifiResponse Response);
 
     /// <summary>What goes over the wire for <see cref="SystemLogQuery"/>.</summary>
-    private sealed record SystemLogBody(long TimestampFrom, long TimestampTo, int PageSize, int PageNumber,
+    private sealed record SystemLogBody(long TimestampFrom, long TimestampTo, int PageSize, long PageNumber,
         string[]? Categories, string[]? Events, string[]? Severities, string? SearchText);
 
     /// <summary>A window the pages of one question share: when it was opened by the steady clock, and its end (Unix milliseconds).</summary>
@@ -61,10 +62,11 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TimeZoneInfo Zone, string Name)> _zones = new(StringComparer.Ordinal);
 
     /// <summary>A site by its id, name or internal name; omitted means the configured site.</summary>
-    public async Task<ConsoleSite> SiteAsync(string? hint, CancellationToken ct)
+    public async Task<ConsoleSite> SiteAsync(string? hint, CancellationToken ct) => ForSite(await client.FindSiteAsync(hint, ct));
+
+    internal ConsoleSite ForSite(Site site)
     {
-        var site = await client.FindSiteAsync(hint, ct);
-        if (site.Reference is { } reference && SafeReference().IsMatch(reference)) return new ConsoleSite(this, reference, site.Name);
+        if (site.Reference is { } reference && SafeReference().IsMatch(reference)) return new ConsoleSite(this, reference, site.Name, site.Id);
         throw new UnifiError($"The console has no internal name for site '{site.Name}' that this server can use.");
     }
 
@@ -136,7 +138,8 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     }
 
     /// <summary>
-    /// A page of the system log over the last hours up to now. Cached by the question (the site's path, the hours, the
+    /// A page ending at the explicit Unix millisecond in the question, or at the host's clock when omitted. Cached by
+    /// the question (the site's path, the window end, the hours, the
     /// page and the filters); every page of one question read within <see cref="CacheFor"/> of the first covers that
     /// first page's window, so paging does not skip or repeat events that arrive meanwhile. The window that comes back
     /// is the one its data covers.
@@ -145,8 +148,14 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
     {
         var span = q.Hours * 3_600_000L;
         string Question(SystemLogQuery x) => $"{HttpMethod.Post} {path}\nlast {JsonSerializer.Serialize(x, Json)}";
-        var (r, to) = await SendAsync(HttpMethod.Post, path, Question(q), Question(q with { PageNumber = 0 }),
-            now => JsonSerializer.Serialize(new SystemLogBody(now - span, now, q.PageSize, q.PageNumber, q.Categories, q.Events, q.Severities, q.SearchText), Json), ct);
+        // An explicit window is part of the question itself and needs no shared, expiring window.
+        var window = q.UntilMs is null ? Question(q with { PageNumber = 0 }) : null;
+        var (r, sentAt) = await SendAsync(HttpMethod.Post, path, Question(q), window, now =>
+        {
+            var end = q.UntilMs ?? now;
+            return JsonSerializer.Serialize(new SystemLogBody(end - span, end, q.PageSize, q.PageNumber, q.Categories, q.Events, q.Severities, q.SearchText), Json);
+        }, ct);
+        var to = q.UntilMs ?? sentAt;
         return new SystemLogPage(Parse(HttpMethod.Post, path, r), new LogWindow(q.Hours, to - span, to));
     }
 
@@ -200,12 +209,13 @@ public sealed class ConsoleSite
 
     private readonly ConsoleReads _reads;
 
-    internal ConsoleSite(ConsoleReads reads, string reference, string name) => (_reads, Reference, Name) = (reads, reference, name);
+    internal ConsoleSite(ConsoleReads reads, string reference, string name, string id) => (_reads, Reference, Name, Id) = (reads, reference, name, id);
 
     /// <summary>The internal API's name for the site ("default").</summary>
     public string Reference { get; }
 
     public string Name { get; }
+    public string Id { get; }
 
     private string Classic => $"/api/s/{Reference}";
     private string V2 => $"/v2/api/site/{Reference}";

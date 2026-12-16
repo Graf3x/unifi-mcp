@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -26,6 +27,9 @@ public sealed class FakeUnifi : HttpMessageHandler
     /// <summary>A task a request waits for once it is recorded, before it is answered; null answers at once.</summary>
     public Func<Seen, Task?>? Hold { get; set; }
 
+    /// <summary>Answers are sent without a length, as a console that streams them does.</summary>
+    public bool Streamed { get; set; }
+
     public FakeUnifi Route(string method, string path, string json, int status = 200)
     {
         _routes[$"{method} {path}"] = (status, json);
@@ -50,8 +54,17 @@ public sealed class FakeUnifi : HttpMessageHandler
         var path = full.Split('?')[0];
         var hit = _routes.TryGetValue($"{req.Method.Method} {full}", out var r) || _routes.TryGetValue($"{req.Method.Method} {path}", out r);
         return hit
-            ? new HttpResponseMessage((HttpStatusCode)r.Status) { Content = new StringContent(r.Json, Encoding.UTF8, "application/json") }
+            ? new HttpResponseMessage((HttpStatusCode)r.Status) { Content = Streamed ? new Unsized(r.Json) : new StringContent(r.Json, Encoding.UTF8, "application/json") }
             : new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"statusCode":404,"message":"no route"}""", Encoding.UTF8, "application/json") };
+    }
+}
+
+internal sealed class Unsized(string json) : StringContent(json, Encoding.UTF8, "application/json")
+{
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
     }
 }
 
@@ -167,6 +180,44 @@ public sealed class Harness : IAsyncDisposable
     /// <summary>The whole result, for tools that also answer with structured content.</summary>
     public async Task<CallToolResult> CallRawAsync(string tool, Dictionary<string, object?>? args = null) =>
         await Client.CallToolAsync(tool, args ?? []);
+
+    /// <summary>
+    /// Calls a tool on a client of its own and returns the JSON-RPC response that carried the result, as the transport
+    /// sent it (the data of its event, or the body), and the result the client read from it.
+    /// </summary>
+    public async Task<(CallToolResult Result, string Wire)> CallOnWireAsync(string tool, Dictionary<string, object?>? args = null,
+        string? protocolVersion = null)
+    {
+        var bodies = new List<string>();
+        await using var client = await ConnectAsync(protocolVersion: protocolVersion, through: inner => new Recorder(inner, bodies));
+        var result = await client.CallToolAsync(tool, args ?? []);
+        string[] all;
+        lock (bodies) all = [.. bodies];
+        return (result, all.SelectMany(Messages).Single(m => JsonNode.Parse(m)?["result"]?["content"] is not null));
+    }
+
+    // A body is one JSON-RPC message, or a stream of server-sent events whose data lines are.
+    private static IEnumerable<string> Messages(string body) => body.TrimStart().StartsWith('{')
+        ? [body]
+        : body.ReplaceLineEndings("\n").Split("\n\n").Select(e => string.Concat(e.Split('\n')
+            .Where(l => l.StartsWith("data:", StringComparison.Ordinal)).Select(l => l[5..].StartsWith(' ') ? l[6..] : l[5..])))
+            .Where(d => d.Length > 0);
+
+    /// <summary>Keeps the body of every answer to a POST, and hands the client the same bytes.</summary>
+    private sealed class Recorder(HttpMessageHandler inner, List<string> bodies) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var response = await base.SendAsync(request, ct);
+            if (request.Method != HttpMethod.Post) return response;
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            lock (bodies) bodies.Add(Encoding.UTF8.GetString(bytes));
+            var copy = new ByteArrayContent(bytes);
+            foreach (var header in response.Content.Headers) copy.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            response.Content = copy;
+            return response;
+        }
+    }
 
     public async ValueTask DisposeAsync()
     {

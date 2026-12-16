@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace UnifiMcp.Tests;
@@ -334,7 +335,7 @@ public sealed class UpstreamBudgetTests : IDisposable
     {
         var console = Paged(_ => 50_000);
         var client = Client(console);
-        var result = await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth();
+        var result = await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance), TimeProvider.System).NetworkHealth();
         var text = Text(result);
 
         // The sites, the console's version, and two lists each read to the item limit.
@@ -354,7 +355,7 @@ public sealed class UpstreamBudgetTests : IDisposable
         // 300 networks, each with its own detail read: more requests than one answer may make.
         var console = Paged(offset => 300);
         var client = Client(console);
-        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).WhoIsOnNetwork());
+        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance), TimeProvider.System).WhoIsOnNetwork());
 
         Assert.Equal(UpstreamBudget.MaxRequests, console.Requests);
         Assert.StartsWith("**Partial answer:**", text);
@@ -370,7 +371,7 @@ public sealed class UpstreamBudgetTests : IDisposable
         var pad = new string('p', (int)MiB);
         var console = Paged(_ => 50, perPage: 10, extra: $$""","pad":"{{pad}}" """);
         var client = Client(console);
-        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance)).NetworkHealth());
+        var text = Text(await new FaqTools(client, new ConsoleReads(client, TimeProvider.System), new ConsoleVersion(client, BundledDocuments.Embedded, new StartupDocument(null, BundledDocuments.Embedded.Match(null, BundledDocuments.Auto)), Microsoft.Extensions.Logging.Abstractions.NullLogger<ConsoleVersion>.Instance), TimeProvider.System).NetworkHealth());
 
         Assert.True(console.Served <= UpstreamBudget.MaxBytes + MiB, $"{console.Served} bytes");
         Assert.Contains("32 MB", text);
@@ -390,9 +391,11 @@ public sealed class UpstreamBudgetTests : IDisposable
 
         var meta = result.Meta?[ViewResources.ViewMetaKey];
         Assert.NotNull(meta);
-        Assert.True(Encoding.UTF8.GetByteCount(meta.ToJsonString()) <= Answer.ViewLimit, $"{meta.ToJsonString().Length} characters");
-        Assert.Equal("message", (string?)meta["view"]);
-        Assert.Contains("one device", (string?)meta["message"]);
+        Assert.InRange(JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
+        Assert.Equal("devices", (string?)meta["view"]);
+        Assert.Equal(3_000, (int?)meta["total"]);
+        Assert.Equal(150, meta["devices"]!.AsArray().Count);
+        Assert.Contains("one device", (string?)meta["note"]);
         Assert.True(Text(result).Length <= ToolText.Limit + 2_000, $"{Text(result).Length} characters");
         Assert.Contains("one device", Text(result));
     }

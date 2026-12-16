@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -23,6 +24,9 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
             IdempotentHint = op.Method == HttpMethod.Get || op.Method == HttpMethod.Put || op.Method == HttpMethod.Delete,
             OpenWorldHint = false,
         },
+        // A write is for the model only: a conforming MCP Apps host refuses an interactive view's call to it. Reads keep
+        // the default visibility, model and app, which the views need for their own calls.
+        Meta = op.IsWrite ? new JsonObject { ["ui"] = new JsonObject { ["visibility"] = new JsonArray("model") } } : null,
     };
 
     public override IReadOnlyList<object> Metadata { get; } = [];
@@ -162,8 +166,8 @@ public static class Audit
     public static LogLevel Level(bool write) => write ? LogLevel.Information : LogLevel.Debug;
 
     /// <summary>
-    /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked" (it stopped to
-    /// ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
+    /// The call-tool filter: one line per call of any tool, "{Login} {Tool} -> ok", "error" (isError), "asked (via mrtr, client …)" (it
+    /// stopped to ask the owner over MRTR, see <see cref="WriteApproval"/>) or "failed" (it threw). On a session the form is asked within
     /// the call, so that call logs only its outcome. A tool not marked read-only counts as a write.
     /// </summary>
     public static McpRequestHandler<CallToolRequestParams, CallToolResult> Calls(McpRequestHandler<CallToolRequestParams, CallToolResult> next) =>
@@ -179,7 +183,7 @@ public static class Audit
             }
             catch (InputRequiredException)
             {
-                outcome = "asked";
+                outcome = $"asked ({WriteApproval.Via(request.Server)})";
                 throw;
             }
             finally
@@ -204,7 +208,7 @@ public static class ToolText
         Content = [new TextContentBlock { Text = Cap(text) }],
     };
 
-    internal static string Cap(string text) => text.Length <= Limit
+    internal static string Cap(string text, int limit = Limit) => text.Length <= limit
         ? text
-        : text[..Limit] + "\n\n[truncated: the answer was too long. Narrow it: filter, limit and offset on list tools, or a network, client, device or shorter window on the others.]";
+        : ViewText.Prefix(text, limit) + "\n\n[truncated: the answer was too long. Narrow it: filter, limit and offset on list tools, or a network, client, device or shorter window on the others.]";
 }

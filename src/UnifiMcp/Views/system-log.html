@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>System log</title>
+<style>
+  :root {
+    --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
+    --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
+  }
+  :root[data-theme="light"] {
+    --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  html:not([data-display="fullscreen"]) { overflow:hidden; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  [hidden] { display:none !important; }
+  header,.chips { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .65rem; }
+  header { justify-content:space-between; }
+  h1,h2,p,ol,ul { margin:0; }
+  h1 { font-size:1.05rem; }
+  h2 { font-size:1em; }
+  .stamp,.meta,.count,.hint { color:var(--muted); }
+  #app,section,.filters,.group { display:grid; grid-template-columns:minmax(0,1fr); gap:.55rem; min-width:0; }
+  .group { gap:.25rem; }
+  .chips,.highlights,.events { list-style:none; padding:0; }
+  .events li { padding:.55rem 0; border-bottom:1px solid var(--border); }
+  .events li:first-child { border-top:1px solid var(--border); }
+  .meta { display:flex; flex-wrap:wrap; align-items:center; gap:.25rem .6rem; }
+  .badge,.chip { padding:.12rem .5rem; border:1px solid var(--border); border-radius:1rem; }
+  .alert { color:var(--red); font-weight:600; }
+  button,input { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%; }
+  button { padding:.35em .7em; cursor:pointer; justify-self:start; }
+  button[aria-disabled="true"] { border-style:dashed; cursor:default; }
+  button[aria-pressed="true"] { border-color:var(--blue); font-weight:600; }
+  button:focus-visible,input:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  input { width:100%; max-width:25rem; padding:.4rem; }
+  textarea.copy { width:100%; min-height:6em; padding:.4rem; resize:vertical; color:inherit; background:var(--surface);
+    border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
+  textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  summary { cursor:pointer; padding:.4rem 0; }
+  label { display:grid; grid-template-columns:minmax(0,1fr); gap:.2rem; }
+  .highlights li,.categories li { min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .skeleton { min-height:38px; border:1px solid var(--border); border-radius:6px; background:var(--surface); }
+  #status:not(:empty) { padding:.5rem 0; }
+  @media (max-width:479px), (any-pointer:coarse) { button,input,summary { min-height:44px; min-width:44px; } }
+  html[data-touch="1"] :is(button,input,summary) { min-height:44px; min-width:44px; }
+</style>
+</head>
+<body>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META = "unifi-network/view", MAX = 1000;
+  var app = createApp({ name:"unifi-system-log", version:"1" }, { metaKey:META, displayModes:["inline","fullscreen"] });
+  var root = document.getElementById("app"), status = document.getElementById("status");
+  var context = {}, model = null, counts = null, loaded = [], generation = 0, busy = false, answered = false, expanded = false, timer;
+  var cut = false, repeats = 0; // the host may cut the opened card off (fit); rows left out because their id was loaded already
+  var fields = ["category", "event", "severity", "search"];
+  var allEventTypes = false, startOffset = 0, countTimer;
+
+  function el(tag, text, cls) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    return n;
+  }
+  function button(label, key, fn) {
+    var b = el("button", label);
+    b.type = "button"; b.dataset.key = key;
+    b.addEventListener("click", function (e) { if (app.isUserEvent(e) && !disabled(b)) fn(e); });
+    return b;
+  }
+  function disabled(b) { return b.getAttribute("aria-disabled") === "true"; }
+  function disable(b, value) { b.setAttribute("aria-disabled", String(value)); }
+  function whole(n) { return Number.isSafeInteger(n) && n >= 0; }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s); }
+  function valid(m) {
+    var q = m && m.query;
+    return m && m.view === "log" && q && uuid(m.siteId) && m.siteId === q.siteId &&
+      whole(q.hours) && q.hours >= 1 && q.hours <= 720 && m.hours === q.hours &&
+      whole(q.page) && m.page === q.page && whole(q.limit) && q.limit >= 1 && q.limit <= 200 && whole(q.page * q.limit) &&
+      Number.isSafeInteger(q.until) && m.to === q.until && m.from === q.until - q.hours * 3600000 && whole(m.total) &&
+      fields.every(function (f) { return q[f] === undefined || (typeof q[f] === "string" && q[f].length <= 200); }) &&
+      Object.keys(q).every(function (k) { return fields.includes(k) || ["page","limit","until","hours","siteId"].includes(k); }) &&
+      Array.isArray(m.items) && m.items.length <= q.limit && m.items.every(function (e) { return e && typeof e.message === "string"; });
+  }
+  function matches(m, q) {
+    return valid(m) && m.siteId === q.siteId && m.to === q.until && m.hours === q.hours &&
+      fields.every(function (f) { return m.query[f] === q[f]; }) && q.limit % m.query.limit === 0 &&
+      m.page * m.query.limit === q.page * q.limit;
+  }
+  function localTime(iso, zone) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var day = { timeZone:zone, dateStyle:"short" }, options = { timeZone:zone, hour:"numeric", minute:"2-digit" };
+    try {
+      if (now.toLocaleDateString(context.locale, day) !== d.toLocaleDateString(context.locale, day)) {
+        options.month = "short"; options.day = "numeric"; options.year = "numeric";
+      }
+      return d.toLocaleString(context.locale, options);
+    } catch (e) { return d.toISOString().slice(0, 16).replace("T", " ") + " UTC"; }
+  }
+  function stamp(time, zone, windowEnd) {
+    var stale = Date.now() - new Date(time) > 600000;
+    return "As of " + localTime(time, zone) + (stale ? " (older than 10 minutes)" : "") +
+      (stale && windowEnd ? ". Ask for a new log to see newer events." : "");
+  }
+  var head = el("header"), asOf = el("span", "", "stamp");
+  head.append(heading("System log"), asOf);
+  var summary = el("p"), compact = el("section"), categories = el("ul", null, "categories chips");
+  var highlights = el("ul", null, "highlights");
+  function caption(list, id, title) {
+    var h = el("h2", title); h.id = id;
+    list.setAttribute("aria-labelledby", id);
+    return h;
+  }
+  var categoryTitle = caption(categories, "top-categories", "Top categories");
+  var highlightTitle = caption(highlights, "recent-events", "");
+  compact.append(categoryTitle, categories, highlightTitle, highlights);
+  var detail = el("section"), filters = el("div", null, "filters"), find = el("input");
+  var filterDisclosure = el("details"); filterDisclosure.append(el("summary", "Filters"));
+  var narrow = matchMedia("(max-width:599px)");
+  narrow.addEventListener("change", draw);
+  find.type = "search"; find.maxLength = 200;
+  var label = el("label", "Find in loaded events"); label.append(find);
+  var count = el("p", "", "count"), events = el("ol", "", "events");
+  count.setAttribute("role", "status"); events.setAttribute("aria-label", "Loaded events");
+  var older = button("Load older", "older", function () { request(null, function () { return older; }); });
+  var hint = el("p", "", "hint"), note = el("p", "", "hint");
+  /* CSV (D7), full screen only (D12): the loaded events the find box leaves. exporting: a download is waiting for the
+     host's answer, late or not, so no other may start (the bridge holds the same lock). copyBox: the box "Copy CSV"
+     fills, copied: the text it holds, and copying: the copy whose clipboard answer still counts (copy). */
+  var exports = el("div", null, "exports"), copyBox = el("textarea", null, "copy"), exporting = false, copied = null, copying = 0;
+  copyBox.readOnly = true; copyBox.rows = 6; copyBox.spellcheck = false; copyBox.hidden = true;
+  copyBox.setAttribute("aria-label", "The loaded events as CSV, to copy");
+  /* Paging, filtering and CSV share one status line beside the control that started the action. */
+  var beside = statusBeside(status), unopened = fullViewRefusal(app, status);
+  function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
+  detail.append(filters, label, count, exports, copyBox, events, older, hint);
+  var toggle = button("Open full view", "toggle", function (event) {
+    if (!app.canDisplay("fullscreen")) { expanded = !expanded; draw(); return; }
+    var current = generation;
+    status.textContent = ""; // what an earlier try said
+    disable(toggle, true);
+    app.requestDisplayMode("fullscreen", event).then(function (r) {
+      if (current === generation && r.mode !== "fullscreen") unopened("The host kept this view where it is.");
+    }, function () { if (current === generation) unopened("The host did not open the full view."); })
+      .finally(function () { if (current === generation) { disable(toggle, false); draw(); } });
+  });
+  // Find is entirely local. No commit/change handler can send its value, including a browser commit during replacement.
+  find.addEventListener("input", function () { if (model && detail.isConnected) { drawRows(true); fit(); } });
+  filterDisclosure.addEventListener("toggle", function () { if (model && detail.isConnected) fit(); });
+
+  function rowsOf(key) {
+    var rows = counts && counts[key];
+    return Array.isArray(rows) ? rows.filter(function (r) { return r && typeof r.name === "string" && whole(r.count); }) : [];
+  }
+  /* The loaded events the find box leaves, in their order. */
+  function shown() {
+    var needle = find.value.trim().toLowerCase();
+    return loaded.filter(function (e) {
+      return !needle || [e.time,e.severity,e.category,e.event,e.message].some(function (v) { return typeof v === "string" && v.toLowerCase().includes(needle); });
+    });
+  }
+  function drawRows(typing) {
+    var needle = find.value.trim().toLowerCase(), fragment = document.createDocumentFragment();
+    shown().forEach(function (e) {
+      var row = el("li"), meta = el("div", null, "meta");
+      meta.append(el("span", e.time), el("span", e.severity || "?", high(e) ? "badge alert" : "badge"), el("span", e.category), el("span", e.event));
+      row.append(meta, el("p", e.message, "message")); fragment.append(row);
+    });
+    var visible = fragment.childElementCount;
+    events.replaceChildren(fragment);
+    var text = "Loaded " + loaded.length.toLocaleString() + " of " + total() + " events" +
+      (startOffset && loaded.length ? ", starting at event " + (startOffset + 1).toLocaleString() : "") + "." +
+      (repeats ? " " + repeats.toLocaleString() + (repeats === 1 ? " repeat is" : " repeats are") + " not shown." : "") +
+      (needle ? " Find shows " + visible.toLocaleString() + "." : "");
+    clearTimeout(countTimer);
+    function announce() { if (count.textContent !== text) count.textContent = text; }
+    if (typing) countTimer = setTimeout(announce, 250);
+    else announce();
+    if (!visible) events.append(el("li", needle ? "No loaded events match." : "No events."));
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the list shows
+  }
+
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* The events the list shows, as drawn, with each one's UTC time beside the console's. Built here and handed to the
+     user only: never to the model. */
+  function csvText() {
+    return csv(["Time", "UTC", "Severity", "Category", "Event", "Message"], shown().map(function (e) {
+      return [e.time, e.at, e.severity, e.category, e.event, e.message];
+    }));
+  }
+  /* unifi-log-<yyyyMMdd-HHmm>.csv, the time the server read the latest page (builtAt, UTC): no name of anything in it. */
+  function fileName() {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-log" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. */
+  function download() {
+    if (exporting) return;
+    var current = generation;
+    function say(text) { if (current === generation) csvSay(text); }
+    function done() { exporting = false; draw(); }
+    exporting = true;
+    csvSay("Waiting for the host to save the file…");
+    draw();
+    app.downloadFile(fileName(), csvText()).then(function (r) {
+      say(r.ok ? "Download started." : "The download didn't finish.");
+      done();
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+      done();
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (the events shown
+     changed, a new answer, teardown) and a move between display modes each end the last one. Even then the page takes
+     back no focus and no selection the user has put elsewhere meanwhile, nor narrows the one in the box: the user is told to copy
+     from the box. */
+  function copy() {
+    var text = csvText(), attempt = ++copying;
+    copied = text;
+    text = text.slice(1); // the box and the clipboard get it without the file's BOM, which in pasted text is a stray character
+    copyBox.value = text;
+    copyBox.hidden = false;
+    csvSay("");
+    function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
+    function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    /* Copied: the keyboard goes back to the control that was pressed, when the box still has it (held). */
+    function succeeded(held) {
+      if (held) buttonWithKey("export").focus({ preventScroll:true });
+      csvSay("Copied to the clipboard.");
+    }
+    /* now: still inside the user's click, with the box just selected; some hosts' frames report no focus even then. */
+    function fallback(now) {
+      if (!current()) return;
+      if (!now && !untouched()) {
+        csvSay(copyHint(app.context(), false));
+        return;
+      }
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      if (done) succeeded(true);
+      else csvSay(copyHint(app.context(), true));
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback(true);
+    try { writing = Promise.resolve(clipboard.writeText(text)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { if (current()) succeeded(untouched()); },
+      function () { fallback(false); });
+  }
+  /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user
+     moved on (to the host, to another control, or to a part of the text), and the page takes none of it back. */
+  function untouched() {
+    return document.hasFocus() && document.activeElement === copyBox &&
+      copyBox.selectionStart === 0 && copyBox.selectionEnd === copyBox.value.length;
+  }
+  function closeCopy() { copying++; copied = null; copyBox.hidden = true; copyBox.value = ""; }
+  function high(e) { return e.severity === "HIGH" || e.severity === "VERY_HIGH"; }
+  function total() { return (model.partial ? "at least " : "") + model.total.toLocaleString(); }
+  function values(key) {
+    var raw = model.query[key];
+    return !raw ? [] : key === "search" ? [raw] : raw.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+  function remove(key, value) { return values(key).filter(function (v) { return v !== value; }).join(","); }
+  function group(title) {
+    var section = el("div", null, "group"), list = el("div", null, "chips");
+    section.setAttribute("role", "group");
+    section.append(caption(section, "filters-" + title.toLowerCase().replace(/ /g, "-"), title), list);
+    filters.append(section); return list;
+  }
+  function filterButton(list, key, value, text, next, active, clearing) {
+    if (!app.canCallTools()) { list.append(el("span", text, "chip")); return; }
+    var idKey = JSON.stringify([key,value,!!clearing]);
+    var b = button(text, idKey, function () {
+      request({ key:key, value:next }, function () { return buttonWithKey(idKey); });
+    });
+    b.className = "chip"; b.dataset.filter = key; b.dataset.value = value;
+    if (clearing) b.setAttribute("aria-label", "Remove " + key + " filter " + value);
+    else b.setAttribute("aria-pressed", String(active));
+    var tooLong = next.length > 200;
+    if (tooLong) {
+      var id = key + "-limit";
+      if (!document.getElementById(id)) {
+        var limitHint = el("p", "The " + key + " filter allows 200 characters. Remove a selected value to add another.", "hint");
+        limitHint.id = id; list.after(limitHint);
+      }
+      b.setAttribute("aria-describedby", id);
+    }
+    disable(b, busy || tooLong); list.append(b);
+  }
+  function drawFilters() {
+    filters.replaceChildren();
+    [["category","categories","Categories"],["event","events","Event types"]].forEach(function (field) {
+      var bins = rowsOf(field[1]);
+      if (!bins.length) return;
+      if (!filters.childElementCount) filters.append(el("p", "Counts for the whole window, before filters.", "hint"));
+      var list = group(field[2]);
+      var selected = values(field[0]).map(function (v) { return v.toUpperCase(); });
+      var top = field[0] === "event" ? bins.filter(function (r, i) {
+        return i < 6 || selected.includes(r.name.toUpperCase());
+      }) : bins;
+      (allEventTypes ? bins : top).forEach(function (r) {
+        var text = r.name + " · " + r.count.toLocaleString();
+        if (r.aggregate || !r.name || r.name.includes(",")) list.append(el("span", text, "chip"));
+        else toggleFilter(list, field[0], r.name, text);
+      });
+      if (top.length < bins.length) {
+        var more = button(allEventTypes ? "Show fewer event types" : "Show all " + bins.length + " event types", "event-types", function () {
+          allEventTypes = !allEventTypes; draw();
+        });
+        more.setAttribute("aria-expanded", String(allEventTypes)); list.append(more);
+      }
+    });
+    var sev = group("Severity");
+    (model.tokens && Array.isArray(model.tokens.severity) ? model.tokens.severity : []).forEach(function (s) {
+      toggleFilter(sev, "severity", s, s);
+    });
+    /* A selected value its own pressed toggle shows, and removes, is not listed a second time. */
+    var active;
+    fields.forEach(function (key) {
+      values(key).forEach(function (v) {
+        if (toggleOf(key, v)) return;
+        if (!active) active = group("Active filters");
+        filterButton(active, key, v, key + ": " + v + " ×", remove(key, v), true, true);
+      });
+    });
+  }
+  function toggleOf(key, value) {
+    return Array.from(filters.querySelectorAll("button[aria-pressed]")).find(function (b) {
+      return b.dataset.filter === key && b.dataset.value.toUpperCase() === value.toUpperCase();
+    });
+  }
+  function toggleFilter(list, key, value, label) {
+    var set = values(key), remaining = set.filter(function (v) { return v.toUpperCase() !== value.toUpperCase(); });
+    var active = remaining.length < set.length;
+    filterButton(list, key, value, label, (active ? remaining : set.concat(value)).join(","), active, false);
+  }
+  function canContinue() {
+    var q = model.query;
+    return model.partial ? model.items.length === q.limit : (q.page + 1) * q.limit < model.total;
+  }
+  function buttonWithKey(key) {
+    return Array.from(root.querySelectorAll("button")).find(function (b) { return b.dataset.key === key; });
+  }
+  /* A filter as the conversation's summary names it: up to 200 characters of it would pass the host's cap. */
+  function short(text) {
+    var letters = Array.from(text);
+    return letters.length > 40 ? letters.slice(0, 39).join("").trimEnd() + "…" : text;
+  }
+  /* A list opened in the conversation may pass the host's cap, where the host cuts it off (D12): the card says so, and
+     "Load older" stands above the list, where it can be reached and Find still searches what it loads. */
+  function fit() {
+    var most = context.containerDimensions && context.containerDimensions.maxHeight, opened = expanded && context.displayMode !== "fullscreen";
+    var advice = "Ask about one category for a shorter list.";
+    if (opened) note.textContent = advice; // measured as it is without the warning
+    cut = opened && Number.isFinite(most) && most > 0 && document.body.offsetHeight > most;
+    if (cut) note.textContent = "The host may cut this card off below. " + advice;
+    var after = cut ? count : events;
+    if (after.nextElementSibling !== older) after.after(older);
+  }
+  function draw() {
+    if (!model) return;
+    var previous = document.activeElement, focus = previous.dataset.key, full = context.displayMode === "fullscreen", open = full || expanded;
+    asOf.textContent = stamp(model.to, model.zone, true);
+    var active = fields.filter(function (key) { return values(key).length; }).map(function (key) {
+      var text = values(key).join(" or ");
+      return key + " " + (full ? text : short(text));
+    });
+    summary.textContent = model.hours + " h to " + localTime(model.to, model.zone) + " · " + total() + " events" +
+      (active.length ? " matching " + active.join(", ") : "") + " · event times in " + model.zone;
+    var panel = open ? detail : compact, old = open ? compact : detail;
+    if (!panel.isConnected) old.replaceWith(panel);
+    toggle.hidden = full;
+    toggle.textContent = app.canDisplay("fullscreen") ? "Open full view" : expanded ? "Show less" : "Show all";
+    if (open) {
+      var foldFilters = !full || narrow.matches;
+      if (!foldFilters && filterDisclosure.isConnected) filterDisclosure.replaceWith(filters);
+      if (foldFilters && !filterDisclosure.isConnected) { filters.replaceWith(filterDisclosure); filterDisclosure.append(filters); }
+      events.setAttribute("aria-busy", String(busy));
+      drawFilters(); drawRows();
+      exports.hidden = !full;
+      exports.replaceChildren(app.canDownload() ? button("Export CSV", "export", download) : button("Copy CSV", "export", copy));
+      if (exports.firstChild.textContent === "Export CSV") disable(exports.firstChild, exporting);
+      copyBox.hidden = !full || copied === null;
+      older.hidden = !app.canCallTools() || !canContinue() || loaded.length >= MAX;
+      disable(older, busy || older.hidden);
+      hint.textContent = !app.canCallTools() ? "Ask Claude to filter this window or load older events." :
+        loaded.length >= MAX ? "Narrow with a filter to see older events." :
+        !counts && startOffset === 0 ? "Counts for this window are unavailable." : "";
+    } else {
+      categories.replaceChildren();
+      categories.hidden = active.length > 0;
+      if (!categories.hidden) rowsOf("categories").slice(0,3).forEach(function (c) { categories.append(el("li", c.name + " · " + c.count.toLocaleString(), "chip")); });
+      categoryTitle.hidden = categories.hidden = !categories.childElementCount;
+      var important = loaded.filter(high);
+      highlightTitle.hidden = !loaded.length;
+      highlightTitle.textContent = important.length ? "Recent high-severity events" : "Recent events";
+      highlights.replaceChildren();
+      (important.length ? important : loaded).slice(0,3).forEach(function (e) { highlights.append(el("li", e.time + " · " + e.severity + " · " + e.message)); });
+    }
+    note.textContent = loaded.length > model.items.length ? "" : model.message || "";
+    note.hidden = !(expanded && !full) && !note.textContent;
+    if (expanded && !full) {
+      if (note.nextElementSibling !== toggle) note.after(toggle);
+    } else if (root.lastElementChild !== toggle) root.append(toggle);
+    if (open) fit();
+    if (full && focus === "toggle") head.firstChild.focus({ preventScroll:true }); // "Open full view" is gone there
+    if (focus && !root.contains(document.activeElement)) {
+      var next = buttonWithKey(focus);
+      // A removed filter without a toggle: to the next one there is to remove, else to the count it changed.
+      if (!next && previous.dataset.filter) {
+        next = toggleOf(previous.dataset.filter, previous.dataset.value) || filters.querySelector("button[aria-label]") || count;
+        if (next === count) count.tabIndex = -1;
+      }
+      (next || find).focus({ preventScroll:true });
+    }
+  }
+  function tell() {
+    var q = model.query, text = "The user is looking at the system log view: " + q.hours + " h ending at " + q.until + " UTC (Unix ms)";
+    ["category","event","severity"].forEach(function (key) {
+      var list = values(key);
+      if (list.length) text += ", " + key + " " + list.map(function (v) {
+        return token(key === "severity" ? v.toUpperCase() : v, model.tokens && model.tokens[key]);
+      }).join(",");
+    });
+    if (q.search && q.search.trim()) text += ", with a text search";
+    app.updateContext(text + ", " + loaded.length + " of " + (model.partial ? "at least " : "") + model.total +
+      " events loaded when the filter was applied, on site " + model.siteId.toLowerCase() + ".");
+  }
+  function load(items) {
+    var all = loaded.concat(items), kept = dedupe(all);
+    repeats += all.length - kept.length;
+    loaded = kept.slice(0, MAX);
+  }
+  function request(change, near) {
+    if (busy || !model || !app.canCallTools() || (!change && (!canContinue() || loaded.length >= MAX))) return;
+    var q = Object.assign({}, model.query, { page:change ? 0 : model.query.page + 1 });
+    if (change) { if (change.value) q[change.key] = change.value; else delete q[change.key]; }
+    var current = generation, firstNew = null;
+    busy = true; draw(); beside.say("Loading…", near);
+    app.callTool("system_log", q).then(function (result) {
+      if (current !== generation) return;
+      var next = data(result);
+      if (result.isError || !matches(next, q)) {
+        beside.say(result.isError ? answerText(result) : "The answer did not match the requested log page. Try again.", near);
+        return;
+      }
+      if (!change && next.partial) next.total = Math.max(model.total, next.total);
+      if (!change && document.activeElement === older) firstNew = shown().length;
+      model = next;
+      if (change) { loaded = []; counts = next.counts; startOffset = repeats = 0; }
+      load(next.items);
+      beside.say("");
+      if (change) tell();
+    }, function (err) {
+      if (current === generation) beside.say(err.code === "timeout" ? "No answer in 60 seconds. Try again." :
+        change ? "Couldn't apply that filter. Try again." : "Couldn't load older events. Try again.", near);
+    }).finally(function () {
+      if (current !== generation) return;
+      var follow = firstNew !== null && document.activeElement === older;
+      busy = false; draw();
+      if (follow) {
+        var nextRow = events.children[firstNew];
+        var target = cut ? count : nextRow && nextRow.querySelector(".message") ? nextRow : older.hidden ? count : null;
+        if (target) { target.tabIndex = -1; target.focus(); }
+      }
+    });
+  }
+  function data(r) { return r && r._meta && r._meta[META]; }
+  function answerText(r) {
+    var block = r && Array.isArray(r.content) && r.content.find(function (b) { return b.type === "text"; });
+    return block ? block.text : "The answer is in the text of this reply.";
+  }
+  function reset() {
+    generation++; clearTimeout(timer); clearTimeout(countTimer); busy = expanded = allEventTypes = false; model = counts = null; loaded = []; repeats = 0; closeCopy();
+    filterDisclosure.open = false;
+    disable(toggle, false); find.value = ""; beside.say(""); root.removeAttribute("aria-busy"); app.elect(null);
+  }
+  app.onContext(function (c) {
+    if (context.displayMode !== c.displayMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode
+    context = c; draw();
+  });
+  app.onInput(function () {
+    if (answered) return;
+    reset(); root.replaceChildren(el("p", "Waiting for the answer…")); root.setAttribute("aria-busy","true");
+    for (var i = 0; i < 3; i++) root.append(el("div", "", "skeleton"));
+    timer = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    answered = true; reset();
+    var m = data(r);
+    if (m && m.view === "message") {
+      asOf.textContent = stamp(m.builtAt, context.timeZone); root.replaceChildren(head, el("p", m.message || answerText(r))); return;
+    }
+    if ((r && r.isError) || !valid(m)) { root.textContent = answerText(r); return; }
+    model = m; counts = m.counts; load(m.items); startOffset = m.page * m.query.limit;
+    root.replaceChildren(head, summary, note, compact, toggle); draw();
+  });
+  app.onCancelled(function (c) { answered = true; reset(); root.textContent = "The call was cancelled." + (c.reason ? " " + c.reason : ""); });
+  app.onFailed(function () { reset(); root.textContent = "This view couldn't connect to Claude. The answer is in the text of this reply."; });
+  app.onTeardown(function () { reset(); root.replaceChildren(); });
+})();
+</script>
+</body>
+</html>

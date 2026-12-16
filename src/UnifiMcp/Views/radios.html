@@ -1,0 +1,748 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Wi-Fi radios</title>
+<style>
+  :root {
+    --ground: #0F1318; --surface: #171C23; --border: #2A3340; --text: #E6EAF0; --muted: #9AA6B5;
+    --blue: #5AA9FF; --orange: #FFA24A; --red: #FF7A88; --on: #0F1318;
+  }
+  :root[data-theme="light"] {
+    --ground: #F6F8FA; --surface: #FFFFFF; --border: #D5DCE5; --text: #1B2430; --muted: #5B6877;
+    --blue: #1A63C4; --orange: #A35400; --red: #C8324A; --on: #FFFFFF;
+  }
+  /* The host's colours (D3) come in together or not at all: only once the bridge has checked that the host's ground and
+     its text are both colours a browser can use, and the text one that can be seen (data-host-colours="1"). Then the
+     page paints no ground, on html or on body, and the chat shows through. What the host left out follows its own two
+     colours, never the palette above, so its text is never drawn on our surface, nor ours on its ground. The status
+     colours (blue, orange, red and the text on them) stay ours either way, for checked contrast: each is at least
+     4.5:1 as text on the page's own ground and surface and on a host's grounds for the same theme (the self-test
+     measures them on its Claude-like set). */
+  :root[data-host-colours="1"] {
+    --text: var(--color-text-primary);
+    --muted: var(--color-text-secondary, color-mix(in srgb, var(--color-text-primary) 70%, transparent));
+    --surface: var(--color-background-secondary, transparent);
+    --border: var(--color-border-primary, color-mix(in srgb, var(--color-text-primary) 30%, transparent));
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; background:var(--ground); }
+  html[data-host-colours="1"], html[data-host-colours="1"] body { background:transparent; }
+  body { padding:calc(12px + var(--safe-top,0px)) calc(12px + var(--safe-right,0px)) calc(12px + var(--safe-bottom,0px)) calc(12px + var(--safe-left,0px));
+    color:var(--text); font:400 14px/1.45 var(--font-sans,system-ui,sans-serif); overflow-wrap:anywhere; }
+  /* In the conversation the host sizes the frame to the page, so nothing may scroll there. Full screen the page scrolls:
+     the document itself when the host states no height, and under a stated cap too (the body is capped, and the browser
+     gives its overflow to the viewport), and under a stated height the radios in their own box, below controls that
+     stay in sight. Nothing is ever hidden full screen. */
+  html:not([data-fill]):not([data-display="fullscreen"]) { overflow:hidden; }
+  html[data-fill="1"], html[data-fill="1"] body { height:100%; }
+  html[data-fill="1"] body, html[data-fill="most"] body { overflow:auto; }
+  html[data-fill="most"] body { max-height:var(--most-height); }
+  html[data-fill="1"] body, html[data-fill="1"] #app { display:flex; flex-direction:column; }
+  html[data-fill="1"] #app { flex:1 1 auto; }
+  html[data-fill="1"] .radiobox { flex:1 1 12rem; min-height:12rem; overflow:auto; }
+  h1,h2,p,ul { margin:0; }
+  h1 { font-size:15px; font-weight:600; }
+  h2 { font-size:14px; font-weight:600; margin:.75rem 0 .25rem; }
+  header,.actions,.controls { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem 1rem; }
+  header { justify-content:space-between; }
+  .stamp,.subtle { color:var(--muted); }
+  #app { display:grid; gap:8px; min-width:0; }
+  #app > * { min-width:0; }
+  #status:not(:empty) { padding:.5rem 0; }
+  .skeleton { min-height:38px; padding:.75rem; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+  .summary,.note { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
+  html[data-display="fullscreen"] .note { display:block; }
+  .actions,.controls { gap:6px; }
+  button { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:6px; max-width:100%;
+    padding:.4em .7em; cursor:pointer; overflow-wrap:anywhere; text-align:left; }
+  button[aria-disabled="true"] { cursor:default; border-style:dashed; }
+  button:focus-visible,h1:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  button[aria-pressed="true"] { border-color:var(--blue); box-shadow:inset 0 0 0 1px var(--blue); font-weight:600; }
+  textarea.copy { width:100%; min-height:6em; padding:.4em .6em; resize:vertical; color:inherit; background:var(--surface);
+    border:1px solid var(--border); border-radius:6px; font:12.5px/1.45 var(--font-mono,ui-monospace,Consolas,monospace); }
+  textarea.copy:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  .worst { list-style:none; padding:0; display:grid; gap:4px; }
+  .worst li { padding:.35rem .6rem; border:1px solid var(--border); border-left:3px solid var(--orange); border-radius:6px; background:var(--surface); }
+  .worst .where { font-weight:600; }
+  /* Under a cap the inline card gives up height a step at a time (squeeze): each worst radio's line cut to two lines,
+     then one, then the note to one, then radios left out, last first, behind a "+N more" line. A cut line stays whole
+     for a screen reader; the radios left out are only in the full view, which the "+N more" line points to. */
+  .worst[data-lines] li:not(.more) { overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; }
+  .worst[data-lines="2"] li:not(.more) { -webkit-line-clamp:2; }
+  .worst[data-lines="1"] li:not(.more) { -webkit-line-clamp:1; }
+  .worst li.more { padding:0 .6rem; border:0; background:none; color:var(--muted); }
+  .note[data-lines="1"] { -webkit-line-clamp:1; }
+  .flags { display:flex; flex-wrap:wrap; gap:4px; list-style:none; padding:0; }
+  .flag { display:inline-block; border:1px solid var(--orange); color:var(--orange); border-radius:999px; padding:0 .55em; font-size:12.5px; }
+  .shared { display:block; color:var(--orange); font-size:12.5px; }
+  /* The sides leave room for a focus ring (2 px, 2 px off), which the box would cut where it scrolls. */
+  .radiobox { min-width:0; padding:0 4px; margin:0 -4px; }
+  table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
+  th,td { text-align:left; vertical-align:top; padding:.35rem .5rem .35rem 0; border-bottom:1px solid var(--border); font-weight:400; }
+  th:nth-child(1) { width:26%; } th:nth-child(2) { width:17%; } th:nth-child(3) { width:10%; }
+  th:nth-child(4) { width:25%; } th:nth-child(5) { width:22%; }
+  /* The header stays in sight over the rows, so it needs an opaque ground of its own: the page's, or the host's under
+     its colours. A host ground that can be seen through (the bridge takes any colour for it) would let the rows show
+     through as they pass under, so then the header is a band in the page's own colours, ground, text and controls
+     alike, whose contrast is checked (data-band="own", set by the page). */
+  thead,th { background:var(--ground); }
+  html[data-host-colours="1"] thead, html[data-host-colours="1"] th { background:var(--color-background-primary); }
+  /* The band's colours are the palette's above, which the host's colours replace on :root (its ground they never do). */
+  html[data-host-colours="1"][data-band="own"] thead { --surface:#171C23; --border:#2A3340; --text:#E6EAF0; --muted:#9AA6B5; color:var(--text); }
+  html[data-host-colours="1"][data-band="own"][data-theme="light"] thead { --surface:#FFFFFF; --border:#D5DCE5; --text:#1B2430; --muted:#5B6877; }
+  html[data-host-colours="1"][data-band="own"] thead, html[data-host-colours="1"][data-band="own"] th { background:var(--ground); }
+  th { position:sticky; top:0; z-index:1; }
+  .sort { white-space:nowrap; }
+  .apname { font-weight:600; }
+  span.apname { display:block; }
+  .model { display:block; color:var(--muted); font-size:12.5px; }
+  /* A bar's length is the value's share of 100 % (of the most clients, for clients); for channel use, the part that is
+     interference is drawn over it from the left. The value is always written beside the bar too. */
+  .bar { display:grid; grid-template-columns:minmax(2.5rem, 1fr); gap:2px; }
+  .track { position:relative; height:10px; border-radius:5px; overflow:hidden; background:color-mix(in srgb, var(--muted) 25%, transparent); }
+  .fill { position:absolute; left:0; top:0; bottom:0; background:var(--blue); }
+  .fill.interf { background:var(--orange); }
+  .value { font-variant-numeric:tabular-nums; }
+  .extra { display:block; color:var(--muted); font-size:12.5px; }
+  .offline,.events { padding-left:1.2rem; }
+  .offline li,.events li { margin:.2rem 0; }
+  .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  @media (max-width:479px) { button { min-width:44px; min-height:44px; } }
+  @media (any-pointer: coarse) { button { min-width:44px; min-height:44px; } }
+  html[data-touch="1"] button { min-width:44px; min-height:44px; }
+  /* Five columns do not fit a narrow frame, so there each radio is a block of labelled lines, and the column headers a
+     row of sort buttons. The parts keep their table roles, which are stated in the markup. */
+  @media (max-width:559px) {
+    table,thead,tbody,tr,th,td { display:block; }
+    thead { position:sticky; top:0; z-index:1; border-bottom:1px solid var(--border); }
+    thead tr { display:flex; flex-wrap:wrap; gap:4px; padding:.35rem 0; }
+    th { position:static; width:auto !important; padding:0; border:0; }
+    /* Out of sight, as there is nothing to press, but still the header of its column for a screen reader. */
+    th.plain { position:absolute; width:1px !important; height:1px; overflow:hidden; clip-path:inset(50%); }
+    tbody tr { padding:.5rem 0; border-bottom:1px solid var(--border); }
+    td { display:grid; grid-template-columns:5.5em minmax(0, 1fr); gap:.5rem; padding:0; border:0; }
+    /* Drawn, not read out (the "/" gives an empty alternative): the column headers name the values. */
+    td::before { content:attr(data-label); content:attr(data-label) / ""; color:var(--muted); }
+    td:first-child { display:block; }
+    td:first-child::before { content:none; }
+    td.none { display:block; }
+    td.none::before { content:none; }
+  }
+</style>
+</head>
+<body>
+<main id="app" aria-busy="true">Waiting for the answer…</main>
+<div id="status" role="status"></div>
+<script>
+/* mcp-app bridge: spliced in at serve time (ViewResources) */
+(function () {
+  "use strict";
+  var META_KEY = "unifi-network/view";
+  /* No election (D2): two copies of this comparison are both right, so the page names no channel and locks nothing. */
+  var app = createApp({ name: "unifi-radios", version: "1" }, { metaKey: META_KEY, displayModes: ["inline", "fullscreen"] });
+  var root = document.getElementById("app"), status = document.getElementById("status");
+  /* The band codes the console uses, in the order the bands are drawn; any other code is drawn as it is, after them. */
+  var BANDS = [["ng", "2.4 GHz"], ["na", "5 GHz"], ["6e", "6 GHz"]];
+  var METRICS = [["use", "Channel use"], ["retries", "Retries"], ["clients", "Clients"]];
+  var model = null, last = null, context = {}, aps = [], rows = [], worst = [], offline = [], events = null, notes = [];
+  var total = 0, offlineTotal = 0, eventTotal = null;
+  var expanded = false, answered = false, waiting = null, navigation = 0, sending = false, cut = null;
+  var metric = "use", sortKey = null, sortDown = false;
+  /* Nodes that stay on the page from one redraw to the next: the radios' box keeps its scroll, the copy box its text
+     and selection. */
+  var box = null, room = null, copyBox = null;
+  /* CSV (D7), full screen only (D12): the radio rows as drawn, band by band, in the chosen order. exporting: a download
+     is waiting for the host's answer, late or not, so no other may start (the bridge holds the same lock). copied: the
+     text the copy box holds, and copying: the copy whose clipboard answer still counts (copy). */
+  var exporting = false, copied = null, copying = 0;
+  /* A sentence about the CSV or a question to Claude shows beside its control, not at the end of the page; #status stays
+     the one live region. */
+  var beside = statusBeside(status), unopened = fullViewRefusal(app, status);
+  function csvSay(text) { beside.say(text, 'button[data-key="export"]'); }
+
+  function element(tag, text, cls) {
+    var node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+  }
+  function text(tag, cls, content) { return element(tag, content, cls); }
+  function action(key, text, click, cls) {
+    var b = element("button", text, cls);
+    b.type = "button";
+    b.dataset.key = key;
+    b.addEventListener("click", function (e) { if (!b.hasAttribute("data-pending") && app.isUserEvent(e)) click(e, b); });
+    return b;
+  }
+  function pending(b, value) {
+    b.toggleAttribute("data-pending", value);
+    if (value) b.setAttribute("aria-disabled", "true");
+    else b.removeAttribute("aria-disabled");
+    return b;
+  }
+  /* D9: what may leave the page. A MAC and the site's UUID are sent only when they are exactly one, in one spelling.
+     Names, models, channels and the server's flags are drawn, and never sent. */
+  function mac(s) { return typeof s === "string" && s.length === 17 && /^[a-f0-9]{2}([:-][a-f0-9]{2}){5}$/i.test(s); }
+  function uuid(s) { return typeof s === "string" && s.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(s); }
+  function address(s) { return mac(s) ? s.toLowerCase().replace(/-/g, ":") : null; }
+  function whole(n) { return Number.isSafeInteger(n) && n >= 0 ? n : null; }
+  function number(n) { return typeof n === "number" && Number.isFinite(n) ? n : null; }
+  function words(s) { return typeof s === "string" ? s : ""; }
+  function item(o) { return o !== null && typeof o === "object"; }
+  function site() { var id = model && model.query && model.query.siteId; return uuid(id) && id === model.siteId ? id.toLowerCase() : null; }
+  function full() { return context.displayMode === "fullscreen"; }
+  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
+  function bandName(code) {
+    var known = BANDS.find(function (b) { return b[0] === code; });
+    return known ? known[1] : code || "Unknown band";
+  }
+  function stamp(iso) {
+    var d = new Date(iso), now = new Date();
+    if (!Number.isFinite(d.getTime())) return "Time unknown";
+    var options = { timeZone: context.timeZone, hour: "numeric", minute: "2-digit" };
+    function local(date, fields) {
+      try { return date.toLocaleString(context.locale, fields); } catch (e) { return date.toLocaleString(); }
+    }
+    if (local(now, { timeZone: context.timeZone, dateStyle:"short" }) !== local(d, { timeZone: context.timeZone, dateStyle:"short" })) {
+      options.month = "short"; options.day = "numeric"; options.year = "numeric";
+    }
+    return "As of " + local(d, options) + (now - d > 600000 ? " (older than 10 minutes)" : "");
+  }
+  function invalidate() { navigation++; sending = false; clearTimeout(waiting); status.textContent = ""; }
+  function strings(list) { return (Array.isArray(list) ? list : []).filter(function (s) { return typeof s === "string" && s; }); }
+  function show(m) {
+    invalidate();
+    model = m; expanded = false; metric = "use"; sortKey = null; sortDown = false;
+    closeCopy();
+    rows = [];
+    /* Each control is found again by its key after a redraw, or a new answer that reorders the radios: an AP by its
+       MAC (by its place when it has none), a radio by its band and channel too, a repeat counted. */
+    var seen = {};
+    function key(base) { seen[base] = (seen[base] || 0) + 1; return seen[base] > 1 ? base + "/" + seen[base] : base; }
+    aps = (Array.isArray(m.aps) ? m.aps : []).filter(item).map(function (a, i) {
+      var ap = { index: i, name: words(a.name) || "?", mac: words(a.mac), model: words(a.model), radios: [] };
+      ap.radios = (Array.isArray(a.radios) ? a.radios : []).filter(item).map(function (r) {
+        var row = { index: rows.length, ap: ap, band: words(r.radio), channel: whole(r.channel), width: whole(r.widthMhz), power: number(r.txPower),
+          clients: whole(r.clients), use: number(r.channelUsePct), interf: number(r.interferencePct), retries: number(r.retriesPct),
+          satisfaction: number(r.satisfaction), strong: whole(r.strongNeighbours), same: whole(r.sameChannel), flags: strings(r.flags) };
+        row.key = key("ap:" + (address(ap.mac) || "#" + i) + "/" + row.band + "/" + row.channel);
+        rows.push(row);
+        return row;
+      });
+      return ap;
+    });
+    worst = (Array.isArray(m.worst) ? m.worst : []).filter(item).map(function (w) {
+      return { name: words(w.apName) || "?", band: words(w.radio), channel: whole(w.channel), flags: strings(w.flags) };
+    });
+    offline = (Array.isArray(m.offline) ? m.offline : []).filter(item).map(function (d, i) {
+      return { index: i, key: key("offline:" + (address(d.mac) || "#" + i)), name: words(d.name) || "?", mac: words(d.mac), model: words(d.model), state: words(d.state) };
+    });
+    events = Array.isArray(m.events) ? m.events.filter(item).map(function (e) {
+      return { time: words(e.time), event: words(e.event), message: words(e.message) };
+    }) : null;
+    notes = strings(m.notes);
+    total = Math.max(whole(m.total) || 0, aps.length);
+    offlineTotal = Math.max(whole(m.offlineTotal) || 0, offline.length);
+    eventTotal = whole(m.eventTotal);
+    root.removeAttribute("aria-busy");
+    draw();
+  }
+  function blank(content) {
+    invalidate(); closeCopy(); model = last = null; root.removeAttribute("aria-busy");
+    root.textContent = content;
+  }
+  function data(result) { return result && result._meta && result._meta[META_KEY]; }
+  function answerText(result) {
+    var t = result && Array.isArray(result.content) && result.content.find(function (b) { return b.type === "text"; });
+    return t ? t.text : "The answer is in the text of this reply.";
+  }
+  function send(message, b) {
+    if (sending) return;
+    var from = navigation, near = besideKey(root, b.dataset.key);
+    sending = true; pending(b, true); beside.say(""); // what became of the last question
+    app.sendMessage(message).then(function () {
+      if (from === navigation) beside.say("Sent to Claude.", near);
+    }, function (e) {
+      if (from === navigation) beside.say(e.code === "timeout" ? "Claude didn't confirm the message; it may be waiting for you in the chat." : "Claude could not take the message.", near);
+    }).finally(function () { if (from === navigation) { sending = false; draw(); } });
+  }
+
+  /* What one redraw puts on the page, in order (draw places it). */
+  var out = [];
+  function add(node) { out.push(node); }
+  function countsLine() {
+    var parts = [plural(total, "access point") + " online", offlineTotal + " not online"];
+    if (aps.length < total) parts.push(aps.length + " in this view");
+    return parts.join(" · ");
+  }
+  /* How many radio events: the site's total where the console gave one, else as many as this view holds. */
+  function eventCount() {
+    var n = events.length;
+    return eventTotal === null ? plural(n, "recent event") : eventTotal > n ? n + " of " + eventTotal : String(n);
+  }
+  function where(w) { return w.name + " · " + bandName(w.band) + (w.channel === null ? "" : " · channel " + w.channel); }
+  /* The inline card. squeeze: how far it gives way to fit under the host's cap (draw), 0 when it need not. */
+  function summary(squeeze) {
+    add(element("p", countsLine(), "summary"));
+    if (worst.length) {
+      add(element("h2", "Worst radios"));
+      var list = element("ul", null, "worst"), kept = Math.max(0, worst.length - Math.max(0, squeeze - 3));
+      if (squeeze >= 1) list.dataset.lines = squeeze >= 2 ? "1" : "2";
+      worst.slice(0, kept).forEach(function (w) {
+        var li = element("li");
+        li.append(element("span", where(w), "where"), document.createTextNode(" — " + w.flags.join(", ")));
+        list.append(li);
+      });
+      if (kept < worst.length) list.append(element("li", "+" + (worst.length - kept) + " more", "more"));
+      add(list);
+    } else if (total > 0) add(element("p", "No radio is flagged.", "subtle"));
+    if (!rows.length && events && events.length) add(element("p", "Channel changes and radar, last 24 h: " + eventCount(), "subtle"));
+    if (notes.length) {
+      var note = element("p", notes[0], "note subtle");
+      if (squeeze >= 3) note.dataset.lines = "1";
+      add(note);
+    }
+  }
+  /* The last step of the ladder moves the actions above the summary, so they stay in sight whatever is cut below. */
+  function squeezeMost() { return worst.length + 4; }
+
+  /* The AP's name; where the host takes messages, a button that asks Claude for that AP's device diagnostics. */
+  function apNode(ap, key) {
+    if (!address(ap.mac) || !app.canMessage() || !site()) return text("span", "apname", ap.name);
+    var b = action(key, ap.name, function (e, b) {
+      send("Show device diagnostics for the device with MAC " + address(ap.mac) + " on site " + site() + ".", b);
+    }, "apname");
+    b.setAttribute("aria-label", "Ask Claude for the device diagnostics of " + ap.name);
+    return pending(b, sending);
+  }
+  function value(r, which) { return which === "use" ? r.use : which === "retries" ? r.retries : r.clients; }
+  /* A missing value sorts last either way, and equal values keep the answer's order. */
+  function compare(a, b) {
+    var x, y, d;
+    if (sortKey === "ap") { x = a.ap.name; y = b.ap.name; }
+    else if (sortKey === "channel") { x = a.channel; y = b.channel; }
+    else { x = value(a, metric); y = value(b, metric); }
+    if (x === null || y === null) return x !== null ? -1 : y !== null ? 1 : a.index - b.index;
+    d = typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) : x - y;
+    return (sortDown ? -d : d) || a.index - b.index;
+  }
+  /* The bands present, in the usual order, then any other band in the answer's order. */
+  function bands() {
+    var codes = BANDS.map(function (b) { return b[0]; }).filter(function (c) { return rows.some(function (r) { return r.band === c; }); });
+    rows.forEach(function (r) { if (codes.indexOf(r.band) < 0) codes.push(r.band); });
+    return codes;
+  }
+  function ordered(code) {
+    var list = rows.filter(function (r) { return r.band === code; });
+    return sortKey ? list.sort(compare) : list;
+  }
+  function percent(n) { return n === null ? "—" : n + "%"; }
+  function bar(r, most) {
+    var v = value(r, metric), cell = element("div", null, "bar"), track = element("div", null, "track");
+    track.setAttribute("aria-hidden", "true");
+    var share = v === null ? 0 : metric === "clients" ? (most > 0 ? 100 * v / most : 0) : Math.min(100, Math.max(0, v));
+    var fill = element("div", null, "fill");
+    fill.style.width = share + "%";
+    track.append(fill);
+    var label = metric === "clients" ? (v === null ? "—" : plural(v, "client")) : percent(v);
+    if (metric === "use" && r.interf !== null) {
+      var part = element("div", null, "fill interf");
+      part.style.width = Math.min(share, Math.max(0, r.interf)) + "%";
+      track.append(part);
+      label += " (" + r.interf + "% interference)";
+    }
+    cell.append(track, element("span", label, "value"));
+    return cell;
+  }
+  function extra(r) {
+    var parts = [];
+    if (r.satisfaction !== null) parts.push("Satisfaction " + r.satisfaction);
+    if (r.strong !== null) parts.push(plural(r.strong, "strong neighbour"));
+    if (r.power !== null) parts.push("Tx " + r.power + " dBm");
+    if (metric !== "clients" && r.clients !== null) parts.push(plural(r.clients, "client"));
+    return parts.join(" · ");
+  }
+  function cell(tr, label, nodes) {
+    var td = element("td");
+    td.setAttribute("role", "cell");
+    td.dataset.label = label;
+    nodes.forEach(function (n) { if (n) td.append(n); });
+    if (!td.textContent) td.className = "none";
+    tr.append(td);
+  }
+  function rowNode(r, most) {
+    var tr = element("tr");
+    tr.setAttribute("role", "row");
+    cell(tr, "AP", [apNode(r.ap, r.key), r.ap.model ? element("span", r.ap.model, "model") : null]);
+    cell(tr, "Channel", [document.createTextNode(r.channel === null ? "" : String(r.channel)),
+      r.same && r.channel !== null ? element("span", "shares channel " + r.channel + " with " + plural(r.same, "AP"), "shared") : null]);
+    cell(tr, "Width", [document.createTextNode(r.width === null ? "" : r.width + " MHz")]);
+    var more = extra(r);
+    cell(tr, METRICS.find(function (m) { return m[0] === metric; })[1], [bar(r, most), more ? element("span", more, "extra") : null]);
+    var flags = null;
+    if (r.flags.length) {
+      flags = element("ul", null, "flags");
+      r.flags.forEach(function (f) { flags.append(element("li", f, "flag")); });
+    }
+    cell(tr, "Flags", [flags]);
+    return tr;
+  }
+  function header(code, line, key, label, sortable) {
+    var th = element("th"), on = sortKey === key;
+    th.setAttribute("role", "columnheader");
+    th.setAttribute("scope", "col");
+    if (!sortable) { th.className = "plain"; th.textContent = label; line.append(th); return; }
+    th.setAttribute("aria-sort", on ? (sortDown ? "descending" : "ascending") : "none");
+    var b = action("sort:" + code + ":" + key, label, function () {
+      sortDown = on ? !sortDown : key === "metric";
+      sortKey = key;
+      draw();
+    }, "sort");
+    if (on) { var arrow = element("span", sortDown ? " ▼" : " ▲"); arrow.setAttribute("aria-hidden", "true"); b.append(arrow); }
+    th.append(b);
+    line.append(th);
+  }
+  function bandTable(code, most) {
+    var list = ordered(code), section = element("section");
+    var title = bandName(code), heading = element("h2", title + " (" + plural(list.length, "radio") + ")");
+    var grid = element("table"), head = element("thead"), line = element("tr"), rowsNode = element("tbody");
+    grid.setAttribute("role", "table");
+    grid.setAttribute("aria-label", title + " radios");
+    head.setAttribute("role", "rowgroup");
+    line.setAttribute("role", "row");
+    rowsNode.setAttribute("role", "rowgroup");
+    header(code, line, "ap", "AP", true);
+    header(code, line, "channel", "Channel", true);
+    header(code, line, "width", "Width", false);
+    header(code, line, "metric", METRICS.find(function (m) { return m[0] === metric; })[1], true);
+    header(code, line, "flags", "Flags", false);
+    head.append(line);
+    list.forEach(function (r) { rowsNode.append(rowNode(r, most)); });
+    grid.append(head, rowsNode);
+    section.append(heading, grid);
+    return section;
+  }
+
+  /* --- CSV (D7) ---------------------------------------------------------------------------------------------------- */
+
+  /* The radio rows as drawn, band by band in the chosen order, with every reading the server sent. Built here and
+     handed to the user only: never to the model. */
+  function csvText() {
+    var lines = [];
+    bands().forEach(function (code) {
+      ordered(code).forEach(function (r) {
+        lines.push([r.ap.name, r.ap.mac, bandName(r.band), r.channel, r.width, r.power, r.clients, r.use, r.interf, r.retries, r.satisfaction,
+          r.strong, r.same, r.flags.join(", ")]);
+      });
+    });
+    return csv(["AP", "AP MAC", "Band", "Channel", "Width (MHz)", "Tx power", "Clients", "Channel use %", "Interference %", "Retries %",
+      "Satisfaction", "Strong neighbours", "Same-channel APs", "Flags"], lines);
+  }
+  /* unifi-radios-<yyyyMMdd-HHmm>.csv, the time the server read the radios (builtAt, UTC): no name of anything in it. */
+  function fileName() {
+    var t = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)/.exec(typeof model.builtAt === "string" ? model.builtAt : "");
+    return "unifi-radios" + (t ? "-" + t[1] + t[2] + t[3] + "-" + t[4] + t[5] : "") + ".csv";
+  }
+  /* "Export CSV" where the host saves files, else "Copy CSV". */
+  function exportControl() {
+    return app.canDownload() ? pending(action("export", "Export CSV", download, "export"), exporting) : action("export", "Copy CSV", copy, "export");
+  }
+  /* One download at a time. A host that never answers keeps it locked (D7): its save dialog may still be open. */
+  function download() {
+    if (exporting) return;
+    var from = navigation;
+    function say(t) { if (from === navigation) csvSay(t); }
+    function done() { exporting = false; draw(); }
+    exporting = true;
+    csvSay("Waiting for the host to save the file…");
+    draw();
+    app.downloadFile(fileName(), csvText()).then(function (r) {
+      say(r.ok ? "Download started." : "The download didn't finish.");
+      done();
+    }, function (e) {
+      if (e.code === "timeout") {
+        say("The download couldn't be confirmed. If a save dialog is open, finish or close it.");
+        return e.released.then(done);
+      }
+      say(e.code === -32601 ? "This host can't save files here. Copy the CSV instead." : typeof e.code === "number" ? "The download didn't finish." : "The download didn't start.");
+      done();
+    });
+  }
+  /* Where the host saves no files: the CSV in a box, selected, and on the clipboard if the browser lets the page put it
+     there; else the user copies the selection. The clipboard may answer late (the browser may ask the user first), so
+     its answer counts only for the copy still current (copying): another copy, the box closing (the order changed, a new
+     answer, teardown) and a move between display modes each end the last one. Even then the page takes back no focus
+     and no selection the user has put elsewhere meanwhile, nor narrows the one in the box: the user is told to copy from the box. */
+  function copy() {
+    var t = csvText(), attempt = ++copying;
+    copied = t;
+    t = t.slice(1); // the box and the clipboard get it without the file's BOM, which in pasted text is a stray character
+    copyBox.value = t;
+    copyBox.hidden = false;
+    csvSay("");
+    function current() { return attempt === copying && copyBox.isConnected && !copyBox.hidden; }
+    function select() { copyBox.focus({ preventScroll:true }); copyBox.select(); }
+    /* Copied: the keyboard goes back to the control that was pressed, when the box still has it (held). */
+    function succeeded(held) {
+      if (held) root.querySelector('button[data-key="export"]').focus({ preventScroll:true });
+      csvSay("Copied to the clipboard.");
+    }
+    /* now: still inside the user's click, with the box just selected; some hosts' frames report no focus even then. */
+    function fallback(now) {
+      if (!current()) return;
+      if (!now && !untouched()) {
+        csvSay(copyHint(app.context(), false));
+        return;
+      }
+      select();
+      var done = false;
+      try { done = document.execCommand("copy"); } catch (e) { done = false; }
+      if (done) succeeded(true);
+      else csvSay(copyHint(app.context(), true));
+    }
+    select();
+    var clipboard = navigator.clipboard, writing;
+    if (!clipboard || typeof clipboard.writeText !== "function") return fallback(true);
+    try { writing = Promise.resolve(clipboard.writeText(t)); } catch (e) { writing = Promise.reject(e); }
+    writing.then(function () { if (current()) succeeded(untouched()); },
+      function () { fallback(false); });
+  }
+  /* Whether the page still has the keyboard, the box has it, and all the CSV in the box is still selected: else the user
+     moved on (to the host, to another control, or to a part of the text), and the page takes none of it back. */
+  function untouched() {
+    return document.hasFocus() && document.activeElement === copyBox &&
+      copyBox.selectionStart === 0 && copyBox.selectionEnd === copyBox.value.length;
+  }
+  function closeCopy() {
+    copying++;
+    copied = null;
+    if (!copyBox) return;
+    copyBox.hidden = true;
+    copyBox.value = "";
+  }
+  /* The host's cap on the card's height in the conversation (D12), null when it states none or the view is full screen.
+     The page's height, the safe area's padding included, is what the bridge reports, so that is what must fit. */
+  function cap() {
+    var most = context.containerDimensions && context.containerDimensions.maxHeight;
+    return !full() && Number.isFinite(most) && most > 0 ? most : null;
+  }
+  function tooTall() { var most = cap(); return most !== null && document.body.offsetHeight > most; }
+  /* An expanded card may pass the host's cap in the conversation, where the host cuts it off: say so above the radios. */
+  function fit() {
+    if (!cut) return;
+    cut.hidden = true;
+    cut.hidden = !(expanded && tooTall());
+  }
+  /* The nodes that stay, made once. */
+  function lasting() {
+    if (box) return;
+    box = element("div", null, "radiobox");
+    room = roomUnderHeaders(box);
+    copyBox = element("textarea", null, "copy");
+    copyBox.readOnly = true;
+    copyBox.rows = 6;
+    copyBox.spellcheck = false;
+    copyBox.hidden = true;
+    copyBox.setAttribute("aria-label", "The radios as CSV, to copy");
+  }
+  /* Puts nodes into parent in this order, removing the rest; a node already there is never taken off, so the nodes that
+     stay keep their state. Those that stay are always in this order, so none of them moves. */
+  function place(parent, nodes) {
+    Array.from(parent.childNodes).forEach(function (n) { if (nodes.indexOf(n) < 0) parent.removeChild(n); });
+    var at = parent.firstChild;
+    nodes.forEach(function (n) {
+      if (n === at) at = at.nextSibling;
+      else parent.insertBefore(n, at);
+    });
+  }
+  function details(actions) {
+    lasting();
+    cut = element("p", "The host may cut this card off below. Ask Claude about one access point to see it whole.", "cut subtle");
+    cut.hidden = true;
+    add(cut);
+    if (full()) actions.append(exportControl());
+    if (actions.childNodes.length) add(actions);
+    if (full()) add(copyBox);
+    notes.forEach(function (n) { add(element("p", n, "note subtle")); });
+    add(element("p", countsLine(), "subtle"));
+    if (rows.length) {
+      var controls = element("div", null, "controls");
+      controls.setAttribute("role", "group");
+      controls.setAttribute("aria-label", "Bars show");
+      controls.append(element("span", "Bars show", "subtle"));
+      METRICS.forEach(function (m) {
+        var b = action("metric:" + m[0], m[1], function () { metric = m[0]; draw(); });
+        b.setAttribute("aria-pressed", String(metric === m[0]));
+        controls.append(b);
+      });
+      add(controls);
+      if (metric === "use") add(element("p", "The orange part of a bar is the interference share of the channel's use.", "subtle"));
+    }
+    if (aps.some(function (a) { return address(a.mac); }) && !(app.canMessage() && site()))
+      add(element("p", "This host can't send a question from here; ask Claude about an access point by its MAC.", "subtle"));
+    else if (aps.some(function (a) { return address(a.mac); }))
+      add(element("p", "Select an access point to ask Claude for its device diagnostics.", "subtle"));
+    var most = Math.max.apply(null, [0].concat(rows.map(function (r) { return r.clients || 0; })));
+    var parts = bands().map(function (code) { return bandTable(code, most); });
+    if (!rows.length) parts.push(element("p", total > 0 ? "The access points online report no radios." : "No access point is online.", "subtle"));
+    if (offline.length || offlineTotal) {
+      parts.push(element("h2", "Not online (" + offlineTotal + ")"));
+      var list = element("ul", null, "offline");
+      offline.forEach(function (d) {
+        var li = element("li");
+        li.append(apNode(d, d.key), document.createTextNode(" (" + [d.model, d.state].filter(Boolean).join(", ") + ")"));
+        list.append(li);
+      });
+      if (offline.length < offlineTotal) list.append(element("li", "+" + (offlineTotal - offline.length) + " not in this view", "subtle"));
+      parts.push(list);
+    }
+    if (events) {
+      parts.push(element("h2", "Channel changes and radar, last 24 h (" + eventCount() + ")"));
+      if (!events.length) parts.push(element("p", "No events.", "subtle"));
+      else {
+        var log = element("ul", null, "events");
+        events.forEach(function (e) { log.append(element("li", [e.time, e.event, e.message].filter(Boolean).join(" · "))); });
+        parts.push(log);
+      }
+    }
+    place(box, parts);
+    add(box);
+  }
+  function toggle(actions) {
+    if (full() || (!rows.length && !offline.length && !(events && events.length))) return;
+    if (!expanded && app.canDisplay("fullscreen")) {
+      actions.append(action("toggle", "Open full view", function (event, b) {
+        var from = navigation;
+        status.textContent = ""; // what an earlier try said
+        pending(b, true);
+        app.requestDisplayMode("fullscreen", event).then(function (r) {
+          if (from === navigation && r.mode !== "fullscreen") unopened("The host kept this view where it is.");
+        }, function () { if (from === navigation) unopened("The host did not open the full view."); })
+          .finally(function () { if (from === navigation) { pending(b, false); if (!app.canDisplay("fullscreen")) draw(); } });
+      }));
+    } else {
+      actions.append(action("toggle", expanded ? "Show less" : "Show all", function () { expanded = !expanded; draw(); }));
+    }
+  }
+  /* Whether the sticky header can stand on the host's ground: only when that ground, as the browser resolves it for the
+     theme shown, is opaque (resolvedAlpha is the bridge's). Otherwise it is a band in the page's own colours. */
+  function band() {
+    var html = document.documentElement, own = false;
+    if (html.dataset.hostColours === "1") {
+      var probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--color-background-primary)";
+      html.appendChild(probe);
+      own = resolvedAlpha(getComputedStyle(probe).backgroundColor) < 1;
+      html.removeChild(probe);
+    }
+    if (own) html.dataset.band = "own";
+    else delete html.dataset.band;
+  }
+  /* Brings a radio's row (an AP's line, for one not online) into sight in whatever scrolls the radios, below the header
+     that stays over the rows, and only as far as needed. Done here, not by scrollIntoView, which would scroll the host's
+     page around the frame too. */
+  function reveal(node) {
+    var item = node.closest("tr") || node.closest("li") || node, table = item.closest("table");
+    var head = table ? table.querySelector("thead").getBoundingClientRect().height : 0;
+    /* The body scrolls in its own box only when the root does not let it: while html's overflow is visible the browser
+       gives the body's overflow to the viewport, so the document is what scrolls (full screen under a stated cap). */
+    function scrolls(n) {
+      if (n === document.body && getComputedStyle(document.documentElement).overflowY === "visible") return false;
+      return n.scrollHeight > n.clientHeight + 1 && getComputedStyle(n).overflowY === "auto";
+    }
+    var scroller = scrolls(box) ? box : scrolls(document.body) ? document.body : document.scrollingElement || document.documentElement;
+    var top = 0, bottom = document.documentElement.clientHeight;
+    if (scroller === box || scroller === document.body) {
+      var s = scroller.getBoundingClientRect();
+      top = s.top + scroller.clientTop; bottom = top + scroller.clientHeight;
+    }
+    top += head;
+    var r = item.getBoundingClientRect();
+    var by = r.bottom > bottom ? Math.min(r.bottom - bottom, r.top - top) : r.top < top ? r.top - top : 0;
+    if (by) scroller.scrollTop += by;
+  }
+  /* One drawing of the answer, the inline card squeezed as far as squeeze says (summary). Returns whether it drew the
+     radios in detail. */
+  function compose(squeeze) {
+    cut = null;
+    out = [];
+    var head = element("header");
+    head.append(heading("Wi-Fi radios"), element("span", stamp(model.builtAt), "stamp"));
+    add(head);
+    var actions = element("div", null, "actions");
+    var detailed = false;
+    if (model.view === "message") add(element("p", words(model.message) || "The answer is in the text of this reply.", "summary"));
+    else {
+      toggle(actions);
+      if (full() || expanded) { details(actions); detailed = true; }
+      else {
+        var first = squeeze >= squeezeMost();
+        if (first && actions.childNodes.length) add(actions);
+        summary(squeeze);
+        if (!first && actions.childNodes.length) add(actions);
+      }
+    }
+    place(root, out);
+    out = [];
+    return detailed;
+  }
+  /* Draws the answer again. Inline under a cap, the card is drawn, measured, and drawn again a step tighter while it is
+     too tall and a step is left (D12), so that its action stays in sight. A redraw of the same answer keeps the scroll
+     of the radios' box. Focus stays on the control that had it, found again by its key; when a new answer still has
+     the radio whose AP had focus, the box keeps its scroll and brings that radio into sight, else it starts at the top. */
+  var drawnWidth = null;
+  function draw() {
+    if (!model) return;
+    band();
+    var active = document.activeElement, focused = root.contains(active) && active.dataset ? active.dataset.key : null;
+    var same = last === model, held = box && box.isConnected ? box.scrollTop : 0;
+    last = model;
+    var squeeze = 0, detailed = compose(squeeze);
+    if (!detailed && model.view !== "message") while (squeeze < squeezeMost() && tooTall()) compose(++squeeze);
+    drawnWidth = window.innerWidth;
+    if (copied !== null && csvText() !== copied) closeCopy(); // the box would no longer hold what the radios show
+    if (full() && focused === "toggle") focused = "title"; // "Open full view" is gone there
+    var next = focused ? Array.from(root.querySelectorAll("button, h1")).find(function (n) { return n.dataset.key === focused; }) : null;
+    var row = detailed && !same && !!next && box.contains(next) && !next.closest("thead"); // an AP, not a sort button
+    if (detailed) { room(); box.scrollTop = same || row ? held : 0; }
+    fit();
+    if (next && next !== document.activeElement) next.focus({ preventScroll:true });
+    if (row) reveal(next);
+  }
+  /* A narrower or wider frame wraps the inline card anew, so under a cap it is fitted again. Only a change of width: the
+     host sets the frame's height to each height the page reports, and that echo must not draw it again. */
+  window.addEventListener("resize", function () {
+    if (model && !full() && !expanded && cap() !== null && window.innerWidth !== drawnWidth) draw();
+  });
+  /* The system's theme can change a light-dark() host ground with no context from the host; the bridge restyles first. */
+  var scheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)");
+  if (scheme && scheme.addEventListener) scheme.addEventListener("change", band);
+  app.onContext(function (next) {
+    var changedMode = context.displayMode !== next.displayMode;
+    context = next;
+    if (changedMode) { expanded = false; copying++; } // a copy still waiting on the clipboard was asked in the other mode
+    draw();
+  });
+  app.onInput(function () {
+    if (answered) return;
+    blank(""); root.setAttribute("aria-busy", "true");
+    root.append(element("span", "Waiting for the answer…", "sr-only"));
+    for (var i = 0; i < 4; i++) root.append(element("div", null, "skeleton"));
+    waiting = setTimeout(function () { status.textContent = "Still waiting for the answer."; }, 60000);
+  });
+  app.onResult(function (r) {
+    answered = true;
+    var m = data(r);
+    if (m && (m.view === "message" || (m.view === "radios" && Array.isArray(m.aps)))) show(m);
+    else blank(answerText(r));
+  });
+  app.onCancelled(function (c) { answered = true; blank("The call was cancelled." + (c.reason ? " " + c.reason : "")); });
+  app.onFailed(function () { blank("This view couldn't connect to Claude. The answer is in the text of this reply."); });
+  app.onTeardown(function () { blank(""); });
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 namespace UnifiMcp.Tests;
 
-public class FaqTests
+public partial class FaqTests
 {
     private const string Gateway = "aaaaaaaa-0000-0000-0000-000000000001";
     private const string Switch = "aaaaaaaa-0000-0000-0000-000000000002";
@@ -21,7 +21,7 @@ public class FaqTests
             $$"""{"id":"c2","name":"bulb","type":"WIRELESS","ipAddress":"10.20.0.9","macAddress":"aa:bb:cc:00:00:02","uplinkDeviceId":"{{Switch}}","access":{"type":"DEFAULT"} }""",
             """{"id":"c3","name":"laptop","type":"VPN","ipAddress":"172.16.0.5","access":{"type":"DEFAULT"} }"""));
         f.Route("GET", $"{Site}/devices", FakeUnifi.Page(
-            $$"""{"id":"{{Gateway}}","name":"UDM","model":"UDM-SE","state":"ONLINE","firmwareUpdatable":false,"ipAddress":"192.168.1.1","macAddress":"00:00:00:00:00:01","features":[],"interfaces":[],"supported":true}""",
+            $$"""{"id":"{{Gateway}}","name":"UDM","model":"UDM-SE","state":"ONLINE","firmwareUpdatable":false,"ipAddress":"192.168.1.1","macAddress":"00:00:00:00:00:01","features":["gateway"],"interfaces":[],"supported":true}""",
             $$"""{"id":"{{Switch}}","name":"Core Switch","model":"USW-24","state":"OFFLINE","firmwareUpdatable":true,"ipAddress":"192.168.1.2","macAddress":"00:00:00:00:00:02","features":[],"interfaces":[],"supported":true}"""));
         f.Route("GET", $"{Site}/devices/{Switch}", $$"""{"id":"{{Switch}}","name":"Core Switch","model":"USW-24","state":"OFFLINE","uplink":{"deviceId":"{{Gateway}}"},"interfaces":{"ports":[{"idx":1,"state":"UP","connector":"RJ45","maxSpeedMbps":1000,"speedMbps":1000}]} }""");
         f.Route("GET", $"{Site}/devices/{Gateway}", $$"""{"id":"{{Gateway}}","name":"UDM","model":"UDM-SE","state":"ONLINE","interfaces":{"ports":[]} }""");
@@ -108,7 +108,7 @@ public class FaqTests
         Assert.Contains("NOT honoured", text);
     }
 
-    private const string NasStation = """{"meta":{"rc":"ok"},"data":[{"mac":"aa:bb:cc:00:00:01","ip":"192.168.1.50","is_wired":true,"last_uplink_name":"Core Switch","sw_port":7,"wired_rate_mbps":1000,"use_fixedip":true,"fixed_ip":"192.168.1.60"}]}""";
+    private const string NasStation = """{"meta":{"rc":"ok"},"data":[{"mac":"aa:bb:cc:00:00:01","ip":"192.168.1.50","is_wired":true,"last_uplink_name":"Core Switch","sw_mac":"00:00:00:00:00:02","sw_port":7,"wired_rate_mbps":1000,"use_fixedip":true,"fixed_ip":"192.168.1.60"}]}""";
 
     [Fact]
     public async Task Client_path_names_the_switch_port_when_the_console_reports_it()

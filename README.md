@@ -13,8 +13,10 @@ on your network next to one UniFi Network console, and it only reads unless you 
   A step that fails is named in the answer, and an answer cut short says so and how to narrow the question
   ([What you can ask](#what-you-can-ask)).
 - **Read-only by default.** With writes on, each change is shown to you whole on a form you accept or decline, and the
-  model cannot approve it for you. A client that cannot show the form is refused writes unless you allow the
-  [confirm fallback](#writes).
+  model cannot approve it for you. If the client does not show the form, you approve the change on
+  [your approvals page](#when-no-form-appears) if you signed the client in, and otherwise it is refused writes. The one
+  exception is yours to turn on: with the [confirm fallback](#writes), a client that says it has no form lets the model
+  approve its own writes.
 - **Credentials stay out of the chat.** Wi-Fi passphrases, per-network keys and hotspot voucher codes the console sends
   back become `[redacted]` before Claude sees them, unless you choose to show voucher codes. The API key is never
   logged or returned ([Safety](#safety)).
@@ -79,17 +81,44 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   `list_port_forwards`. They also give `client_path_faq` the switch port and `dhcp_reservation_faq` the fixed IP.
 - `device_diagnostics_faq` also carries an interactive view for hosts that render MCP Apps, such as Claude's apps:
   a tile per device, and for one device a switch faceplate with each port's link, errors and what is connected to it.
+  Ask about one port on a device to open the view on that port and get its details in the text. Large device lists show
+  how many fit and how to narrow the request. Opening a device keeps the site the answer came from.
   Other hosts, Claude Code among them, get the same answer as text. The view makes no writes and loads nothing from
-  the network.
+  the network. Where the host offers it, the view also opens full screen, with a port's details beside the faceplate;
+  and Claude can open it from its Artifacts page, without a question first, where the owner's plan and organisation
+  allow entry points.
+- `client_path_faq` shows the path to the gateway and opens port details in full screen. Other hosts get the same
+  answer as text, with "In port" and "Link to next" columns and a line identifying the weakest measured link.
+- `who_is_on_network_faq` shows a short summary in the conversation (how many clients, those in no network, and the
+  busiest networks), and in full screen a table of every client that sorts by any column and filters by network or by
+  text in any column, without asking the console again. A client with a MAC can be sent to
+  Claude to trace its path or diagnose it. Large networks show how many clients the view holds and how to narrow the
+  request; the text lists them all. Other hosts get the same answer as text.
+- In full screen, export clients, loaded log events, radios or device ports with **Export CSV** or **Copy CSV**.
+  The file name gives the UTC time the data was read. Numbers stay numeric. Formula-like text gets a protective
+  apostrophe that can show in the cell. Excel can reformat date-like or number-like text. If your list separator
+  is a semicolon, import the file with **Data > From Text/CSV** and choose comma as the delimiter. Choose Text
+  for columns such as identifiers to preserve leading zeros. The export stays between the view and your device.
+- `wifi_health_faq` shows how many access points are online and offline inline, plus up to three of the worst-flagged
+  radios. In full screen it compares every radio band by band: channel, width, and a bar for channel use (with
+  interference), retries or clients. It also shows the server's flags, which APs share a channel, the offline APs,
+  and recent radio events. The radios sort by AP, channel or the chosen reading, and export as CSV. An AP with a MAC
+  can ask Claude for its device diagnostics. The text answer is unchanged, apart from a one-line note when the view
+  leaves access points out or cuts names, and other hosts get it as before.
+- `system_log` shows recent high-severity events and category counts inline. Open the full view to filter by
+  category, event or severity, load older events, or find text in the events already loaded. Each page keeps the
+  original site and time window. In the text answer, the next-page instructions give the same `until` value
+  (Unix milliseconds) for the next call.
 - 4 guide tools: `getting_started`, `unifi_status`, `search_operations`, `describe_operation`.
 
 ## Safety
 
 - Read-only by default. Write tools exist only when `UNIFI_ALLOW_WRITES` is exactly `true`; each is marked destructive and
   asks you to approve it. A client that can show a confirmation form (MCP form elicitation, as Claude Code and Codex
-  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. A change too big to show
-  whole is refused. Any other client is refused every write, unless you turn on the confirm fallback (see
-  [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
+  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. If it says it
+  can but shows nothing, as some hosted Claude Code sessions do, you approve on the server's [approvals page](#when-no-form-appears). A change too big to show
+  whole is refused. A client without the form and without that page is refused every write, unless you turn on the confirm
+  fallback (see [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
 - TLS to the console is pinned to a SHA-256 fingerprint of its certificate or public key, or, with `UNIFI_CERT_TRUST=ca`,
   checked against a trusted CA. There is no default pin and no way to turn verification off.
 - The API key comes from the `UNIFI_API_KEY` environment variable, falling back to `/config/unifi-api-key` only when the
@@ -747,8 +776,8 @@ there. The two tokens and the tailnet logins end as soon as the server restarts 
 and how it ended. A call to the Integration API also logs its method and path (the path names the site) and, for a write,
 how it was approved; arguments are never logged. Writes are logged by default. Reads are logged at Debug only; to keep
 them too, set `Logging__LogLevel__UnifiMcp.Audit=Debug` in `.env`. The audit cannot tell apart two people who share a
-token, a Tailscale login or the sign-in code, and a write approval comes from whoever made the call, in their own client,
-so it does not protect one caller from another.
+token, a Tailscale login or the sign-in code. A write approval comes from whoever made the call, in their own client or
+on the approvals page of the same sign-in, so it does not protect one caller from another.
 
 **Groups that don't trust each other** each need a separate instance: its own folder, `.env`, `./data`,
 `UNIFI_MCP_DATA_KEY`, tokens and public hostname, and its own console key. A key can do what the console lets it do, and
@@ -910,13 +939,37 @@ The form needs a client that declares form elicitation. On MCP revision 2026-07-
 answer. A client that starts with the initialize handshake (Codex, on 2025-06-18) gets a session, and the form arrives
 on it while the call waits; if that call's connection is gone by the time you answer, nothing is sent, and the model
 must call the tool again. Sessions end after 30 idle minutes and when the server restarts; the client gets 404 and
-must start a new one, which Codex is still to be checked doing on its own ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation is
-refused every write. If yours cannot show the form and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
+must start a new one, which Codex is still to be checked doing on its own ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)). A client without form elicitation
+uses the [approvals page](#when-no-form-appears) if you signed it in to the connector, and is refused every write otherwise.
+If yours has neither and you still want writes there, set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`. Then such a
 client's write is sent when the model calls the tool with `confirm` set to the tool's own name. It can do that on the first
 call; a call without it returns a preview and sends nothing. Know what that means: the model sets `confirm` itself, so on
 that client the model approves its own writes. Nothing checks that you saw a preview or said yes, and the consent page
 says so when the fallback is on. Turn it on only if you trust the model, and what it reads, with your network.
-Clients that can show the form still get it, and ignore `confirm`.
+Clients that say they can show the form still get it, and ignore `confirm`, so the fallback does not help a client that
+says so and then shows nothing. With the fallback on, a client without the form uses `confirm`, not the approvals page.
+
+### When no form appears
+
+Some clients say they can show the form and then don't. Claude Code can do this when another app or a cloud session runs
+it: the form comes back cancelled at once, or the call ends with no answer. The server cannot tell that from a real cancel,
+so nothing is sent.
+
+If you connected the client by signing in (guides 2 and 3), approve the change on the server itself:
+
+1. Open `https://<your public address>/approvals` and sign in, as for `/connections`. Claude gives you the link.
+2. Read the change. The page shows all of it, as the form does. Decline anything you did not ask for.
+3. Click **Approve this change**, then tell Claude you approved it. Claude calls the tool again with the same arguments, and
+   the change is sent once.
+
+A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
+a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
+have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page holds
+50 changes. When it is full, a new one is not listed. Make room (decline a change, or have Claude send an approved
+one), then ask Claude to call the tool again. The page forgets everything when the server restarts.
+
+A client that uses the tailnet, the LAN token or `MCP_ACCESS_TOKEN` has no approvals page. Use a client that shows the form,
+or make the change in the UniFi console.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example
 `UNIFI_WRITE_TOOLS=create_dns_policy,update_dns_policy,delete_dns_policy`. Only those are listed; the others do not exist
@@ -1044,7 +1097,8 @@ API key. Claude reaches the server only the way you set up: locally, through you
 over your LAN with a token.
 
 **Can Claude change my network?** Only if you set `UNIFI_ALLOW_WRITES=true`. Even then each change asks you first, on a
-confirmation form where you see the whole change and click Accept or Decline yourself. A client that cannot show the form
+confirmation form where you see the whole change and click Accept or Decline yourself. If your client shows no form, you
+approve on the server's [approvals page](#when-no-form-appears) instead. A client with neither
 cannot write at all, unless you also set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; then Claude approves its own writes there
 with `confirm`, as [Writes](#writes) explains.
 
@@ -1247,8 +1301,19 @@ After a release that changes either script, install it again (step 3's first two
 
 `dotnet test unifi-mcp.slnx`. Tests run against a fake UniFi handler; nothing here talks to a real console.
 For a local run: `MCP_LISTEN=http://127.0.0.1:5199 MCP_ALLOW_LOOPBACK_TCP=true MCP_ALLOWED_LOGINS=you@example.com dotnet run --project src/UnifiMcp`.
-To exercise the device diagnostics view without a host, open `tests/view-host/index.html` (served by any static file
-server from the repository root): it plays the host's side with sample answers.
+To exercise a view without a host, serve the repository root with a static file server and open
+`tests/view-host/index.html?view=system-log` for the log. Other `view` values are `clients`, `client-path`, `radios`
+and `device-diagnostics` (the default). The page plays the host's side with sample answers and splices the shared bridge
+(`src/UnifiMcp/Views/mcp-app-bridge.js`) into the view exactly as the server does. The host declares no capability
+until you tick it, as a strict host would, and answers `-32601` to what it does not offer. `?selftest=1` runs the scripted
+checks in both themes and prints a pass/fail table; keep its tab in the foreground, since one check waits out a real
+10 s lock. The page can also send a host's colours and a safe area, withdraw them, and load the view at 320 px as a
+host on a phone would, saying the user touches the screen. It plays a host's display modes as well: full screen (as
+large as the window, or a 400 px side panel), a host that refuses the mode or never answers, a cap of 600 px on the
+inline height, and a view that starts full screen as an entry point does. With downloadFile ticked it takes the CSV
+exports (the file is in its log), and can answer that a download didn't finish, never answer one, or answer `-32601`
+though it declared downloads. For the log, use `?view=system-log&selftest=1&input=real` to run the checks
+that need a real click or key press, from a person or a browser driver.
 
 Pushing a `v*` tag runs `.github/workflows/image.yml`: tests, then a multi-arch (amd64, arm64) image pushed to
 `ghcr.io/<owner>/unifi-mcp` as the version, `<major>.<minor>` and `latest`. Bump `<Version>` in `src/UnifiMcp/UnifiMcp.csproj`

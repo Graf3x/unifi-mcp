@@ -5,14 +5,17 @@ namespace UnifiMcp;
 // through. Serialised for the view with camelCase names and without nulls, by Answer.
 
 /// <summary>One answer for the view. <c>View</c> is <c>devices</c>, <c>device</c> or <c>message</c>.</summary>
-internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, IReadOnlyList<DeviceTile>? Devices = null,
-    DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null);
+internal sealed record DiagnosticsView(string View, string? SiteId, string BuiltAt, long Seq, DiagnosticsQuery Query, IReadOnlyList<DeviceTile>? Devices = null,
+    DeviceDetail? Device = null, string? Message = null, IReadOnlyList<Candidate>? Candidates = null,
+    int? Total = null, string? Note = null, int? Port = null, string? PortSpeedLabel = null);
 
 /// <summary><c>Online</c> as on <see cref="DeviceDetail"/>. <c>UpdateTo</c> is the version an update brings, <see cref="DeviceReading.UnknownVersion"/> when the console does not say, null without one.</summary>
 internal sealed record DeviceTile(string Name, string Mac, string Model, string Type, string State, bool Online, long? UptimeSeconds, double? CpuPct,
     double? MemoryPct, double? TemperatureC, string Firmware, string? UpdateTo, IReadOnlyList<string> Issues);
 
 internal sealed record Candidate(string Name, string Ip, string Mac);
+
+internal sealed record DiagnosticsQuery(string? SiteId, string? Device, int? Port);
 
 /// <summary>
 /// <c>Online</c> is the console reporting the device as connected. <c>TemperatureC</c> is the hottest of <c>Sensors</c>, else the device's one general reading. <c>UpdateTo</c> as on
@@ -31,9 +34,16 @@ internal sealed record Sensor(string Name, double? C);
 
 internal sealed record StorageUse(string Name, double? UsedPct);
 
-/// <summary><c>Radio</c> is the console's band code: <c>ng</c>, <c>na</c>, <c>6e</c>.</summary>
+/// <summary>
+/// <c>Radio</c> is the console's band code: <c>ng</c>, <c>na</c>, <c>6e</c>. The last four are the radios view's
+/// (<see cref="RadiosReading"/>) and absent on the device view: <c>Satisfaction</c> is null when the console has none,
+/// <c>StrongNeighbours</c> when the neighbouring networks could not be read, <c>Flags</c> are
+/// <see cref="DeviceReading.RadioFlags"/>, and <c>SameChannel</c> counts the other online APs with a radio on the same
+/// band and channel (null for a radio with no channel).
+/// </summary>
 internal sealed record RadioFacts(string Radio, long? Channel, long? WidthMhz, double? TxPower, long? Clients, double? ChannelUsePct,
-    double? InterferencePct, double? RetriesPct);
+    double? InterferencePct, double? RetriesPct, double? Satisfaction = null, int? StrongNeighbours = null, IReadOnlyList<string>? Flags = null,
+    int? SameChannel = null);
 
 /// <summary>
 /// <c>State</c> is <c>up</c>, <c>down</c> or <c>disabled</c>. <c>Look</c> is how the view draws it: <c>fault</c>, <c>slow</c>,

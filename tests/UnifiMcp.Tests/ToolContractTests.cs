@@ -54,6 +54,37 @@ public class ToolContractTests
         Assert.True(problems.Count == 0, string.Join("\n", problems));
     }
 
+    // A tool marked as a global entry point (_meta["openai/ui"].entrypoints) opens from Claude's Artifacts page with no
+    // request from the user, so with no arguments: nothing in its schema is required. Claude shows its title beside the
+    // connector's name (60 characters or fewer, without Claude's name or Anthropic's), and a name with two underscores
+    // or two dots in a row, or a dot next to an underscore, is listed but cannot be opened. Claude lists the app only
+    // for a tool that names its view and that the model may call. The mark is read as JSON (an array with the entry
+    // { "type": "global" }), not as the serializer's text, and no tool carries the key in any other shape.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Entry_point_tools_open_with_no_arguments(bool writes)
+    {
+        await using var h = await Harness.StartAsync(writes: writes);
+        var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
+        var global = System.Text.Json.Nodes.JsonNode.Parse("""{ "type": "global" }""");
+        var entries = tools.Where(t => t.Meta?["openai/ui"]?["entrypoints"] is System.Text.Json.Nodes.JsonArray points
+            && points.Count > 0 && points.All(p => System.Text.Json.Nodes.JsonNode.DeepEquals(p, global))).ToList();
+        Assert.NotEmpty(entries);
+        Assert.Equal(entries.Select(t => t.Name), tools.Where(t => t.Meta?["openai/ui"] is not null).Select(t => t.Name));
+        foreach (var t in entries)
+        {
+            Assert.False(t.InputSchema.TryGetProperty("required", out var required) && required.GetArrayLength() > 0, $"{t.Name} requires an argument");
+            Assert.False(string.IsNullOrWhiteSpace(t.Title), $"{t.Name} has no title");
+            Assert.True(t.Title!.Length <= 60, $"{t.Name}: title over 60 characters");
+            Assert.DoesNotMatch("(?i)claude|anthropic", t.Title);
+            foreach (var run in new[] { "__", "..", "._", "_." }) Assert.DoesNotContain(run, t.Name);
+            Assert.StartsWith("ui://", t.Meta!["ui"]?["resourceUri"]?.GetValue<string>());
+            Assert.True(t.Meta["ui"]!["visibility"] is not System.Text.Json.Nodes.JsonArray visibility || visibility.Any(v => v?.GetValue<string>() == "model"),
+                $"{t.Name} is hidden from the model");
+        }
+    }
+
     [Fact]
     public async Task Tool_names_are_unique_and_listed_in_a_stable_order()
     {

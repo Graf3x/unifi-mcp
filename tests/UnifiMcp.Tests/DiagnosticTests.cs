@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
@@ -10,7 +11,7 @@ namespace UnifiMcp.Tests;
 /// Fixtures follow the shapes a Network 11.0 console returns, with made-up values; secret-looking fields are seeded so
 /// the tests can prove they never reach a tool's answer.
 /// </summary>
-public class DiagnosticTests
+public partial class DiagnosticTests
 {
     private const string Classic = "/proxy/network/api/s/default";
     private const string V2 = "/proxy/network/v2/api/site/default";
@@ -476,7 +477,8 @@ public class DiagnosticTests
 
     private static async Task<JsonElement> ViewAsync(Harness h, Dictionary<string, object?>? args = null, bool isError = false)
     {
-        var r = await h.CallRawAsync("device_diagnostics_faq", args);
+        var (r, wire) = await h.CallOnWireAsync("device_diagnostics_faq", args);
+        Assert.InRange(wire.Length, 1, Answer.ResultBudget); // the whole JSON-RPC response, as the client receives it
         Assert.Equal(isError, r.IsError == true);
         Assert.Null(r.StructuredContent);
         var raw = r.Meta!["unifi-network/view"]!.ToJsonString();
@@ -485,12 +487,73 @@ public class DiagnosticTests
     }
 
     [Fact]
+    public async Task Device_view_carries_an_election_key()
+    {
+        var (h, _) = await StartWithClockAsync();
+        await using var lifetime = h;
+        var a = await ViewAsync(h);
+        var b = await ViewAsync(h);
+        Assert.Matches(@"\.\d{3}Z$", a.GetProperty("builtAt").GetString());
+        Assert.Equal(a.GetProperty("builtAt").GetString(), b.GetProperty("builtAt").GetString());
+        Assert.True(a.GetProperty("seq").GetInt64() > 0);
+        Assert.True(a.GetProperty("seq").GetInt64() < b.GetProperty("seq").GetInt64());
+    }
+
+    [Fact]
+    public Task Device_view_stamp_is_taken_when_the_call_starts() => CheckStartStampAsync(fatal: false);
+
+    [Fact]
+    public Task Device_view_message_on_a_fatal_error_carries_the_same_stamp_shape() => CheckStartStampAsync(fatal: true);
+
+    private static async Task CheckStartStampAsync(bool fatal)
+    {
+        var (h, time) = await StartWithClockAsync();
+        await using var lifetime = h;
+        if (fatal) h.Unifi.Route("GET", $"{Classic}/stat/device", "{}", status: 500);
+        h.Unifi.Hold = request =>
+        {
+            if (request.Path == $"{Classic}/stat/device") time.Advance(TimeSpan.FromSeconds(5));
+            return null;
+        };
+        var view = await ViewAsync(h, isError: fatal);
+        Assert.Equal(fatal ? "message" : "devices", view.GetProperty("view").GetString());
+        Assert.Equal("2025-03-01T12:00:00.000Z", view.GetProperty("builtAt").GetString());
+        Assert.True(view.GetProperty("seq").GetInt64() > 0);
+    }
+
+    [Fact]
+    public async Task Device_view_stamps_order_by_start_not_by_finish()
+    {
+        var (h, time) = await StartWithClockAsync();
+        await using var lifetime = h;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Internal reads are serialised. Hold the official device list used to look up the switch's port capabilities.
+        h.Unifi.Hold = r => r.Path.StartsWith($"/v1/sites/{Harness.SiteId}/devices?", StringComparison.Ordinal) && entered.TrySetResult()
+            ? release.Task : null;
+        var slow = ViewAsync(h, new() { ["device"] = "core" });
+        JsonElement b;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            b = await ViewAsync(h, new() { ["device"] = "core" }).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.False(slow.IsCompleted);
+        }
+        finally { release.TrySetResult(); }
+        var a = await slow;
+        Assert.Equal("2025-03-01T12:00:00.000Z", a.GetProperty("builtAt").GetString());
+        Assert.Equal("2025-03-01T12:00:00.001Z", b.GetProperty("builtAt").GetString());
+        Assert.True(a.GetProperty("seq").GetInt64() < b.GetProperty("seq").GetInt64());
+    }
+
+    [Fact]
     public async Task Device_view_without_a_device_lists_tiles_offline_first()
     {
         await using var h = await StartAsync();
         var v = await ViewAsync(h);
         Assert.Equal("devices", v.GetProperty("view").GetString());
-        Assert.False(v.TryGetProperty("siteId", out _));
+        Assert.Equal(Harness.SiteId, v.GetProperty("siteId").GetString());
         Assert.True(DateTimeOffset.TryParse(v.GetProperty("builtAt").GetString(), out _));
         var tiles = v.GetProperty("devices").EnumerateArray().ToList();
         Assert.Equal(["Garage AP", "Core Switch", "Gateway", "Hall AP"], tiles.Select(t => t.GetProperty("name").GetString()));
@@ -510,10 +573,246 @@ public class DiagnosticTests
     }
 
     [Fact]
-    public async Task Device_view_keeps_the_site_argument_as_given()
+    public async Task Device_tiles_resolve_a_site_name_to_the_same_election_subject()
     {
         await using var h = await StartAsync();
-        Assert.Equal("Default", (await ViewAsync(h, new() { ["siteId"] = "Default" })).GetProperty("siteId").GetString());
+        Assert.Equal(Harness.SiteId, (await ViewAsync(h, new() { ["siteId"] = "Default" })).GetProperty("siteId").GetString());
+    }
+
+    [Theory]
+    [InlineData("core", "device")]
+    [InlineData("toaster", "message")]
+    public async Task Device_view_carries_the_resolved_site_id(string device, string screen)
+    {
+        await using var h = await StartAsync();
+        var view = await ViewAsync(h, new() { ["siteId"] = "Default", ["device"] = device });
+        Assert.Equal(screen, view.GetProperty("view").GetString());
+        Assert.Equal(Harness.SiteId, view.GetProperty("siteId").GetString());
+    }
+
+    [Fact]
+    public async Task Device_tiles_over_the_cap_carry_the_total()
+    {
+        await using var h = await StartAsync();
+        var devices = Enumerable.Range(0, 400).Select(i => JsonSerializer.Serialize(new
+        {
+            name = $"Switch {i:D3} " + new string('<', 64), model = "US24", type = "usw", state = 1,
+            mac = $"aa:00:00:00:{i / 256:x2}:{i % 256:x2}",
+        })).ToArray();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(devices));
+        foreach (var candidates in new[] { false, true })
+        {
+            var r = await h.CallRawAsync("device_diagnostics_faq", candidates ? new() { ["device"] = "Switch" } : null);
+            Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, 120_000);
+            var v = ViewOf(r);
+            Assert.Equal(candidates ? "message" : "devices", v.GetProperty("view").GetString());
+            Assert.Equal(400, v.GetProperty("total").GetInt32());
+            var rows = v.GetProperty(candidates ? "candidates" : "devices");
+            if (candidates) Assert.Equal(20, rows.GetArrayLength());
+            else Assert.InRange(rows.GetArrayLength(), 10, 149); // escaped names require a rebuild below the starting 150
+            Assert.All(rows.EnumerateArray(), row => Assert.EndsWith("…", Assert.IsType<string>(row.GetProperty("name").GetString())));
+            Assert.Equal(64, rows[0].GetProperty("name").GetString()!.Length);
+            var note = v.GetProperty("note").GetString();
+            Assert.Contains($"This view has {rows.GetArrayLength()} of", note);
+            var text = ((TextContentBlock)r.Content[0]).Text;
+            Assert.Contains($"view has {rows.GetArrayLength()} of", text);
+            Assert.DoesNotContain("Partial answer", text);
+            Assert.Contains("Switch 000 " + new string('<', 64), text);
+        }
+    }
+
+    [Fact]
+    public async Task A_list_smaller_than_the_starting_cap_can_still_shrink_to_fit()
+    {
+        await using var h = await StartAsync();
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(Enumerable.Range(0, 60).Select(i => JsonSerializer.Serialize(new
+        {
+            name = $"Switch {i}", model = new string('x', 1800), state = 1,
+        })).ToArray()));
+        var view = await ViewAsync(h);
+        Assert.Equal("devices", view.GetProperty("view").GetString());
+        Assert.Equal(60, view.GetProperty("total").GetInt32());
+        Assert.InRange(view.GetProperty("devices").GetArrayLength(), 10, 59);
+    }
+
+    [Theory]
+    [InlineData("core", 2)]
+    [InlineData("core", 300)]
+    [InlineData("toaster", null)]
+    [InlineData(null, 7)]
+    public async Task Device_view_query_echoes_the_call(string? device, int? port)
+    {
+        await using var h = await StartAsync();
+        var args = new Dictionary<string, object?> { ["siteId"] = "Default" };
+        if (device != null) args["device"] = device;
+        if (port != null) args["port"] = port;
+        var query = (await ViewAsync(h, args)).GetProperty("query");
+        args["siteId"] = Harness.SiteId;
+        if (device is null) args.Remove("port");
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(args), query));
+    }
+
+    [Fact]
+    public async Task Device_diagnostics_with_a_port_opens_on_it()
+    {
+        await using var h = await StartAsync();
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = "core", ["port"] = 2 });
+        Assert.Equal(2, ViewOf(r).GetProperty("port").GetInt32());
+        var text = ((TextContentBlock)r.Content[0]).Text;
+        var panel = text.Split("## Port 2")[1].Split("## Ports:")[0];
+        foreach (var fact in new[] { "NAS", "100 Mb", "half", "1532", "12", "14", "cable" })
+            Assert.Contains(fact, panel);
+    }
+
+    [Theory]
+    [InlineData("core", "Port 97 is not on Core Switch.")]
+    [InlineData(null, "ignored")]
+    [InlineData("toaster", "Port 97 was ignored")]
+    [InlineData("AP", "Port 97 will open")]
+    public async Task Device_diagnostics_explains_an_unavailable_port(string? device, string explanation)
+    {
+        await using var h = await StartAsync();
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = device, ["port"] = 97 });
+        Assert.False(ViewOf(r).TryGetProperty("port", out _));
+        Assert.Contains(explanation, ((TextContentBlock)r.Content[0]).Text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData(2.5)]
+    [InlineData(1e12)]
+    [InlineData(" 2")]
+    public async Task Invalid_port_arguments_explain_the_expected_integer(object port)
+    {
+        await using var h = await StartAsync();
+        var (text, error) = await h.CallAsync("device_diagnostics_faq", new() { ["device"] = "core", ["port"] = port });
+        Assert.True(error);
+        Assert.Contains("port must be a whole number", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("device")]
+    [InlineData("siteId")]
+    public async Task An_oversized_argument_returns_a_small_message_before_any_reads(string key)
+    {
+        await using var h = await StartAsync();
+        var before = h.Unifi.Requests.Count;
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { [key] = new string('界', 20_000) });
+        Assert.True(r.IsError);
+        var view = ViewOf(r);
+        Assert.Equal("message", view.GetProperty("view").GetString());
+        Assert.Contains(key, view.GetProperty("message").GetString());
+        Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ViewFloor);
+        Assert.Equal(before, h.Unifi.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_dense_switch_keeps_every_port_and_shortens_only_the_view_copy()
+    {
+        await using var h = await StartAsync();
+        var name = new string('界', 64) + "尾";
+        const string mac = "aa:00:00:00:00:03";
+        var ports = Enumerable.Range(1, 52).Select(i => new { port_idx = i, up = true, full_duplex = true, name = i == 1 ? "Port 1" : name });
+        h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(JsonSerializer.Serialize(new { name, mac, state = 1, port_table = ports })));
+        var clients = Enumerable.Range(0, 260).Select(i => JsonSerializer.Serialize(new
+        {
+            name = name + i, mac = $"cc:00:00:00:00:{i:x2}", is_wired = true, sw_mac = mac, sw_port = 1 + i / 5,
+        })).ToArray();
+        h.Unifi.Route("GET", $"{Classic}/stat/sta", Ok(clients));
+        var r = await h.CallRawAsync("device_diagnostics_faq", new() { ["device"] = mac, ["port"] = 1 });
+        var v = ViewOf(r);
+        Assert.Equal("device", v.GetProperty("view").GetString());
+        var rows = v.GetProperty("device").GetProperty("ports");
+        Assert.Equal(52, rows.GetArrayLength());
+        Assert.All(rows.EnumerateArray(), p =>
+        {
+            Assert.Equal(5, p.GetProperty("connectedCount").GetInt32());
+            Assert.InRange(p.GetProperty("connected").GetArrayLength(), 1, 2);
+        });
+        var text = ((TextContentBlock)r.Content[0]).Text;
+        Assert.Contains("## " + name, text);
+        Assert.Contains("| 2 | " + name + " |", text);
+        Assert.Contains(name + "4", text);
+        Assert.DoesNotContain("Port 1 · Port 1", text);
+        Assert.DoesNotContain("1 connected names", text);
+        Assert.Contains("this text has them in full", text);
+        Assert.InRange(rows[1].GetProperty("name").GetString()!.Length, 16, 64);
+        Assert.InRange(JsonSerializer.Serialize(r, McpJsonUtilities.DefaultOptions).Length, 1, Answer.ResultBudget);
+    }
+
+    // The SDK sends more than the tool's result: a JSON-RPC response with the request's id around it and, on the
+    // 2026-07-28 revision, the result's resultType and the server's identity in its _meta, about 280 characters here.
+    // Switches with a couple of hundred ports named in 26 to 33 CJK characters land the device view within that much of
+    // the budget: when only the result was measured, 224 ports at 32 characters made a 120,113-character response, and
+    // 232 at 29 one of 120,185. Then 240 at 26, with the first port's name a few characters longer at a time, moves the
+    // response a few characters at a time across the last 60 under the budget, so even the JSON-RPC envelope or the
+    // resultType alone, left out of the measure, would put one over. The whole response must stay under the budget,
+    // with every port or with the fallback.
+    [Fact]
+    public async Task Device_view_response_stays_under_the_budget_on_the_wire()
+    {
+        const string mac = "aa:00:00:00:00:03";
+        var (h, time) = await StartWithClockAsync();
+        await using var _ = h;
+        var longest = 0;
+        var cases = new[] { (220, 33, 0), (224, 32, 0), (228, 30, 0), (232, 29, 0), (236, 27, 0) }.Concat(Enumerable.Range(0, 45).Select(k => (240, 26, k)));
+        foreach (var (count, length, longer) in cases)
+        {
+            time.Advance(ConsoleReads.CacheFor + TimeSpan.FromSeconds(1)); // read the switch again
+            var ports = Enumerable.Range(1, count).Select(i => new
+            {
+                port_idx = i, up = true, enable = true, speed = 1000, full_duplex = true, rx_errors = 0, tx_errors = 0,
+                name = new string('界', length - 3) + $"{i:D3}" + (i == 1 ? new string('x', longer) : ""),
+            });
+            h.Unifi.Route("GET", $"{Classic}/stat/device", Ok(JsonSerializer.Serialize(new { name = "Big Switch", mac, type = "usw", state = 1, port_table = ports })));
+            var (r, wire) = await h.CallOnWireAsync("device_diagnostics_faq", new() { ["device"] = mac });
+            Assert.InRange(wire.Length, 1, Answer.ResultBudget);
+            var v = ViewOf(r);
+            if (v.GetProperty("view").GetString() == "device")
+            {
+                Assert.Equal(count, v.GetProperty("device").GetProperty("ports").GetArrayLength());
+                longest = Math.Max(longest, wire.Length);
+            }
+            else
+            {
+                Assert.Equal("message", v.GetProperty("view").GetString());
+                Assert.StartsWith("The view's data was too large to send.", ((TextContentBlock)r.Content[0]).Text);
+            }
+        }
+        Assert.InRange(longest, Answer.ResultBudget - 20, Answer.ResultBudget); // the fixtures still reach the boundary
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Device_drill_in_keeps_a_non_default_site(bool candidates)
+    {
+        await using var h = await StartAsync();
+        const string branch = "22222222-2222-2222-2222-222222222222";
+        h.Unifi.Route("GET", "/v1/sites", FakeUnifi.Page(
+            $$"""{"id":"{{Harness.SiteId}}","internalReference":"default","name":"Default"}""",
+            $$"""{"id":"{{branch}}","internalReference":"branch","name":"Branch office"}"""));
+        const string classic = "/proxy/network/api/s/branch";
+        h.Unifi.Route("GET", $"{classic}/stat/device", Ok(Switch.Replace("Core Switch", "Branch Switch"), Ap.Replace("Hall AP", "Branch AP")));
+        h.Unifi.Route("GET", $"{classic}/stat/sta", Ok());
+        h.Unifi.Route("GET", $"/v1/sites/{branch}/devices", FakeUnifi.Page(OfficialSwitch));
+        h.Unifi.Route("GET", $"/v1/sites/{branch}/devices/{OfficialId}", OfficialDetail.Replace("SFPPLUS", "SFP28"));
+        var args = new Dictionary<string, object?> { ["siteId"] = "Branch office" };
+        if (candidates) args["device"] = "Branch";
+        var list = await ViewAsync(h, args);
+        var query = list.GetProperty("query");
+        Assert.Equal(branch, list.GetProperty("siteId").GetString());
+        Assert.Equal(branch, query.GetProperty("siteId").GetString());
+        var row = list.GetProperty(candidates ? "candidates" : "devices").EnumerateArray().Single(d => d.GetProperty("name").GetString() == "Branch Switch");
+        args = query.Deserialize<Dictionary<string, object?>>()!;
+        args["device"] = row.GetProperty("mac").GetString();
+        args["port"] = 5;
+        var drilled = await ViewAsync(h, args);
+        Assert.Equal(branch, drilled.GetProperty("siteId").GetString());
+        Assert.Equal("Branch Switch", drilled.GetProperty("device").GetProperty("name").GetString());
+        Assert.Equal(5, drilled.GetProperty("port").GetInt32());
+        Assert.True(JsonElement.DeepEquals(JsonSerializer.SerializeToElement(args), drilled.GetProperty("query")));
+        Assert.Equal("SFP28", drilled.GetProperty("device").GetProperty("ports")[4].GetProperty("connector").GetString());
     }
 
     [Fact]
@@ -522,7 +821,7 @@ public class DiagnosticTests
         await using var h = await StartAsync();
         var none = await ViewAsync(h, new() { ["device"] = "toaster" });
         Assert.Equal("message", none.GetProperty("view").GetString());
-        Assert.Contains("No device matches 'toaster'", none.GetProperty("message").GetString());
+        Assert.Equal("No device matches 'toaster'.", none.GetProperty("message").GetString());
         Assert.False(none.TryGetProperty("candidates", out _));
         var two = await ViewAsync(h, new() { ["device"] = "AP" });
         Assert.Equal("message", two.GetProperty("view").GetString());
@@ -552,6 +851,12 @@ public class DiagnosticTests
         var v = await ViewAsync(h, isError: true);
         Assert.Equal("message", v.GetProperty("view").GetString());
         Assert.Contains("500", v.GetProperty("message").GetString());
+        Assert.Equal(Harness.SiteId, v.GetProperty("query").GetProperty("siteId").GetString());
+
+        var unresolved = await ViewAsync(h, new() { ["siteId"] = "Missing office", ["port"] = 3 }, isError: true);
+        Assert.Equal("Missing office", unresolved.GetProperty("siteId").GetString());
+        Assert.False(unresolved.GetProperty("query").TryGetProperty("port", out _));
+        Assert.Equal("Missing office", unresolved.GetProperty("query").GetProperty("siteId").GetString());
     }
 
     [Fact]

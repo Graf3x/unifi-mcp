@@ -15,7 +15,40 @@ internal sealed record PortCapability(long? MaxSpeedMbps, string Connector);
 /// </summary>
 internal static class DeviceReading
 {
-    private const string SlowLink = "slow link";
+    internal const string SlowLink = "slow link", Errors = "errors", Flapping = "flapping", HalfDuplex = "half duplex", WeakSignal = "weak signal";
+    internal const int WeakSignalDbm = -75;
+    internal const string BusyChannel = "busy channel", Interference = "interference", HighRetries = "high retries", LowSatisfaction = "low satisfaction";
+    /// <summary>A neighbouring network this loud or louder counts as one on the radio's channel.</summary>
+    internal const int StrongNeighbourDbm = -80;
+
+    /// <summary>
+    /// The one place a radio's flags are decided, from its <c>radio_table_stats</c> entry, in the order wifi_health_faq
+    /// has always listed them: the channel 50 % or more in use, 30 % or more of it interference, 15 % or more of frames
+    /// retried, and a satisfaction from 0 to 79. A missing reading flags nothing.
+    /// </summary>
+    public static IReadOnlyList<string> RadioFlags(JsonElement radio)
+    {
+        var flags = new List<string>();
+        if ((Dbl(radio, "cu_total") ?? 0) >= 50) flags.Add(BusyChannel);
+        if ((Dbl(radio, "cu_interf") ?? 0) >= 30) flags.Add(Interference);
+        if ((Dbl(radio, "tx_retries_pct") ?? 0) >= 15) flags.Add(HighRetries);
+        if (Satisfaction(radio) is < 80) flags.Add(LowSatisfaction);
+        return flags;
+    }
+
+    /// <summary>The radio's satisfaction score, or null when the console has none (it sends a negative number then).</summary>
+    public static double? Satisfaction(JsonElement radio) => Dbl(radio, "satisfaction") is >= 0 and var s ? s : null;
+
+    /// <summary>
+    /// The neighbouring networks the AP hears on this radio's channel at <see cref="StrongNeighbourDbm"/> or louder, each
+    /// BSSID once. A neighbour with no signal reading counts as too weak.
+    /// </summary>
+    public static int StrongNeighbours(JsonElement ap, JsonElement radio, IReadOnlyList<JsonElement> neighbours) =>
+        neighbours.Where(n => Text(n, "ap_mac") == Text(ap, "mac") && Text(n, "channel") == Text(radio, "channel") && (Dbl(n, "signal") ?? -100) >= StrongNeighbourDbm)
+            .Select(n => Text(n, "bssid")).Distinct().Count();
+
+    internal static bool? FullDuplex(JsonElement p) => Bool(p, "up")
+        ? Text(p, "full_duplex") switch { "true" => true, "false" => false, _ => null } : null;
 
     private static readonly HashSet<string> Connectors = new(StringComparer.Ordinal) { "RJ45", "SFP", "SFPPLUS", "SFP28", "QSFP28" };
 
@@ -152,7 +185,7 @@ internal static class DeviceReading
         long rx = Long(p, "rx_errors") ?? 0, tx = Long(p, "tx_errors") ?? 0, downs = Long(p, "link_down_count") ?? 0;
         var state = up ? "up" : Bool(p, "enable") ? "down" : "disabled";
         return new((int)(Long(p, "port_idx") ?? 0), Text(p, "name"), state, Look(state, flags), speed, cap.MaxSpeedMbps, cap.Connector,
-            up ? (Bool(p, "full_duplex") ? "full" : "half") : null, Bool(p, "poe_enable") ? Dbl(p, "poe_power") : null, rx, tx,
+            FullDuplex(p) switch { true => "full", false => "half", null => null }, Bool(p, "poe_enable") ? Dbl(p, "poe_power") : null, rx, tx,
             (long)((Dbl(p, "rx_dropped") ?? 0) + (Dbl(p, "tx_dropped") ?? 0)), downs, NullIfEmpty(Text(p, "stp_state")), flags,
             PortNote(flags, speed, cap.MaxSpeedMbps, rx, tx, downs), connected.Take(5).ToList(), connected.Count);
     }
@@ -171,12 +204,12 @@ internal static class DeviceReading
     /// The one place a port's flags are decided. A port at 100 Mb or less is a slow link unless that is all the port can
     /// do (<paramref name="maxSpeedMbps"/>, null when unknown).
     /// </summary>
-    private static List<string> PortFlags(JsonElement p, long? maxSpeedMbps)
+    internal static List<string> PortFlags(JsonElement p, long? maxSpeedMbps)
     {
         var flags = new List<string>();
-        if ((Dbl(p, "rx_errors") ?? 0) + (Dbl(p, "tx_errors") ?? 0) > 0) flags.Add("errors");
-        if ((Dbl(p, "link_down_count") ?? 0) >= 5) flags.Add("flapping");
-        if (Bool(p, "up") && !Bool(p, "full_duplex")) flags.Add("half duplex");
+        if ((Dbl(p, "rx_errors") ?? 0) + (Dbl(p, "tx_errors") ?? 0) > 0) flags.Add(Errors);
+        if ((Dbl(p, "link_down_count") ?? 0) >= 5) flags.Add(Flapping);
+        if (FullDuplex(p) == false) flags.Add(HalfDuplex);
         if (Bool(p, "up") && Dbl(p, "speed") is > 0 and <= 100 && maxSpeedMbps is not <= 100) flags.Add(SlowLink);
         return flags;
     }

@@ -16,7 +16,9 @@ namespace UnifiMcp;
 /// elicitation) gets one: the whole change, with one field, <c>approve</c>, that the owner must tick. Only an accept whose
 /// <c>approve</c> is the JSON <c>true</c> sends the change; an accept without it (as a client sends when it answers a form
 /// by itself), a decline and a cancel send nothing. <c>confirm</c> is ignored, so the model cannot approve its own write.
-/// A change too big to show whole on the form is refused. Any other client is refused every write, unless the owner set
+/// A change too big to show whole on the form is refused. A client can say it shows forms and not do it, so a change from
+/// a client the owner signed in also waits on the owner's approvals page (<see cref="WaitingChanges"/>), and the same call
+/// made again picks the approval up. Any other client without the form is refused every write, unless the owner set
 /// UNIFI_ALLOW_CONFIRM_FALLBACK=true (<see cref="Settings.AllowConfirmFallback"/>): then <c>confirm</c> set to the tool's
 /// own name runs it, which means the model approves its own writes on that client.
 /// </summary>
@@ -72,12 +74,28 @@ public static class WriteApproval
         var holder = Holder.Of(request);
         var audit = Audit.Logger(request.Services);
         // Which way a form goes on this request, and who the client says it is, for every line below.
-        var via = $"via {PathTaken(request.Server)}, client {Client(request.Server)}";
+        var via = Via(request.Server);
+        var time = request.Services?.GetService<TimeProvider>() ?? TimeProvider.System;
+        // The owner's approvals page, for a caller whose owner has one.
+        var waiting = request.Services?.GetService<WaitingChanges>();
+        var page = waiting?.PageFor(request.User);
+        var key = PageKey(op.ToolName, path, args, holder);
+        var form = Form(op, path, args);
         if (!CanAsk(request.Server))
         {
             // The fallback is the owner's choice alone; without settings to say so, it is off.
             if (request.Services?.GetService<Settings>()?.AllowConfirmFallback != true)
             {
+                if (page is not null)
+                {
+                    if (FromPage() is { } there) return there;
+                    if (form.Length > MaxForm) return TooBig();
+                    if (waiting!.Ask(request.User!, key, op.ToolName, form, Client(request.Server), mustList: true) is null) return Full();
+                    audit?.Log(Audit.Level(write: true), "{Login} {Tool} waits on the approvals page: the client cannot show a form ({Via})", login, op.ToolName, via);
+                    return new Stop(ToolText.Ok(
+                        $"Nothing was sent yet. {op.ToolName} ({op.Method} {path}) changes the live network, and this client cannot show the "
+                        + $"owner the confirmation form, so the change waits for them at {page} for {Lifetime.TotalMinutes:0} minutes. {ThenCallAgain}"));
+                }
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: the client cannot show a form ({Via})", login, op.ToolName, via);
                 return new Stop(ToolText.Error(
                     $"Nothing was sent. {op.ToolName} ({op.Method} {path}) changes the live network, and the owner approves each "
@@ -92,18 +110,8 @@ public static class WriteApproval
                 + $"To run it, call {op.ToolName} again with confirm set to exactly \"{op.ToolName}\"."));
         }
 
-        var form = Form(op, path, args);
-        if (form.Length > MaxForm)
-        {
-            audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: too big for the form", login, op.ToolName);
-            return new Stop(ToolText.Error(
-                $"Nothing was sent ({op.Method} {path}). The owner must see the whole change on the confirmation form, and "
-                + $"this one needs {form.Length.ToString("N0", CultureInfo.InvariantCulture)} characters; the form holds "
-                + $"{MaxForm.ToString("N0", CultureInfo.InvariantCulture)}. Make a smaller change: split it into several calls "
-                + "where the API allows it, or ask the owner to make this one in the UniFi console."));
-        }
+        if (form.Length > MaxForm) return TooBig();
 
-        var time = request.Services?.GetService<TimeProvider>() ?? TimeProvider.System;
         // What the owner's answer decides, once it is known to be the answer to this call's form.
         Decision Judge(ElicitResult answer)
         {
@@ -119,15 +127,17 @@ public static class WriteApproval
             var cancelled = string.Equals(answer.Action, "cancel", StringComparison.OrdinalIgnoreCase);
             var how = answer.IsAccepted ? "not approved: accepted without approve set to true" : cancelled ? "cancelled on form" : "declined by form";
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} {How} ({Via})", login, op.ToolName, how, via);
+            // A no on the page is the owner's own, whatever the client made of the form.
+            if (page is not null && waiting!.Look(key) == WaitingChanges.Verdict.Declined && FromPage() is { } declined) return declined;
             // An accept without the tick is not a no: the owner may have missed the box, or the client answered by itself.
             return new Stop(ToolText.Ok(answer.IsAccepted
                 ? $"The form came back without Approve ticked, so nothing was sent ({op.Method} {path}). "
-                  + "Ask the owner whether to try again."
+                  + "Ask the owner whether to try again." + OnPage()
                 // A client can decline or cancel a form without showing it (Codex does under some approval settings), so
                 // this does not say the owner saw it.
                 : $"The form was {(cancelled ? "cancelled" : "declined")}, by the owner or by their client "
                   + $"without showing it, so nothing was sent ({op.Method} {path}). Do not retry it unless the owner asks you to; "
-                  + "if they say they saw no form, their client did not show it."));
+                  + "if they say they saw no form, their client did not show it." + (page is null ? " " + NoPage : OnPage())));
         }
 
         // A session: the form goes out from here, under an id of its own, and only the answer to it counts. Whatever
@@ -138,12 +148,21 @@ public static class WriteApproval
         {
             if (request.Params?.InputResponses is { Count: > 0 } || request.Params?.RequestState is not null)
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
+            if (FromPage() is { } there) return there;
+            var change = page is null ? null : waiting!.Ask(request.User!, key, op.ToolName, form, Client(request.Server));
+            if (page is not null && change is null) return Full();
+            var decided = change?.Decided.Token ?? CancellationToken.None;
             var asked = time.GetTimestamp();
             ElicitResult? answer;
             using (var lapse = new CancellationTokenSource(Lifetime, time))
-            using (var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lapse.Token))
+            using (var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lapse.Token, decided))
             {
                 try { answer = await AskAsync(request.Server, form, bound.Token); }
+                // The owner decided elsewhere while the form was out, so the form is withdrawn and the decision taken here.
+                catch (OperationCanceledException) when (decided.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    return FromPage() ?? DecidedElsewhere();
+                }
                 catch (OperationCanceledException) when (lapse.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
                     return Lapsed();
@@ -155,7 +174,7 @@ public static class WriteApproval
                         login, op.ToolName, code, via);
                     return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the client answered the owner's "
                                                    + "confirmation form with an error, not with the owner's answer. "
-                                                   + "Ask the owner whether to try again."));
+                                                   + "Ask the owner whether to try again." + OnPage()));
                 }
             }
             if (answer is null)
@@ -163,10 +182,12 @@ public static class WriteApproval
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: the answer to its form could not be read ({Via})",
                     login, op.ToolName, via);
                 return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the client's answer to the owner's "
-                                               + "confirmation form could not be read. Ask the owner whether to try again."));
+                                               + "confirmation form could not be read. Ask the owner whether to try again." + OnPage()));
             }
             // A no sends nothing however late it comes; only an approval must come within Lifetime of the form.
             if (Approves(answer) && time.GetElapsedTime(asked) > Lifetime) return Lapsed();
+            // A tick that crossed a decision elsewhere: that one stands, so two yeses never send one change twice.
+            if (Approves(answer) && !RequestGone(request) && change is not null && !waiting!.Close(change)) return FromPage() ?? DecidedElsewhere();
             return Judge(answer);
         }
 
@@ -174,22 +195,74 @@ public static class WriteApproval
         {
             // A no sends nothing, so it needs no token to be taken; one that opens is still spent, so it answers once.
             var opened = Open(Protector, time, request.Params!.RequestState, op.ToolName, path, args, holder);
-            if ((opened is not null && Spend(opened, time)) || !Approves(carried)) return Judge(carried);
+            if (opened is not null) waiting?.Answered(opened);
+            // An approval also takes the change off the owner's page, in the same step.
+            var spent = opened is not null && (waiting is not null && Approves(carried) ? waiting.SpendForm(opened, key) : Spend(opened, time));
+            if (spent || !Approves(carried)) return Judge(carried);
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
         }
 
+        if (FromPage() is { } decision) return decision;
+        var token = Seal(Protector, time, op.ToolName, path, args, holder);
+        if (waiting is not null && Open(Protector, time, token, op.ToolName, path, args, holder) is { } id)
+        {
+            if (page is not null && waiting.Ask(request.User!, key, op.ToolName, form, Client(request.Server), id) is null) return Full();
+            waiting.Watch(id, login, op.ToolName, via);
+        }
         throw new InputRequiredException(
             new Dictionary<string, InputRequest>
             {
                 [InputKey] = InputRequest.ForElicitation(new ElicitRequestParams { Message = form, RequestedSchema = Schema() }),
             },
-            Seal(Protector, time, op.ToolName, path, args, holder));
+            token);
+
+        // What the owner decided on the approvals page, if they did; this uses it up. It stays there for the next call when
+        // this call's request has ended, because nobody would see the result.
+        Decision? FromPage() => page is null || RequestGone(request) ? null : waiting!.Take(key) switch
+        {
+            WaitingChanges.Verdict.Approved => new Run($"approved on the approvals page {via}"),
+            WaitingChanges.Verdict.Declined => new Stop(ToolText.Ok(
+                $"The owner declined this change on the approvals page, so nothing was sent ({op.Method} {path}). Do not retry it unless the owner asks you to.")),
+            _ => null,
+        };
+
+        Stop DecidedElsewhere() => new(ToolText.Error($"This call sent nothing ({op.Method} {path}): the owner decided this same change on another form or on "
+                                                      + "the approvals page, and another call used the decision or this call's request had ended. "
+                                                      + "Check whether the change was made before you call again."));
+
+        // What the owner can do on the approvals page about a form that brought no yes: only what is true of the page now.
+        string OnPage() => page is null ? "" : waiting!.Look(key) switch
+        {
+            WaitingChanges.Verdict.Waiting => $" If they saw no form, the same change waits for them at {page} for up to {Lifetime.TotalMinutes:0} minutes. {ThenCallAgain}",
+            WaitingChanges.Verdict.Approved => $" The owner has approved this same change at {page}, and it is not sent yet: if they still want it, "
+                                               + "call the tool again with exactly the same arguments, and it is sent once.",
+            _ => $" This change is not waiting at {page} now: it was used or declined, its time ran out, or the page was full. If the owner saw no form and "
+                 + "still wants it, call the tool again, and they can approve it there once the page has room.",
+        };
+
+        Stop Full()
+        {
+            audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: too many changes are open ({Via})", login, op.ToolName, via);
+            return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}), and the change is not on the owner's approvals page: too many changes "
+                                           + $"are open already. Ask the owner to look at {page}: a change leaves it when they decline it, when it is sent "
+                                           + $"after they approve it, or after {Lifetime.TotalMinutes:0} minutes. Then call the tool again."));
+        }
+
+        Stop TooBig()
+        {
+            audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: too big for the form", login, op.ToolName);
+            return new Stop(ToolText.Error(
+                $"Nothing was sent ({op.Method} {path}). The owner must see the whole change on the confirmation form, and "
+                + $"this one needs {form.Length.ToString("N0", CultureInfo.InvariantCulture)} characters; the form holds "
+                + $"{MaxForm.ToString("N0", CultureInfo.InvariantCulture)}. Make a smaller change: split it into several calls "
+                + "where the API allows it, or ask the owner to make this one in the UniFi console."));
+        }
 
         Stop Lapsed()
         {
             audit?.Log(Audit.Level(write: true), "{Login} {Tool} not sent: no answer to its form in time ({Via})", login, op.ToolName, via);
             return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}): the owner's form was not answered within "
-                                           + $"{Lifetime.TotalMinutes:0} minutes, so it was withdrawn. Ask the owner whether to try again."));
+                                           + $"{Lifetime.TotalMinutes:0} minutes, so it was withdrawn. Ask the owner whether to try again." + OnPage()));
         }
     }
 
@@ -239,6 +312,22 @@ public static class WriteApproval
     /// client, which <see cref="McpServer.IsMrtrSupported"/> says for a 2026-07-28 request and for every session.
     /// </summary>
     internal static bool CanAsk(McpServer server) => server.IsMrtrSupported && server.ClientCapabilities?.Elicitation?.Form is not null;
+
+    /// <summary>What an approval on the page holds for: this tool, request, arguments (less <c>confirm</c>), binding and login.
+    /// Not the session: the same caller may come back on another.</summary>
+    internal static string PageKey(string tool, string path, IDictionary<string, JsonElement> args, Holder holder) =>
+        JsonSerializer.Serialize<string[]>([tool, path, Digest(args), holder.Binding, holder.Login]);
+
+    /// <summary>What the model does about a change that waits on the approvals page.</summary>
+    internal const string ThenCallAgain = "Tell the owner to open that page, read the change and approve it there; only they can. "
+        + "Once they say they approved it, call the tool again with exactly the same arguments, and it is sent once. Do not call it again before that.";
+
+    /// <summary>What the owner can do when the form does not show and they have no approvals page.</summary>
+    internal const string NoPage = "UNIFI_ALLOW_CONFIRM_FALLBACK does not help there, because it applies only to clients that say they cannot show the form. "
+        + "The owner can use a client that shows it, or make the change in the UniFi console.";
+
+    /// <summary>Which way a form goes on this request and who the client says it is, for the audit lines.</summary>
+    internal static string Via(McpServer server) => $"via {PathTaken(server)}, client {Client(server)}";
 
     /// <summary>How a form goes on this request: "elicit" on a session, "mrtr" on a 2026-07-28 request, which has none.</summary>
     internal static string PathTaken(McpServer server) => string.IsNullOrEmpty(server.SessionId) ? "mrtr" : "elicit";
@@ -349,7 +438,7 @@ public static class WriteApproval
     /// </summary>
     internal static bool Spend(string opened, TimeProvider time)
     {
-        var expires = long.Parse(opened[(opened.IndexOf('\n') + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        var expires = Expires(opened);
         var spent = (Dictionary<string, long>)LedgerFor(time);
         lock (spent)
         {
@@ -359,6 +448,12 @@ public static class WriteApproval
             return spent.TryAdd(opened, expires);
         }
     }
+
+    /// <summary>The opened token's time has run out, so no answer with it counts any more.</summary>
+    internal static bool Expired(string opened, TimeProvider time) => time.GetTimestamp() > Expires(opened);
+
+    private static long Expires(string opened) =>
+        long.Parse(opened[(opened.IndexOf('\n') + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
 
     /// <summary>The arguments the owner approves: everything but <c>confirm</c>, by name.</summary>
     private static SortedDictionary<string, JsonElement> Approved(IDictionary<string, JsonElement> args) =>
