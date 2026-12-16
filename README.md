@@ -13,8 +13,9 @@ on your network next to one UniFi Network console, and it only reads unless you 
   A step that fails is named in the answer, and an answer cut short says so and how to narrow the question
   ([What you can ask](#what-you-can-ask)).
 - **Read-only by default.** With writes on, each change is shown to you whole on a form you accept or decline, and the
-  model cannot approve it for you. A client that does not show the form leaves the change on your approvals page if you signed it in, and is otherwise refused writes unless you allow the
-  [confirm fallback](#writes).
+  model cannot approve it for you. If the client does not show the form, you approve the change on
+  [your approvals page](#when-no-form-appears) if you signed the client in; otherwise it is refused writes unless you
+  allow the [confirm fallback](#writes).
 - **Credentials stay out of the chat.** Wi-Fi passphrases, per-network keys and hotspot voucher codes the console sends
   back become `[redacted]` before Claude sees them, unless you choose to show voucher codes. The API key is never
   logged or returned ([Safety](#safety)).
@@ -774,8 +775,8 @@ there. The two tokens and the tailnet logins end as soon as the server restarts 
 and how it ended. A call to the Integration API also logs its method and path (the path names the site) and, for a write,
 how it was approved; arguments are never logged. Writes are logged by default. Reads are logged at Debug only; to keep
 them too, set `Logging__LogLevel__UnifiMcp.Audit=Debug` in `.env`. The audit cannot tell apart two people who share a
-token, a Tailscale login or the sign-in code, and a write approval comes from whoever made the call, in their own client,
-so it does not protect one caller from another.
+token, a Tailscale login or the sign-in code. A write approval comes from whoever made the call, in their own client or
+on the approvals page of the same sign-in, so it does not protect one caller from another.
 
 **Groups that don't trust each other** each need a separate instance: its own folder, `.env`, `./data`,
 `UNIFI_MCP_DATA_KEY`, tokens and public hostname, and its own console key. A key can do what the console lets it do, and
@@ -962,8 +963,8 @@ If you connected the client by signing in (guides 2 and 3), approve the change o
 
 A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
 a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
-have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page
-forgets everything when the server restarts.
+have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page holds
+50 changes; when it is full, decide some before Claude asks for more. It forgets everything when the server restarts.
 
 A client that uses the tailnet, the LAN token or `MCP_ACCESS_TOKEN` has no approvals page. Use a client that shows the form,
 or make the change in the UniFi console.

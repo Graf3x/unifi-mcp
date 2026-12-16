@@ -40,9 +40,12 @@ and point them to the setup page link in the server's startup log; don't guess v
 - Never ask the user to paste the UniFi API key, a token or a sign-in code into the chat. Each belongs in the server's
   `.env`, a plugin form or the client's own settings.
 - A write needs the owner's approval on a confirmation form that shows the whole change: they set approve
-  to true (a checkbox in Claude, True in Codex) and accept. `getting_started` says whether this client can show it. A client that can't show the form is
-  refused writes unless the owner turned on the confirm fallback (`getting_started` says). With the fallback
-  on, the write runs only when called again with `confirm` set to the tool's name: show the user the preview and wait
-  for their yes first. Don't call a write tool to see what happens, and don't set `confirm` unless the user asked for
+  to true (a checkbox in Claude, True in Codex) and accept. `getting_started` says whether this client can show it.
+- If no form appears and the tool's answer gives an approvals page (a client signed in to the connector has one), give
+  the user that link. Only they can approve there: never open the page or click on it for them. Once they say they
+  approved it, call the tool again with exactly the same arguments.
+- A client with neither the form nor that page is refused writes. If the owner turned on the confirm fallback
+  (`getting_started` says), a client without the form writes only when called again with `confirm` set to the tool's
+  name: show the user the preview and wait for their yes first. Don't call a write tool to see what happens, and don't set `confirm` unless the user asked for
   that exact change.
 - Answers name the user's clients and carry their addresses: keep them to what the user asked.

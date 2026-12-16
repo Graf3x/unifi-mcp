@@ -20,8 +20,8 @@ not approve any write, and the confirm fallback did not apply, because it is onl
   reaches the model and the owner in the conversation, and the request goes through the same checks as any other write.
 - **An approval is bound and single use.** It names the tool, the request, the arguments (byte for byte, less `confirm`),
   the caller's binding and the login. It lapses 10 minutes after it is given, on the monotonic clock. Asking again does not
-  stretch it. Using it spends the tokens of the forms that showed the change, and an approval on the form takes the change
-  off the page, so the two ways never send one change twice.
+  stretch it. Using it ends every form that showed the change, and an approval on a form takes the change off the page with
+  its other forms, so one change is never sent twice. A decline on the page ends those forms at once.
 - **On a session, a decision on the page releases the call that waits for the form.** The form is withdrawn.
 - **Only a client signed in to the connector has the page.** Its token names the same subject as the owner's cookie. A
   tailnet login, the LAN token and `MCP_ACCESS_TOKEN` name nobody who can sign in on the page, and matching them by email
@@ -37,6 +37,9 @@ not approve any write, and the confirm fallback did not apply, because it is onl
 
 ## Consequences
 
-- Changes and approvals live in memory, at most 50; a restart forgets them.
+- Changes and approvals live in memory; a restart forgets them. An owner's page holds 50. Past that a new change is turned
+  away (a form still goes out), because dropping an old one could lose a yes or forget a form that can still be ticked.
+- A form that comes back declined or cancelled does not undo an approval on the page: the server cannot tell the owner's no
+  from one the client gave by itself. The answer tells the model the approval stands, and the owner can take it back.
 - The model must repeat the call exactly. If it alters anything, the owner sees a new change to approve.
 - An AI that controls the browser the owner is signed in with can click Approve. The server cannot tell; the README warns.

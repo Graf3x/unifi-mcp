@@ -14,10 +14,14 @@ namespace UnifiMcp;
 /// </summary>
 public sealed class WaitingChanges(Settings settings, ConnectorState connector, TimeProvider time, ILoggerFactory logs) : IDisposable
 {
-    /// <summary>The most changes kept; past it the oldest makes way, so a client that keeps asking cannot fill the memory.</summary>
+    /// <summary>The most changes one owner's page holds. Past it a new one is turned away: dropping an old one could lose the
+    /// owner's yes, or forget a form that can still be ticked.</summary>
     internal const int Max = 50;
+    /// <summary>The most unanswered forms watched at once; past it a form that lapses leaves no line of its own.</summary>
+    internal const int MaxWatched = 500;
 
-    internal enum Verdict { Waiting, Approved, Declined }
+    /// <summary>Where a change stands. <see cref="None"/>: not on the page (never asked, lapsed, used, or turned away).</summary>
+    internal enum Verdict { None, Waiting, Approved, Declined }
 
     /// <summary>One change as the owner sees it. What it would send never changes; the rest changes only under the lock.</summary>
     internal sealed class Change(string owner, string key, string tool, string form, string client)
@@ -28,15 +32,15 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         public string Key { get; } = key;
         public string Tool { get; } = tool;
         public string Form { get; } = form;
-        /// <summary>The client's own name for itself.</summary>
-        public string Client { get; } = client;
+        /// <summary>The own name for itself of the client that asked last.</summary>
+        public string Client { get; set; } = client;
         public DateTimeOffset AskedAt { get; set; }
         /// <summary>When its time started, on the monotonic clock: the last time it was asked, or its approval.</summary>
         public long Since { get; set; }
-        public Verdict Verdict { get; set; }
-        /// <summary>The MRTR tokens of the forms that showed it, spent with an approval from the page.</summary>
+        public Verdict Verdict { get; set; } = Verdict.Waiting;
+        /// <summary>The MRTR tokens of the forms that showed it, spent once the change is declined or used.</summary>
         public HashSet<string> Tokens { get; } = [];
-        /// <summary>Cancelled once the owner decides on the page, so a call that waits for the form on a session goes on.
+        /// <summary>Cancelled once the owner decides elsewhere, so a call that waits for the form on a session goes on.
         /// Never disposed: it has no timer, and a waiting call may still hold it.</summary>
         public CancellationTokenSource Decided { get; } = new();
     }
@@ -59,21 +63,29 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
                               && c.Value == SessionBinding.Claim(Listener.Public, sub).Value)
             ? sub : null;
 
-    /// <summary>Lists a change for its owner, or starts its ten minutes again when it already waits.</summary>
+    /// <summary>Lists a change for its owner, or starts its ten minutes again when it already waits. Null when the page is full.</summary>
     /// <param name="key">The tool, request, arguments and caller, as one string: an approval holds for exactly this.</param>
-    internal Change Ask(ClaimsPrincipal user, string key, string tool, string form, string client)
+    /// <param name="token">The MRTR token of the form that shows it. Recorded in the same step, so no decision can miss it.</param>
+    internal Change? Ask(ClaimsPrincipal user, string key, string tool, string form, string client, string? token = null)
     {
+        var owner = OwnerOf(user) ?? throw new InvalidOperationException("This caller has no owner's page.");
         lock (_lock)
         {
             Prune();
             if (!_changes.TryGetValue(key, out var change))
             {
-                while (_changes.Count >= Max) _changes.Remove(_changes.Values.MinBy(c => c.Since)!.Key);
-                _changes[key] = change = new Change(OwnerOf(user) ?? throw new InvalidOperationException("This caller has no owner's page."), key, tool, form, client);
+                if (_changes.Values.Count(c => c.Owner == owner) >= Max) return null;
+                _changes[key] = change = new Change(owner, key, tool, form, client);
+            }
+            if (token is not null)
+            {
+                change.Tokens.RemoveWhere(old => WriteApproval.Expired(old, time)); // so asking on and on does not pile them up
+                change.Tokens.Add(token);
             }
             // An approval keeps its own ten minutes: asking again must not stretch it.
             if (change.Verdict == Verdict.Waiting)
             {
+                change.Client = client;
                 change.AskedAt = time.GetUtcNow();
                 change.Since = time.GetTimestamp();
             }
@@ -81,42 +93,56 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         }
     }
 
-    /// <summary>The owner's decision on the page, handed out once; <see cref="Verdict.Waiting"/> when there is none.</summary>
-    internal Verdict Take(string key)
+    /// <summary>Where the change stands on the page now; it uses nothing up.</summary>
+    internal Verdict Look(string key)
     {
         lock (_lock)
         {
             Prune();
-            if (!_changes.TryGetValue(key, out var change) || change.Verdict == Verdict.Waiting) return Verdict.Waiting;
-            _changes.Remove(key);
-            // The forms that showed this change are done with it, so a late tick on one cannot send it again.
-            foreach (var token in change.Tokens)
-            {
-                WriteApproval.Spend(token, time);
-                Answered(token);
-            }
-            return change.Verdict;
+            return _changes.TryGetValue(key, out var change) ? change.Verdict : Verdict.None;
         }
+    }
+
+    /// <summary>The owner's decision on the page, handed out once; <see cref="Verdict.Waiting"/> or <see cref="Verdict.None"/> when there is none.</summary>
+    internal Verdict Take(string key)
+    {
+        Change? change;
+        lock (_lock)
+        {
+            Prune();
+            if (!_changes.TryGetValue(key, out change)) return Verdict.None;
+            if (change.Verdict == Verdict.Waiting) return Verdict.Waiting;
+            _changes.Remove(key);
+            SpendForms(change);
+        }
+        return change.Verdict;
     }
 
     /// <summary>
     /// The owner approved the change on the form that this token belongs to: spends the token and takes the change off the
-    /// page, with any approval there still unused, in one step, so a form and the page never both send it. False when the
-    /// token was already spent or has expired; the page then keeps what it has.
+    /// page, with every other form and any approval for it, in one step, so one change is sent once. False when the token was
+    /// spent or has expired, or the owner declined the change on the page; the page then keeps what it has.
     /// </summary>
     internal bool SpendForm(string token, string key)
     {
+        Change? change;
         lock (_lock)
         {
             if (!WriteApproval.Spend(token, time)) return false;
+            if (!_changes.TryGetValue(key, out change)) return true;
+            // A no that came just before this form was listed could not end it, and still stands.
+            if (change.Verdict == Verdict.Declined) return false;
             _changes.Remove(key);
-            return true;
+            SpendForms(change);
+            change.Verdict = Verdict.Approved;
         }
+        change.Decided.Cancel(); // outside the lock, as in Decide
+        return true;
     }
 
     /// <summary>
-    /// The owner approved the change on a session's form: takes it off the page. False when the owner has decided it on the
-    /// page already, and then the page's decision stands.
+    /// The owner approved the change on a session's form: takes it off the page, with every other form for it. False when the
+    /// owner has decided it elsewhere already, and then that decision stands.
     /// </summary>
     internal bool Close(Change change)
     {
@@ -124,14 +150,22 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         {
             if (change.Verdict != Verdict.Waiting) return false;
             if (_changes.TryGetValue(change.Key, out var listed) && listed == change) _changes.Remove(change.Key);
-            return true;
+            SpendForms(change);
+            change.Verdict = Verdict.Approved;
         }
+        change.Decided.Cancel();
+        return true;
     }
 
-    /// <summary>Records the token of a form that shows the change.</summary>
-    internal void Shown(Change change, string token)
+    /// <summary>Ends the forms that showed this change, so a late tick on one cannot send it. Call under the lock.</summary>
+    private void SpendForms(Change change)
     {
-        lock (_lock) change.Tokens.Add(token);
+        foreach (var token in change.Tokens)
+        {
+            WriteApproval.Spend(token, time);
+            Answered(token);
+        }
+        change.Tokens.Clear();
     }
 
     /// <summary>What waits for this owner, or is approved and not used yet, newest first.</summary>
@@ -160,6 +194,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
             if (approve && change.Verdict == Verdict.Approved) return change; // a second click changes nothing
             change.Verdict = approve ? Verdict.Approved : Verdict.Declined;
             change.Since = time.GetTimestamp();
+            if (!approve) SpendForms(change);
         }
         change.Decided.Cancel(); // outside the lock: it can run the waiting call's continuation
         return change;
@@ -175,7 +210,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
     {
         lock (_lock)
         {
-            if (_disposed) return;
+            if (_disposed || _unanswered.Count >= MaxWatched) return;
             _unanswered[token] = time.CreateTimer(_ =>
             {
                 if (Answered(token))

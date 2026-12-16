@@ -420,7 +420,7 @@ public static class OAuthEndpoints
                 + "You approve each change yourself, on a confirmation form that shows the whole change. "
                 + $"If an application does not show you the form, you approve its changes at {new Uri(settings.PublicBaseUrl!, ApprovalsPage.Path)}.",
             (true, true) => "Read your UniFi network's devices, clients and settings, and change them. "
-                + "If it can show a confirmation form, you approve each change there. "
+                + $"If it can show a confirmation form, you approve each change there, or at {new Uri(settings.PublicBaseUrl!, ApprovalsPage.Path)} if no form appears. "
                 + "If it cannot, the confirm fallback is on, and the application approves its own changes: nothing waits for your yes.",
         };
         var connections = settings.PublicBaseUrl is { } b ? new Uri(b, "/connections").ToString() : "/connections";

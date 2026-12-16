@@ -1,6 +1,9 @@
 using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -313,14 +316,218 @@ public sealed class ApprovalsPageTests
     }
 
     [Fact]
-    public async Task The_page_keeps_a_bounded_number_of_changes()
+    public async Task A_full_page_turns_new_changes_away_and_keeps_the_owner_s_yes()
     {
         var (h, token) = await StartAsync();
         await using var _ = h;
         await using var mcp = await ConnectAsync(h, token, "no form, mrtr");
-        for (var i = 0; i <= WaitingChanges.Max; i++) await CallAsync(mcp, $"d{i}.test");
+        await CallAsync(mcp, "first.test");
+        await DecideAsync(h, IdOn(await PageAsync(h)));
+        for (var i = 1; i < WaitingChanges.Max; i++) await CallAsync(mcp, $"d{i}.test");
+
+        var refused = await CallAsync(mcp, "late.test");
+        Assert.Contains("not on the owner's approvals page", refused);
         var html = await PageAsync(h);
-        Assert.Equal(WaitingChanges.Max, Regex.Count(html, "/approve\""));
-        Assert.DoesNotContain("&quot;d0.test&quot;", html); // the oldest made way
+        Assert.Equal(WaitingChanges.Max, Regex.Count(html, "/decline\""));
+        Assert.DoesNotContain("late.test", html);
+
+        // A client with the form is still asked on it, and is not told that the change waits on the page.
+        await using var form = await ConnectAsync(h, token, "cancels, mrtr");
+        Assert.Contains("This change is not waiting at", await CallAsync(form, "late.test"));
+
+        Assert.Contains("new", await CallAsync(mcp, "first.test"));
+        Assert.Equal(1, Posts(h));
+    }
+
+    /// <summary>A client whose first form stays open until the test ticks it; it cancels any later one.</summary>
+    private static async Task<(McpClient Client, Task<string> Call, TaskCompletionSource<ElicitResult> Answer)> OpenFormAsync(PublicHarness h, string token, string path)
+    {
+        var shown = new TaskCompletionSource();
+        var answer = new TaskCompletionSource<ElicitResult>();
+        var forms = 0;
+        var mcp = await ConnectAsync(h, token, "slow, " + path, async _ =>
+        {
+            if (Interlocked.Increment(ref forms) > 1) return new ElicitResult { Action = "cancel" };
+            shown.TrySetResult();
+            return await answer.Task;
+        });
+        var call = CallAsync(mcp);
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return (mcp, call, answer);
+    }
+
+    [Theory]
+    [InlineData("mrtr", "accept")]
+    [InlineData("mrtr", "cancel")]
+    [InlineData("session", "accept")]
+    public async Task A_no_on_the_page_beats_whatever_the_open_form_then_says(string path, string then)
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var (mcp, call, answer) = await OpenFormAsync(h, token, path);
+        await using var _1 = mcp;
+        await DecideAsync(h, IdOn(await PageAsync(h)), "decline");
+        answer.SetResult(Harness.Owner(then));
+
+        Assert.Contains("The owner declined this change on the approvals page", await call.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal(0, Posts(h));
+    }
+
+    [Theory]
+    [InlineData("mrtr")]
+    [InlineData("session")]
+    public async Task Approving_one_form_ends_the_other_forms_for_the_same_change(string path)
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var (mcp, call, answer) = await OpenFormAsync(h, token, path);
+        await using var _1 = mcp;
+        await using var other = await ConnectAsync(h, token, "ticks, mrtr", _ => new(Harness.Owner("accept")));
+        Assert.Contains("new", await CallAsync(other));
+        answer.SetResult(Harness.Owner("accept"));
+        await call.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, Posts(h));
+
+        // The change was sent, so no later line says it was not.
+        h.TimeProvider.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1));
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("not sent: no answer to its form in time", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("mrtr", "bare accept")]
+    [InlineData("session", "bare accept")]
+    [InlineData("session", "error")]
+    public async Task Every_answer_without_a_yes_names_the_page_where_the_change_waits(string path, string how)
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        await using var mcp = await ConnectAsync(h, token, "odd, " + path,
+            _ => how == "error" ? throw new InvalidOperationException("no form here") : new(new ElicitResult { Action = "accept" }));
+        Assert.Contains("the same change waits for them at " + Page, await CallAsync(mcp));
+    }
+
+    [Fact]
+    public async Task A_cancelled_form_says_when_the_page_already_has_the_owner_s_yes()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var (mcp, call, answer) = await OpenFormAsync(h, token, "mrtr");
+        await using var _1 = mcp;
+        await DecideAsync(h, IdOn(await PageAsync(h)));
+        answer.SetResult(Harness.Owner("cancel"));
+        Assert.Contains("The owner has approved this same change at " + Page, await call.WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.Equal(0, Posts(h));
+    }
+
+    [Fact]
+    public async Task A_cancel_that_comes_after_the_change_lapsed_does_not_send_the_owner_to_an_empty_page()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var (mcp, call, answer) = await OpenFormAsync(h, token, "mrtr");
+        await using var _1 = mcp;
+        h.TimeProvider.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1));
+        answer.SetResult(Harness.Owner("cancel"));
+        Assert.Contains("This change is not waiting at " + Page, await call.WaitAsync(TimeSpan.FromSeconds(30)));
+    }
+
+    [Fact]
+    public async Task An_approval_has_its_own_ten_minutes_and_a_second_click_does_not_stretch_them()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        await using var mcp = await ConnectAsync(h, token, "cancels, mrtr");
+        await CallAsync(mcp);
+        var id = IdOn(await PageAsync(h));
+        h.TimeProvider.Advance(TimeSpan.FromMinutes(9));
+        await DecideAsync(h, id);
+        h.TimeProvider.Advance(TimeSpan.FromMinutes(9)); // 18 after the asking, 9 after the yes
+        Assert.Contains("Approved, not sent yet", await PageAsync(h));
+        await DecideAsync(h, id);
+        h.TimeProvider.Advance(TimeSpan.FromMinutes(2));
+        Assert.Contains("No changes are waiting", await PageAsync(h));
+    }
+
+    [Fact]
+    public async Task Asking_again_does_not_stretch_an_approval()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        var user = Signed("sub-1");
+        var id = waiting.Ask(user, "k", "t", "f", "c")!.Id;
+        Assert.NotNull(waiting.Decide(new OAuthUser { Subject = "sub-1" }, id, approve: true));
+        h.TimeProvider.Advance(TimeSpan.FromMinutes(9));
+        waiting.Ask(user, "k", "t", "f", "c");
+        h.TimeProvider.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(WaitingChanges.Verdict.None, waiting.Take("k"));
+    }
+
+    [Fact]
+    public async Task A_form_listed_just_after_the_owner_s_no_cannot_send_the_change()
+    {
+        var (h, _) = await StartAsync();
+        await using var _1 = h;
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        var user = Signed("sub-1");
+        var id = waiting.Ask(user, "k", "t", "f", "c")!.Id;
+        Assert.NotNull(waiting.Decide(new OAuthUser { Subject = "sub-1" }, id, approve: false));
+        var late = "late\n" + (h.TimeProvider.GetTimestamp() + h.TimeProvider.TimestampFrequency * 60);
+        waiting.Ask(user, "k", "t", "f", "c", late);
+        Assert.False(waiting.SpendForm(late, "k"));
+        Assert.Equal(WaitingChanges.Verdict.Declined, waiting.Take("k"));
+    }
+
+    [Fact]
+    public async Task The_page_names_the_client_that_asked_last()
+    {
+        var (h, _) = await StartAsync();
+        await using var _1 = h;
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        waiting.Ask(Signed("sub-1"), "k", "t", "f", "first app");
+        waiting.Ask(Signed("sub-1"), "k", "t", "f", "second app");
+        Assert.Equal("second app", Assert.Single(waiting.For(new OAuthUser { Subject = "sub-1" })).Change.Client);
+    }
+
+    [Fact]
+    public async Task A_change_too_big_to_show_whole_is_refused_without_the_form_too()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        await using var mcp = await ConnectAsync(h, token, "no form, mrtr");
+        Assert.Contains("Make a smaller change", await CallAsync(mcp, new string('x', WriteApproval.MaxForm)));
+        Assert.Contains("No changes are waiting", await PageAsync(h));
+    }
+
+    private static ClaimsPrincipal Signed(string sub, Listener listener = Listener.Public, string? bound = null) =>
+        new(new ClaimsIdentity([new Claim("sub", sub), SessionBinding.Claim(listener, bound ?? sub)], "test"));
+
+    [Fact]
+    public async Task Only_a_caller_signed_in_on_the_public_side_has_a_page()
+    {
+        await using var h = await PublicHarness.StartAsync(writes: true);
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        Assert.Equal(Page, waiting.PageFor(Signed("sub-1")));
+        Assert.Null(waiting.PageFor(Signed("sub-1", Listener.Tailnet)));
+        Assert.Null(waiting.PageFor(Signed("sub-1", Listener.Lan)));
+        Assert.Null(waiting.PageFor(Signed("sub-1", bound: "sub-2")));
+        Assert.Null(waiting.PageFor(Signed(AccessTokenHandler.Subject)));
+        Assert.Null(waiting.PageFor(new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "sub-1")], "test"))));
+        Assert.Null(waiting.PageFor(null));
+    }
+
+    [Fact]
+    public void An_approval_is_bound_to_the_tool_the_request_the_arguments_and_the_caller()
+    {
+        static Dictionary<string, JsonElement> Args(string json) => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json)!;
+        var me = new WriteApproval.Holder("mrtr", "", "public:a", "a@example.test");
+        var args = Args("""{"body":{"domain":"x.test"}}""");
+        var key = WriteApproval.PageKey(Tool, PostPath, args, me);
+        Assert.Equal(key, WriteApproval.PageKey(Tool, PostPath, Args("""{"confirm":"x","body":{"domain":"x.test"}}"""), me with { Via = "elicit", Session = "s" }));
+        Assert.NotEqual(key, WriteApproval.PageKey("delete_dns_policy", PostPath, args, me));
+        Assert.NotEqual(key, WriteApproval.PageKey(Tool, PostPath + "/1", args, me));
+        Assert.NotEqual(key, WriteApproval.PageKey(Tool, PostPath, Args("""{"body":{"domain":"y.test"}}"""), me));
+        Assert.NotEqual(key, WriteApproval.PageKey(Tool, PostPath, args, me with { Binding = "public:b" }));
+        Assert.NotEqual(key, WriteApproval.PageKey(Tool, PostPath, args, me with { Login = "b@example.test" }));
     }
 }

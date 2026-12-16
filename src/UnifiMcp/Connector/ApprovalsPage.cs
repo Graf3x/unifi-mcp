@@ -39,7 +39,7 @@ public static class ApprovalsPage
         if (waiting.Decide(user, id, approve) is not { } change)
         {
             await Pages.WriteAsync(http.Response, StatusCodes.Status404NotFound, Pages.ErrorPage("No longer waiting",
-                "This change is not waiting any more: it was already used or declined, or its 10 minutes ran out. If you still want it, ask for it again."));
+                "This change is not waiting any more: it was already used or declined, its 10 minutes ran out, or the server restarted. If you still want it, ask for it again."));
             return Results.Empty;
         }
         audit?.Log(Audit.Level(write: true), "{Login} {Tool} {Verdict} on the approvals page", LogText.Clean(user.Label), change.Tool, approve ? "approved" : "declined");
