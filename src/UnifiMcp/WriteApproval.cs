@@ -90,12 +90,7 @@ public static class WriteApproval
                 {
                     if (FromPage() is { } there) return there;
                     if (form.Length > MaxForm) return TooBig();
-                    if (waiting!.Ask(request.User!, key, op.ToolName, form, Client(request.Server)) is null)
-                    {
-                        audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: the approvals page is full ({Via})", login, op.ToolName, via);
-                        return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}), and the change is not on the owner's approvals page: "
-                                                       + $"{WaitingChanges.Max} others are there already. Ask the owner to decide those at {page} first."));
-                    }
+                    if (waiting!.Ask(request.User!, key, op.ToolName, form, Client(request.Server), mustList: true) is null) return Full();
                     audit?.Log(Audit.Level(write: true), "{Login} {Tool} waits on the approvals page: the client cannot show a form ({Via})", login, op.ToolName, via);
                     return new Stop(ToolText.Ok(
                         $"Nothing was sent yet. {op.ToolName} ({op.Method} {path}) changes the live network, and this client cannot show the "
@@ -155,6 +150,7 @@ public static class WriteApproval
                 audit?.Log(Audit.Level(write: true), "{Login} {Tool} answer did not match its form; asked again", login, op.ToolName);
             if (FromPage() is { } there) return there;
             var change = page is null ? null : waiting!.Ask(request.User!, key, op.ToolName, form, Client(request.Server));
+            if (page is not null && change is null) return Full();
             var decided = change?.Decided.Token ?? CancellationToken.None;
             var asked = time.GetTimestamp();
             ElicitResult? answer;
@@ -210,8 +206,8 @@ public static class WriteApproval
         var token = Seal(Protector, time, op.ToolName, path, args, holder);
         if (waiting is not null && Open(Protector, time, token, op.ToolName, path, args, holder) is { } id)
         {
+            if (page is not null && waiting.Ask(request.User!, key, op.ToolName, form, Client(request.Server), id) is null) return Full();
             waiting.Watch(id, login, op.ToolName, via);
-            if (page is not null) waiting.Ask(request.User!, key, op.ToolName, form, Client(request.Server), id);
         }
         throw new InputRequiredException(
             new Dictionary<string, InputRequest>
@@ -243,6 +239,14 @@ public static class WriteApproval
             _ => $" This change is not waiting at {page} now: it was used or declined, its time ran out, or the page was full. If the owner saw no form and "
                  + "still wants it, call the tool again, and they can approve it there once the page has room.",
         };
+
+        Stop Full()
+        {
+            audit?.Log(Audit.Level(write: true), "{Login} {Tool} refused: too many changes are open ({Via})", login, op.ToolName, via);
+            return new Stop(ToolText.Error($"Nothing was sent ({op.Method} {path}), and the change is not on the owner's approvals page: too many changes "
+                                           + $"are open already. Ask the owner to look at {page}: a change leaves it when they decline it, when it is sent "
+                                           + $"after they approve it, or after {Lifetime.TotalMinutes:0} minutes. Then call the tool again."));
+        }
 
         Stop TooBig()
         {

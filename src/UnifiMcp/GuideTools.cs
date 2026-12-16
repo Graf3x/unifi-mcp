@@ -116,16 +116,16 @@ public sealed class GuideTools(Settings settings, UnifiClient client, ConsoleOpe
     /// does not promise that the form shows.</summary>
     private string FormLine(McpServer server, string? page) =>
         WriteApproval.CanAsk(server)
-            ? "This client says it can show the owner's confirmation form: each write asks the owner there, and only their ticked approve sends it. "
+            ? "This client says it can show the owner's confirmation form: a write asks the owner there, and their ticked approve sends it. "
               + (page is null
                   ? "If the owner sees no form, this client did not show it. " + WriteApproval.NoPage
-                  : $"If the owner sees no form, or the call ends with no answer, the change waits for them at {page} for {WriteApproval.Lifetime.TotalMinutes:0} minutes. "
+                  : $"If the owner sees no form, or the call ends with no answer, they can approve the change at {page} for {WriteApproval.Lifetime.TotalMinutes:0} minutes, unless the write's answer says it is not there. "
                     + WriteApproval.ThenCallAgain)
             : settings.AllowConfirmFallback
                 ? "This client cannot show the owner's confirmation form (it does not declare form elicitation). The owner turned on the confirm fallback, so a write runs when called with confirm set to the tool's own name: show the owner the preview and wait for their yes first."
                 : page is null
                     ? "This client cannot show the owner's confirmation form (it does not declare form elicitation), so every write is refused here."
-                    : $"This client cannot show the owner's confirmation form (it does not declare form elicitation), so each write waits for the owner at {page}. "
+                    : $"This client cannot show the owner's confirmation form (it does not declare form elicitation), so a write waits for the owner at {page}, unless its answer says it is not there. "
                       + WriteApproval.ThenCallAgain;
 
     private string StateLine()

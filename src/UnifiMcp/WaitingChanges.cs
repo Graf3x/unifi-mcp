@@ -14,9 +14,12 @@ namespace UnifiMcp;
 /// </summary>
 public sealed class WaitingChanges(Settings settings, ConnectorState connector, TimeProvider time, ILoggerFactory logs) : IDisposable
 {
-    /// <summary>The most changes one owner's page holds. Past it a new one is turned away: dropping an old one could lose the
-    /// owner's yes, or forget a form that can still be ticked.</summary>
+    /// <summary>The most changes one owner's page shows. Past it a new one is not listed: dropping an old one could lose the
+    /// owner's yes. A form for it can still go out, and the change is kept off the page so that form ends with it.</summary>
     internal const int Max = 50;
+    /// <summary>The most changes kept for one owner: on the page, declined, or open on a form only. Past it no form goes out,
+    /// because nothing could end it.</summary>
+    internal const int MaxOpen = 500;
     /// <summary>The most unanswered forms watched at once; past it a form that lapses leaves no line of its own.</summary>
     internal const int MaxWatched = 500;
 
@@ -38,6 +41,8 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         /// <summary>When its time started, on the monotonic clock: the last time it was asked, or its approval.</summary>
         public long Since { get; set; }
         public Verdict Verdict { get; set; } = Verdict.Waiting;
+        /// <summary>The owner can see it on the page. False when the page was full: it waits on its form alone.</summary>
+        public bool Listed { get; set; }
         /// <summary>The MRTR tokens of the forms that showed it, spent once the change is declined or used.</summary>
         public HashSet<string> Tokens { get; } = [];
         /// <summary>Cancelled once the owner decides elsewhere, so a call that waits for the form on a session goes on.
@@ -63,20 +68,28 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
                               && c.Value == SessionBinding.Claim(Listener.Public, sub).Value)
             ? sub : null;
 
-    /// <summary>Lists a change for its owner, or starts its ten minutes again when it already waits. Null when the page is full.</summary>
+    /// <summary>
+    /// Lists a change for its owner, or starts its ten minutes again when it already waits. On a full page it is kept
+    /// unlisted. Null when it cannot be kept, or not be listed and <paramref name="mustList"/> says it has to.
+    /// </summary>
     /// <param name="key">The tool, request, arguments and caller, as one string: an approval holds for exactly this.</param>
     /// <param name="token">The MRTR token of the form that shows it. Recorded in the same step, so no decision can miss it.</param>
-    internal Change? Ask(ClaimsPrincipal user, string key, string tool, string form, string client, string? token = null)
+    /// <param name="mustList">The client shows no form, so the page is the only way to approve the change.</param>
+    internal Change? Ask(ClaimsPrincipal user, string key, string tool, string form, string client, string? token = null, bool mustList = false)
     {
         var owner = OwnerOf(user) ?? throw new InvalidOperationException("This caller has no owner's page.");
         lock (_lock)
         {
             Prune();
+            // A declined change is off the page, so it takes no place there.
+            var room = _changes.Values.Count(c => c.Owner == owner && c.Listed && c.Verdict != Verdict.Declined) < Max;
             if (!_changes.TryGetValue(key, out var change))
             {
-                if (_changes.Values.Count(c => c.Owner == owner) >= Max) return null;
+                if (mustList && !room || _changes.Values.Count(c => c.Owner == owner) >= MaxOpen) return null;
                 _changes[key] = change = new Change(owner, key, tool, form, client);
             }
+            change.Listed |= room;
+            if (mustList && !change.Listed) return null;
             if (token is not null)
             {
                 change.Tokens.RemoveWhere(old => WriteApproval.Expired(old, time)); // so asking on and on does not pile them up
@@ -99,7 +112,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         lock (_lock)
         {
             Prune();
-            return _changes.TryGetValue(key, out var change) ? change.Verdict : Verdict.None;
+            return _changes.TryGetValue(key, out var change) && change.Listed ? change.Verdict : Verdict.None;
         }
     }
 
@@ -174,7 +187,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         lock (_lock)
         {
             Prune();
-            return [.. _changes.Values.Where(c => c.Owner == owner.Subject && c.Verdict != Verdict.Declined)
+            return [.. _changes.Values.Where(c => c.Owner == owner.Subject && c.Listed && c.Verdict != Verdict.Declined)
                 .OrderByDescending(c => c.AskedAt).Select(c => (c, c.Verdict == Verdict.Approved))];
         }
     }
@@ -189,7 +202,7 @@ public sealed class WaitingChanges(Settings settings, ConnectorState connector, 
         lock (_lock)
         {
             Prune();
-            change = _changes.Values.FirstOrDefault(c => c.Id == id && c.Owner == owner.Subject && c.Verdict != Verdict.Declined);
+            change = _changes.Values.FirstOrDefault(c => c.Id == id && c.Owner == owner.Subject && c.Listed && c.Verdict != Verdict.Declined);
             if (change is null) return null;
             if (approve && change.Verdict == Verdict.Approved) return change; // a second click changes nothing
             change.Verdict = approve ? Verdict.Approved : Verdict.Declined;

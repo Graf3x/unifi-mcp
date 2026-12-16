@@ -17,6 +17,8 @@ public sealed class ApprovalsPageTests
 {
     private const string Tool = "create_dns_policy";
     private const string Page = OAuthFlowTests.Base + "/approvals";
+    /// <summary>The subject the fake Google gives the owner that <see cref="StartAsync"/> signs in.</summary>
+    private static readonly string OwnerSubject = "google-sub-" + PublicHarness.GoogleEmail.ToLowerInvariant();
     private static readonly string PostPath = $"/v1/sites/{Harness.SiteId}/dns/policies";
 
     /// <summary>The ways a client fails to show the form: it says it can and answers cancel by itself, or it says it cannot.</summary>
@@ -339,8 +341,18 @@ public sealed class ApprovalsPageTests
         Assert.Equal(1, Posts(h));
     }
 
+    /// <summary>A call whose form is on the owner's screen. Its end answers the form: the client's end waits for that.</summary>
+    private sealed record OpenForm(McpClient Client, Task<string> Call, TaskCompletionSource<ElicitResult> Answer) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            Answer.TrySetResult(Harness.Owner("cancel"));
+            await Client.DisposeAsync();
+        }
+    }
+
     /// <summary>A client whose first form stays open until the test ticks it; it cancels any later one.</summary>
-    private static async Task<(McpClient Client, Task<string> Call, TaskCompletionSource<ElicitResult> Answer)> OpenFormAsync(PublicHarness h, string token, string path)
+    private static async Task<OpenForm> OpenFormAsync(PublicHarness h, string token, string path)
     {
         var shown = new TaskCompletionSource();
         var answer = new TaskCompletionSource<ElicitResult>();
@@ -353,7 +365,7 @@ public sealed class ApprovalsPageTests
         });
         var call = CallAsync(mcp);
         await shown.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        return (mcp, call, answer);
+        return new(mcp, call, answer);
     }
 
     [Theory]
@@ -364,8 +376,8 @@ public sealed class ApprovalsPageTests
     {
         var (h, token) = await StartAsync();
         await using var _ = h;
-        var (mcp, call, answer) = await OpenFormAsync(h, token, path);
-        await using var _1 = mcp;
+        await using var open = await OpenFormAsync(h, token, path);
+        var (call, answer) = (open.Call, open.Answer);
         await DecideAsync(h, IdOn(await PageAsync(h)), "decline");
         answer.SetResult(Harness.Owner(then));
 
@@ -380,12 +392,15 @@ public sealed class ApprovalsPageTests
     {
         var (h, token) = await StartAsync();
         await using var _ = h;
-        var (mcp, call, answer) = await OpenFormAsync(h, token, path);
-        await using var _1 = mcp;
+        await using var open = await OpenFormAsync(h, token, path);
+        var (call, answer) = (open.Call, open.Answer);
         await using var other = await ConnectAsync(h, token, "ticks, mrtr", _ => new(Harness.Owner("accept")));
         Assert.Contains("new", await CallAsync(other));
-        answer.SetResult(Harness.Owner("accept"));
-        await call.WaitAsync(TimeSpan.FromSeconds(30));
+        // A session's form is withdrawn: its call ends with nobody answering. A form in a result stays on the screen, and
+        // its tick counts for nothing: the owner is asked again, and this client cancels that.
+        if (path == "mrtr") answer.SetResult(Harness.Owner("accept"));
+        Assert.Contains(path == "mrtr" ? "The form was cancelled" : "the owner decided this same change on another form",
+            await call.WaitAsync(TimeSpan.FromSeconds(30)));
         Assert.Equal(1, Posts(h));
 
         // The change was sent, so no later line says it was not.
@@ -411,8 +426,8 @@ public sealed class ApprovalsPageTests
     {
         var (h, token) = await StartAsync();
         await using var _ = h;
-        var (mcp, call, answer) = await OpenFormAsync(h, token, "mrtr");
-        await using var _1 = mcp;
+        await using var open = await OpenFormAsync(h, token, "mrtr");
+        var (call, answer) = (open.Call, open.Answer);
         await DecideAsync(h, IdOn(await PageAsync(h)));
         answer.SetResult(Harness.Owner("cancel"));
         Assert.Contains("The owner has approved this same change at " + Page, await call.WaitAsync(TimeSpan.FromSeconds(30)));
@@ -424,8 +439,8 @@ public sealed class ApprovalsPageTests
     {
         var (h, token) = await StartAsync();
         await using var _ = h;
-        var (mcp, call, answer) = await OpenFormAsync(h, token, "mrtr");
-        await using var _1 = mcp;
+        await using var open = await OpenFormAsync(h, token, "mrtr");
+        var (call, answer) = (open.Call, open.Answer);
         h.TimeProvider.Advance(WriteApproval.Lifetime + TimeSpan.FromSeconds(1));
         answer.SetResult(Harness.Owner("cancel"));
         Assert.Contains("This change is not waiting at " + Page, await call.WaitAsync(TimeSpan.FromSeconds(30)));
@@ -461,6 +476,73 @@ public sealed class ApprovalsPageTests
         waiting.Ask(user, "k", "t", "f", "c");
         h.TimeProvider.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(WaitingChanges.Verdict.None, waiting.Take("k"));
+    }
+
+    [Theory]
+    [InlineData("mrtr")]
+    [InlineData("session")]
+    public async Task A_form_sent_while_the_page_was_full_ends_with_the_change_too(string path)
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        await using var mcp = await ConnectAsync(h, token, "no form, mrtr");
+        await CallAsync(mcp, "first.test");
+        await DecideAsync(h, IdOn(await PageAsync(h)));
+        for (var i = 1; i < WaitingChanges.Max; i++) await CallAsync(mcp, $"d{i}.test");
+        await using var open = await OpenFormAsync(h, token, path);
+        Assert.DoesNotContain("x.test", await PageAsync(h));
+
+        // A place comes free, and the same change is listed and approved on the page.
+        Assert.Contains("new", await CallAsync(mcp, "first.test"));
+        Assert.Contains("waits for them at " + Page, await CallAsync(mcp));
+        Assert.Contains("x.test", await PageAsync(h));
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        var owner = new OAuthUser { Subject = OwnerSubject };
+        var id = waiting.For(owner).Single(c => c.Change.Form.Contains("x.test", StringComparison.Ordinal)).Change.Id;
+        Assert.NotNull(waiting.Decide(owner, id, approve: true));
+
+        // On a session the open call takes the approval; otherwise the next call does, and the old form's tick is too late.
+        if (path == "session") Assert.Contains("new", await open.Call.WaitAsync(TimeSpan.FromSeconds(30)));
+        else
+        {
+            Assert.Contains("new", await CallAsync(mcp));
+            open.Answer.SetResult(Harness.Owner("accept"));
+            await open.Call.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        Assert.Equal(2, Posts(h)); // first.test and x.test, once each
+    }
+
+    [Fact]
+    public async Task A_decline_frees_its_place_on_the_page()
+    {
+        var (h, _) = await StartAsync();
+        await using var _1 = h;
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        var owner = new OAuthUser { Subject = "sub-1" };
+        var user = Signed("sub-1");
+        for (var i = 0; i < WaitingChanges.Max; i++) Assert.NotNull(waiting.Ask(user, $"k{i}", "t", "f", "c", mustList: true));
+        Assert.Null(waiting.Ask(user, "new", "t", "f", "c", mustList: true));
+        Assert.NotNull(waiting.Ask(Signed("sub-2"), "theirs", "t", "f", "c", mustList: true)); // the limit is each owner's own
+        Assert.NotNull(waiting.Decide(owner, waiting.For(owner)[0].Change.Id, approve: false));
+        Assert.NotNull(waiting.Ask(user, "new", "t", "f", "c", mustList: true));
+        Assert.Equal(WaitingChanges.Max, waiting.For(owner).Count);
+    }
+
+    [Fact]
+    public async Task With_too_many_changes_open_no_form_goes_out_that_could_not_be_ended()
+    {
+        var (h, token) = await StartAsync();
+        await using var _ = h;
+        var waiting = h.App.Services.GetRequiredService<WaitingChanges>();
+        for (var i = 0; i < WaitingChanges.MaxOpen; i++) Assert.NotNull(waiting.Ask(Signed(OwnerSubject), $"k{i}", "t", "f", "c"));
+        foreach (var path in new[] { "mrtr", "session" })
+        {
+            var asked = false;
+            await using var mcp = await ConnectAsync(h, token, "ticks, " + path, _ => { asked = true; return new(Harness.Owner("accept")); });
+            Assert.Contains("too many changes", await CallAsync(mcp));
+            Assert.False(asked);
+        }
+        Assert.Equal(0, Posts(h));
     }
 
     [Fact]

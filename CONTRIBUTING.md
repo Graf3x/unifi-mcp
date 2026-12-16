@@ -64,8 +64,9 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   `approve` field comes back as the JSON `true`. A write tool asks through `WriteApproval.DecideAsync`, which returns
   the form in the result for a 2026-07-28 request and sends it as `elicitation/create` on a session, under a request id
   of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A signed-in client's change also waits on
-  the owner's `/approvals` page (`WaitingChanges`, ADR 0004). A client with neither is refused, unless the owner set
-  `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; only then does `confirm` run a write.
+  the owner's `/approvals` page (`WaitingChanges`, ADR 0004). A client with neither is refused. With
+  `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, set by the owner, a client without the form uses `confirm` instead of the page, signed
+  in or not; only then does `confirm` run a write.
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.
 - **Devices:** a rule about a console device record (online, its state, a port's flags or look, what is plugged in

@@ -37,8 +37,13 @@ not approve any write, and the confirm fallback did not apply, because it is onl
 
 ## Consequences
 
-- Changes and approvals live in memory; a restart forgets them. An owner's page holds 50. Past that a new change is turned
-  away (a form still goes out), because dropping an old one could lose a yes or forget a form that can still be ticked.
+- Changes and approvals live in memory; a restart forgets them. An owner's page holds 50. Past that a new change is not
+  listed, because dropping an old one could lose a yes. A client with the form still gets it, and the change is kept off the
+  page, so a later approval there ends that form too. Past 500 open changes no form goes out.
+- An approval belongs to the sign-in, not to one app. Another app signed in by the same owner that asks for exactly the same
+  change can use it. The owner approved that change, and it is still sent once.
+- An approval is used up when the write starts, not when it succeeds. If the call ends before the console is asked, nothing
+  is sent and the owner must approve again. The other order could send a change twice.
 - A form that comes back declined or cancelled does not undo an approval on the page: the server cannot tell the owner's no
   from one the client gave by itself. The answer tells the model the approval stands, and the owner can take it back.
 - The model must repeat the call exactly. If it alters anything, the owner sees a new change to approve.

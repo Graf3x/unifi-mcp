@@ -81,6 +81,8 @@ internal static partial class PathReading
         return hops;
     }
 
+    /// <param name="moved">The station names a device that is not known to be the first hop: another one, or the first hop
+    /// has no MAC to tell. Its port or signal then says nothing about this path.</param>
     public static PathClient Client(JsonElement c, JsonElement sta, PathDevice? first, out bool moved)
     {
         string connection = Text(c, "type") switch { "VPN" or "TELEPORT" => "vpn", "WIRED" => "wired", "WIRELESS" => "wifi", _ => "unknown" };
@@ -90,8 +92,8 @@ internal static partial class PathReading
         // The station and official path can be snapshots of different attachments.
         var parent = connection == "wifi" ? "ap_mac" : "sw_mac";
         var named = Text(sta, parent).Length > 0;
-        moved = connection is "wired" or "wifi" && named && first?.Mac is { } mac &&
-            !(Mac(sta, parent) is { } stationParent && DeviceReading.SameMac(stationParent, mac));
+        moved = connection is "wired" or "wifi" && named &&
+            !(first?.Mac is { } mac && Mac(sta, parent) is { } stationParent && DeviceReading.SameMac(stationParent, mac));
         var port = connection == "wired" && named && !moved ? Port(sta, "sw_port") : null;
         var wifi = connection == "wifi" && !moved;
         LinkEvidence? link = null;

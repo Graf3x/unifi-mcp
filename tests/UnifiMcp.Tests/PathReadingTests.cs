@@ -44,6 +44,23 @@ public class PathReadingTests
         Assert.Contains("Second", weakest.Reason);
     }
 
+    [Theory]
+    [InlineData("WIRED", true, null)]
+    [InlineData("WIRED", true, "aa:bb:cc:dd:ee:01")]
+    [InlineData("WIRELESS", false, null)]
+    [InlineData("WIRELESS", false, "aa:bb:cc:dd:ee:01")]
+    public void Station_evidence_goes_on_the_first_hop_only_when_its_mac_matches(string type, bool wired, string? mac)
+    {
+        static JsonElement Json(object o) => JsonSerializer.SerializeToElement(o);
+        var c = Json(new { type, name = "c", uplinkDeviceId = "d1" });
+        var sta = Json(new { is_wired = wired, sw_mac = "aa:bb:cc:dd:ee:01", ap_mac = "aa:bb:cc:dd:ee:01", sw_port = 3, wired_rate_mbps = 1000, signal = -60, channel = 36 });
+        var first = new PathDevice(mac is null ? Json(new { id = "d1" }) : Json(new { id = "d1", macAddress = mac }), default, default);
+        var endpoint = PathReading.Client(c, sta, first, out var moved);
+        Assert.Equal(mac is null, moved);
+        Assert.Equal(mac is null, endpoint.Link is null);
+        Assert.Equal(wired && mac is not null ? 3 : null, endpoint.SwitchPort);
+    }
+
     [Fact]
     public void Half_duplex_without_a_reported_speed_still_explains_the_flag()
     {

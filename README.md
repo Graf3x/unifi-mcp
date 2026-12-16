@@ -14,8 +14,9 @@ on your network next to one UniFi Network console, and it only reads unless you 
   ([What you can ask](#what-you-can-ask)).
 - **Read-only by default.** With writes on, each change is shown to you whole on a form you accept or decline, and the
   model cannot approve it for you. If the client does not show the form, you approve the change on
-  [your approvals page](#when-no-form-appears) if you signed the client in; otherwise it is refused writes unless you
-  allow the [confirm fallback](#writes).
+  [your approvals page](#when-no-form-appears) if you signed the client in, and otherwise it is refused writes. The one
+  exception is yours to turn on: with the [confirm fallback](#writes), a client that says it has no form lets the model
+  approve its own writes.
 - **Credentials stay out of the chat.** Wi-Fi passphrases, per-network keys and hotspot voucher codes the console sends
   back become `[redacted]` before Claude sees them, unless you choose to show voucher codes. The API key is never
   logged or returned ([Safety](#safety)).
@@ -964,7 +965,8 @@ If you connected the client by signing in (guides 2 and 3), approve the change o
 A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
 a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
 have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page holds
-50 changes; when it is full, decide some before Claude asks for more. It forgets everything when the server restarts.
+50 changes. When it is full, a new one is not listed until one leaves: you decline it, it is sent, or its time runs out.
+The page forgets everything when the server restarts.
 
 A client that uses the tailnet, the LAN token or `MCP_ACCESS_TOKEN` has no approvals page. Use a client that shows the form,
 or make the change in the UniFi console.
