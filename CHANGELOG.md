@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.15.0-views.3
+
 ### Added
 
 - An approvals page at `/approvals`, behind the owner's sign-in, for clients that do not show the confirmation form. Some
