@@ -331,14 +331,15 @@ public sealed class RedactionTests : IDisposable
 
     /// <summary>
     /// Redaction counts every bundled document's markings, so a field only a newer document marks is hidden even on a
-    /// server whose document is older: here a guest's password, which 11.1.56 marks, is hidden in an answer of the
-    /// default document's operations.
+    /// server whose document is older: here a guest's password, which 11.1.56 marks, is hidden on a server that uses
+    /// 11.0.104, which has no guest operations.
     /// </summary>
     [Fact]
     public void A_secret_only_a_newer_document_marks_is_hidden_whatever_document_is_in_use()
     {
-        var guests = BundledDocuments.Embedded.Catalog(BundledDocuments.Embedded.Documents[^1]).Find("get_guests")!;
-        Assert.Null(OpenApiCatalog.Load().Find("get_guests"));
+        var bundle = BundledDocuments.Embedded;
+        var guests = bundle.Catalog(bundle.Documents[^1]).Find("get_guests")!;
+        Assert.Null(bundle.Catalog(bundle.Find("11.0.104")!).Find("get_guests"));
         var answer = FakeUnifi.Page($$$"""{"id":"g1","personalWifiPassword":{"ssid":"Guest WiFi","password":"{{{Passphrase}}}"}}""");
         Assert.DoesNotContain(Passphrase, Redaction.Answer(guests, answer, new Settings()));
         Assert.Contains(BundledDocuments.Embedded.Manifest.Generated.Secrets["getGuests"], f => f.Field == "password");

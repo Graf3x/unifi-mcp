@@ -10,10 +10,10 @@ public class CatalogTests
     [Fact]
     public void Every_operation_in_the_document_becomes_one_tool()
     {
-        Assert.Equal(73, Catalog.Operations.Count);
-        Assert.Equal(41, Catalog.Operations.Count(o => !o.IsWrite));
-        Assert.Equal(32, Catalog.Operations.Count(o => o.IsWrite));
-        Assert.Equal(73, Catalog.Operations.Select(o => o.ToolName).Distinct().Count());
+        Assert.Equal(79, Catalog.Operations.Count);
+        Assert.Equal(43, Catalog.Operations.Count(o => !o.IsWrite));
+        Assert.Equal(36, Catalog.Operations.Count(o => o.IsWrite));
+        Assert.Equal(79, Catalog.Operations.Select(o => o.ToolName).Distinct().Count());
     }
 
     [Theory]

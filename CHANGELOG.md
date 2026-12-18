@@ -7,6 +7,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Two newer API documents: 11.1.61, official (11.1.65 shares its contract), and 11.2.48, a community copy and now the
+  newest, which a console on 11.2.50 or later also gets, with a warning, until its own document comes in. 11.2.48 adds a
+  `TAILSCALE` source filter to firewall policies, a 6 GHz basic data rate, the `HOME_CONNECT` mDNS service, and allows a
+  switch stack of one unit. Official copies of 10.2.105 and 11.0.104 replace the community 10.2.105 and the official
+  11.0.97, with the same contracts; consoles on 11.0.89 to 11.0.104 now get 11.0.104. The bundle is now 16 documents,
+  10.0.162 to 11.2.48: 10 official and 6 community copies.
 - An approvals page at `/approvals`, behind the owner's sign-in, for clients that do not show the confirmation form. Some
   say they can and then cancel it or never answer, as Claude Code does when another app hosts it, and until now that left
   no way to approve a write. The page shows the whole change. An approval there holds once, for 10 minutes, for that exact
@@ -74,6 +80,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The four hotspot guest writes (`issue_personal_wifi_password`, `revoke_personal_wifi_password`, `unauthorize_guest`,
+  `unauthorize_guests`) join the default write set on a console on 11.1.56 or later: the official 11.1.61 has them, so
+  they are no longer community-only. With writes on, the default document lists 51 tools (was 47). Name the writes you
+  want in `UNIFI_WRITE_TOOLS` to keep them out.
+- The default API document, used when the console's version can't be read, is the official 11.1.61 instead of 11.0.97.
+  `UNIFI_API_DOCUMENT=11.0.97` now stops the server, since that file is gone: pin `11.0.104`, the same contract.
+- 11.2.48 drops `NOT` from `CompoundFilterExpression.operator`, recorded with its reason in the manifest's `removals`.
+  It is harmless: no operation uses that schema, which only describes the filter grammar, the server builds no filters
+  with it, and 11.2.48 documents negation as `not(<expression>)` instead.
 - `getting_started` says that a client *says* it can show the form, which is all the server knows. When a form comes back
   cancelled, the answer says what the owner can do, and that `UNIFI_ALLOW_CONFIRM_FALLBACK` does not help there.
 - The audit log names the path and the client on the `asked` line, and says when a form was never answered.

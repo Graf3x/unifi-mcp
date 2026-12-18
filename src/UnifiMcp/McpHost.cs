@@ -43,13 +43,14 @@ public static class McpHost
     /// <param name="sessionMode">Tests only: how the HTTP transport keeps sessions. Null is <see cref="SessionMode"/>.</param>
     /// <param name="sseKeepAlive">Tests only: write an SSE comment on a held /mcp stream (POST or GET) idle this long. Null is
     /// <see cref="KeepAlive"/>; <see cref="TimeSpan.Zero"/> turns it off.</param>
+    /// <param name="documents">Tests only: the API documents to choose from. Null is <see cref="BundledDocuments.Embedded"/>.</param>
     public static WebApplication Build(Settings settings, HttpMessageHandler? unifi = null, Action<WebApplicationBuilder>? configure = null,
         Func<HttpContext, Listener>? listenerOf = null, HttpMessageHandler? google = null, IReadOnlyList<string>? unknownNameWarnings = null,
-        ConsoleReading? startup = null, HttpServerSessionMode? sessionMode = null, TimeSpan? sseKeepAlive = null)
+        ConsoleReading? startup = null, HttpServerSessionMode? sessionMode = null, TimeSpan? sseKeepAlive = null, BundledDocuments? documents = null)
     {
         // First, so a bad UNIFI_API_DOCUMENT, or a name in UNIFI_WRITE_TOOLS that is no write tool, stops startup before
         // anything is built. The document chosen here gives the tool list and the write tools for the life of the process.
-        var documents = BundledDocuments.Embedded;
+        documents ??= BundledDocuments.Embedded;
         if (documents.CheckSetting(settings.ApiDocument) is { } badDocument) throw new ArgumentException(badDocument);
         var boot = documents.Match(startup, settings.ApiDocument);
         // The host's ConsoleVersion is built with the host, after this; the operations ask it only once tools are called.
