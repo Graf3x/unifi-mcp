@@ -35,8 +35,17 @@ public class WriteToolsReadmeTests
     [Fact]
     public void A_write_only_community_copies_have_says_so()
     {
-        var row = Regex.Match(ReadmeBlock(), @"(?m)^\| `issue_personal_wifi_password` \|.*$").Value;
+        // No shipped write is community-only since 11.1.61, so this is the bundle as it was up to 11.1.58.
+        var row = Regex.Match(WriteToolsTable.Markdown(HistoricBundles.UpTo11_1_58), @"(?m)^\| `issue_personal_wifi_password` \|.*$").Value;
         Assert.EndsWith("| 11.1.56, community copy only |", row);
+    }
+
+    [Fact]
+    public void A_write_an_official_document_has_says_only_its_version()
+    {
+        var row = Regex.Match(ReadmeBlock(), @"(?m)^\| `issue_personal_wifi_password` \|.*$").Value;
+        Assert.EndsWith("| 11.1.56 |", row);
+        Assert.DoesNotContain("community copy only", ReadmeBlock());
     }
 
     private static string ReadmeBlock()

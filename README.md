@@ -29,12 +29,12 @@ on your network next to one UniFi Network console, and it only reads unless you 
   an identical read within 10 seconds comes from cache. One composite answer makes at most 100 requests and reads at
   most 32 MB ([FAQ](#faq)).
 - **A short tool list, matched to your console.** Up to 79 operations of the official API are generated from the
-  API document that fits your console's version. The reads share one tool, so Claude sees 15 tools, or about 47 with
+  API document that fits your console's version. The reads share one tool, so Claude sees 15 tools, or about 51 with
   writes on ([Tools](#tools)).
 
-It is built with .NET 10 and the official `ModelContextProtocol` SDK. It bundles 14 API documents, 10.0.162 to 11.1.58,
+It is built with .NET 10 and the official `ModelContextProtocol` SDK. It bundles 16 API documents, 10.0.162 to 11.2.48,
 in `openapi/network/`, and at startup uses the one that fits your console's version, or the newest official one,
-11.0.97, when it can't read it ([FAQ](#faq)). Claude Code can also connect directly, on the same machine, over your tailnet or across your
+11.1.61, when it can't read it ([FAQ](#faq)). Claude Code can also connect directly, on the same machine, over your tailnet or across your
 LAN, and clients that send a fixed header can use an access token. OpenAI's Codex uses it on the same routes, and asks
 you on the same form before a write ([Codex](#codex-cli-ide-extension-and-app)). Each release image must start healthy as a non-root
 user on a read-only filesystem, on amd64 and arm64, before any tag points at it.
@@ -71,10 +71,10 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 ## Tools
 
 - Up to 79 operations of the official API, from the API document that fits the console: on the default document,
-  11.0.97, that is 73, 41 reads and 32 writes. The reads run through one tool, `call_read_operation` (its `operation`
+  11.1.61, that is 79, 43 reads and 36 writes. The reads run through one tool, `call_read_operation` (its `operation`
   lists them), which keeps the tool list short: Claude picks tools less well past 30 to 50. The writes are a
   destructive tool each, listed only when writes are on. `search_operations` finds an operation and
-  `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 47 on 11.0.97.
+  `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 51 on 11.1.61.
 - 4 task-oriented composites: `who_is_on_network_faq`, `client_path_faq`, `dhcp_reservation_faq`, `network_health_faq`.
 - 6 read-only diagnostics the official API does not cover, from the console's internal API (the one its own UI uses):
   `system_log`, `internet_health_faq`, `wifi_health_faq`, `client_diagnostics_faq`, `device_diagnostics_faq`,
@@ -981,8 +981,9 @@ while `UNIFI_ALLOW_WRITES` is off, but the names are still checked, so a typo sh
 `getting_started` tells the model how many write tools you allowed.
 
 With `UNIFI_WRITE_TOOLS` empty, a write that so far only [community copies](#faq) of the API document have stays off
-until you name it, or until an official document has it. Today that is the four hotspot guest writes of UniFi Network
-11.1.56 and later, one of which sets a guest's Wi-Fi password.
+until you name it, or until an official document has it. No bundled write is like that today: the four hotspot guest
+writes of UniFi Network 11.1.56 and later, one of which sets a guest's Wi-Fi password, were until the official 11.1.61
+document came in.
 
 The write tools are chosen when the server starts, from the document that fits the console then. If you upgrade the
 console while the server runs, `describe_operation`, `search_operations` and `call_read_operation` follow the new
@@ -1021,10 +1022,10 @@ there it means "10.0.162 or earlier". The table is generated (`dotnet run --proj
 | `create_vouchers` | Hotspot | Generate Vouchers | no | 10.0.162 |
 | `delete_voucher` | Hotspot | Delete Voucher | yes | 10.0.162 |
 | `delete_vouchers` | Hotspot | Delete Vouchers | yes | 10.0.162 |
-| `issue_personal_wifi_password` | Hotspot | Issue Personal WiFi Password | no | 11.1.56, community copy only |
-| `revoke_personal_wifi_password` | Hotspot | Revoke Personal WiFi Password | yes | 11.1.56, community copy only |
-| `unauthorize_guest` | Hotspot | End Hotspot Guest Access | yes | 11.1.56, community copy only |
-| `unauthorize_guests` | Hotspot | End Hotspot Guest Access by Filter | yes | 11.1.56, community copy only |
+| `issue_personal_wifi_password` | Hotspot | Issue Personal WiFi Password | no | 11.1.56 |
+| `revoke_personal_wifi_password` | Hotspot | Revoke Personal WiFi Password | yes | 11.1.56 |
+| `unauthorize_guest` | Hotspot | End Hotspot Guest Access | yes | 11.1.56 |
+| `unauthorize_guests` | Hotspot | End Hotspot Guest Access by Filter | yes | 11.1.56 |
 | `create_network` | Networks | Create Network | no | 10.0.162 |
 | `delete_network` | Networks | Delete Network | yes | 10.0.162 |
 | `update_network` | Networks | Update Network | no | 10.0.162 |
@@ -1057,7 +1058,7 @@ If such a typo is what stops the server starting, the warning is printed next to
 | `UNIFI_CERT_TRUST` | `pin` | `ca` checks a CA-issued certificate instead of a pin. |
 | `UNIFI_ALLOW_WRITES` | `false` | Exactly `true` lists the write tools; see [Writes](#writes). |
 | `UNIFI_WRITE_TOOLS` | none (all) | With writes on, only these write tools, by exact name, comma or space separated; see [Writes](#writes). A name that is no bundled document's write tool stops the server. |
-| `UNIFI_API_DOCUMENT` | `auto` | Which bundled API document to use: `auto` matches the console's version, `official` does the same among Ubiquiti's own documents only, and an exact bundled version (e.g. `11.0.97`) pins that one; see [FAQ](#faq). Any other value stops the server. |
+| `UNIFI_API_DOCUMENT` | `auto` | Which bundled API document to use: `auto` matches the console's version, `official` does the same among Ubiquiti's own documents only, and an exact bundled version (e.g. `11.1.61`) pins that one; see [FAQ](#faq). Any other value stops the server. |
 | `UNIFI_REVEAL_SECRETS` | none | `voucher-codes` shows hotspot voucher codes in answers; see [Safety](#safety). Any other value stops the server. |
 | `UNIFI_ALLOW_CONFIRM_FALLBACK` | `false` | Exactly `true` lets a client that cannot show the confirmation form write with `confirm`, so the model approves its own writes there; see [Writes](#writes). |
 | `MCP_PUBLIC_BASE_URL` | none | The connector's public origin, e.g. `https://unifi.example.com`. |
@@ -1114,13 +1115,13 @@ internal API returns, such as device keys.
 
 **I have several sites.** Every tool takes `siteId` (a UUID or a site name); `UNIFI_SITE` sets the default. If two sites share a name, use the UUID: the server refuses a name that fits more than one site.
 
-**Which UniFi versions work?** UniFi Network 10.0.162 and later. The server bundles 14 API documents, 10.0.162 to
-11.1.58, one for each version of the API's contract (its operations and their shapes). At startup it asks the console
+**Which UniFi versions work?** UniFi Network 10.0.162 and later. The server bundles 16 API documents, 10.0.162 to
+11.2.48, one for each version of the API's contract (its operations and their shapes). At startup it asks the console
 its version once (`GET /v1/info`, 5 seconds, no retry) and uses the document of that exact version, or else of the
 nearest lower version a document exists for: no operation has ever been removed, so everything that document lists is
 on the console. A console newer than every document gets the newest, and one older than 10.0.162 the oldest, each with
 a warning. When the version can't be read (the console is still booting, say), it uses the newest official one,
-11.0.97, and says why. The tool list is fixed for the life of the server, since Claude caches it; any later read of
+11.1.61, and says why. The tool list is fixed for the life of the server, since Claude caches it; any later read of
 the console's version (`unifi_status`, `get_info`, the setup page) moves `describe_operation`, `search_operations` and
 `call_read_operation` onto the matching document, and a restart rebuilds the tool list for it (new write tools after
 an upgrade). Until then, a read renamed since that document goes by whichever of its names `call_read_operation`

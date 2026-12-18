@@ -80,6 +80,9 @@ operations and their shapes) changes inside patch series as well as between mino
   the nearest lower one; `verify` refuses a removed enum value or a changed path parameter, as it does a removed
   operation, unless the manifest's `removals` say why; the smoke-check script; and digest pins. New documents still
   come in only through the owner's pull request.
+- 2026-12-17: the bundle has 16 documents, 10.0.162 to 11.2.48, and the default is the official 11.1.61. The four
+  hotspot guest writes of 11.1.56 became official in 11.1.61, so no write is community-only now and they are in the
+  default set.
 - A local document file, or the console serving its own document, would cover a brand-new build without a release.
   Neither is planned.
 
