@@ -53,9 +53,9 @@ public class VersionTests
     }
 
     [Theory]
-    [InlineData("11.0.97", "11.0.97 (official), the console's own version")]
-    [InlineData("11.0.99", "11.0.97 (official), the same contract as the console's 11.0.99")]
-    [InlineData("11.0.104", "11.0.97 (official), the nearest lower to the console's 11.0.104 (it serves 11.0.99)")]
+    [InlineData("11.1.61", "11.1.61 (official), the console's own version")]
+    [InlineData("11.1.65", "11.1.61 (official), the same contract as the console's 11.1.65")]
+    [InlineData("11.1.70", "11.1.61 (official), the nearest lower to the console's 11.1.70 (it serves 11.1.65)")]
     public async Task Status_names_the_document_and_how_it_fits_with_no_warning(string console, string line)
     {
         await using var h = await Harness.StartAsync(console: console);
@@ -65,20 +65,20 @@ public class VersionTests
         Assert.Contains($"- Server: unifi-mcp {Versions.Server}", text);
         Assert.Contains($"- API document: UniFi Network API {line}", text);
         Assert.Contains($"- Console: UniFi Network {console}", text);
-        Assert.Contains("- Bundled documents: 14, from 10.0.162 to 11.1.58", text);
+        Assert.Contains("- Bundled documents: 16, from 10.0.162 to 11.2.48", text);
         Assert.DoesNotContain("Warn", text);
     }
 
     [Fact]
     public async Task A_console_upgraded_after_startup_is_followed_and_the_write_tools_need_a_restart()
     {
-        await using var h = await Harness.StartAsync(console: "11.0.97");
-        h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"11.1.58"}""");
+        await using var h = await Harness.StartAsync(console: "11.1.61");
+        h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"11.2.48"}""");
         var (text, _) = await h.CallAsync("unifi_status");
-        Assert.Contains("- API document: UniFi Network API 11.1.58 (community copy, beezly/unifi-apis @ ", text);
-        Assert.Contains("- Console: UniFi Network 11.1.58", text);
+        Assert.Contains("- API document: UniFi Network API 11.2.48 (community copy, beezly/unifi-apis @ ", text);
+        Assert.Contains("- Console: UniFi Network 11.2.48", text);
         var warn = text[text.IndexOf("- Warn: ", StringComparison.Ordinal)..];
-        Assert.Contains("chosen at startup from 11.0.97: restart the server to pick up new write tools", warn);
+        Assert.Contains("chosen at startup from 11.1.61: restart the server to pick up new write tools", warn);
 
         await h.CallAsync("unifi_status");
         Assert.Single(h.Logs.Entries, e => e.Level == LogLevel.Warning && e.Line.Contains("restart the server", StringComparison.Ordinal));
@@ -87,11 +87,11 @@ public class VersionTests
     [Fact]
     public async Task A_console_older_than_the_startup_document_asks_for_a_restart_to_rebuild_the_tool_list()
     {
-        await using var h = await Harness.StartAsync(console: "11.0.97");
+        await using var h = await Harness.StartAsync(console: "11.1.61");
         h.Unifi.WithSite().Route("GET", "/v1/info", """{"applicationVersion":"10.0.162"}""");
         var (text, _) = await h.CallAsync("unifi_status");
         var warn = text[text.IndexOf("- Warn: ", StringComparison.Ordinal)..];
-        Assert.Contains("the tool list was built at startup from 11.0.97, a newer document: restart the server to rebuild it for this console.", warn);
+        Assert.Contains("the tool list was built at startup from 11.1.61, a newer document: restart the server to rebuild it for this console.", warn);
         Assert.DoesNotContain("new write tools", warn);
     }
 
@@ -258,7 +258,7 @@ public sealed class ConsoleVersionTests : IDisposable
     private int Warnings() => _logs.Entries.Count(e => e.Level == LogLevel.Warning);
 
     [Theory]
-    [InlineData(200, """{"applicationVersion":"11.0.97"}""", true, false, "11.0.97", null, false)]
+    [InlineData(200, """{"applicationVersion":"11.1.61"}""", true, false, "11.1.61", null, false)]
     [InlineData(200, "{}", true, false, null, null, true)]
     [InlineData(200, """{"applicationVersion":5}""", true, false, null, null, true)]
     [InlineData(200, "[]", true, false, null, null, true)]
@@ -303,7 +303,7 @@ public sealed class ConsoleVersionTests : IDisposable
     [Fact]
     public async Task A_version_the_startup_document_fits_is_silent()
     {
-        foreach (var seen in new[] { Document, "11.0.99", "11.0.104" })
+        foreach (var seen in new[] { Document, "11.1.65", "11.1.70" })
         {
             _fake.Route("GET", "/v1/info", $$"""{"applicationVersion":"{{seen}}"}""");
             Assert.Null((await _version.ReadAsync(default)).Warning);
@@ -348,7 +348,7 @@ public sealed class ConsoleVersionTests : IDisposable
         [
             $"- Server: unifi-mcp {Versions.Server}",
             $"- API document: UniFi Network API {Document} (official), the default: the console's version was not read (the server has not asked the console yet)",
-            "- Bundled documents: 14, from 10.0.162 to 11.1.58",
+            "- Bundled documents: 16, from 10.0.162 to 11.2.48",
             "- Console: not read yet (unifi_status reads it)",
         ], _version.Lines(null));
         Assert.Equal(["- Console: could not read it: Could not reach the console."], _version.ConsoleLines(ConsoleReading.NoAnswer("Could not reach the console.")));
