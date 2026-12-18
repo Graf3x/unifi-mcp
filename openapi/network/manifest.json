@@ -1,5 +1,5 @@
 {
-  "default": "11.0.97",
+  "default": "11.1.61",
   "documents": [
     {
       "version": "10.0.162",
@@ -43,13 +43,13 @@
     },
     {
       "version": "10.2.105",
-      "source": "community",
-      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/5a589adeeb687bdaa83e5acc1d7d88c35beb0da4/unifi-network/10.2.105.json",
-      "commit": "5a589adeeb687bdaa83e5acc1d7d88c35beb0da4",
-      "blob": "96a2274e280c8ebfd34ce9073035c126c30581fc",
-      "sha256": "04040c724bb5329c6b9cf117573f9cd96d21a5a47bd28af22c47b0d228aafac5",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v10.2.105/openapi.json",
+      "commit": null,
+      "blob": "5bda7f6f83ac666c82e8eb53f957cc5c6dcec964",
+      "sha256": "ab692ddf7b0e3a1fc7b3a2155c68c607d73189f862ef64a35e9433899433ae29",
       "contract": "45517bc5a8a96102226cbeff39187a90ae24b82e65576198519344f63f712907",
-      "retrieved": "2026-12-01"
+      "retrieved": "2026-12-18"
     },
     {
       "version": "10.3.58",
@@ -112,14 +112,14 @@
       "retrieved": "2026-12-01"
     },
     {
-      "version": "11.0.97",
+      "version": "11.0.104",
       "source": "official",
-      "url": "https://developer.ui.com/network/v11.0.97/openapi.json",
+      "url": "https://developer.ui.com/network/v11.0.104/openapi.json",
       "commit": null,
-      "blob": "8111abe521c4e4b13d9f8b98324d6a5db7d47039",
-      "sha256": "0828aa9f017cce92cd035429c7e19c933d0b3387c561aac17c468b4c2ca8be66",
+      "blob": "ce272a5b22a0383b3e0972007c79a1db5c3cc159",
+      "sha256": "1d92945c5ce12f0ef4ca21240b7b653a63f8c216a8be6d3b30d3df1634a469be",
       "contract": "5d8d4098ed98ffe52cbc8ca1cb9ab213d59d650b21ddd061eebb1c46f9fbb600",
-      "retrieved": "2026-12-01"
+      "retrieved": "2026-12-18"
     },
     {
       "version": "11.1.50",
@@ -140,6 +140,26 @@
       "sha256": "a994c44bc294d1b9d7783dd1f29b2d0ad9e8ce335cf2127ceb644e259172216b",
       "contract": "0c01119a556016bc61383ad94465b5f12fc0799c1afc29d6c86abf723905419e",
       "retrieved": "2026-12-01"
+    },
+    {
+      "version": "11.1.61",
+      "source": "official",
+      "url": "https://developer.ui.com/network/v11.1.61/openapi.json",
+      "commit": null,
+      "blob": "5e9104ed9376e6b41a57d975497cf95a1ee91ce1",
+      "sha256": "70092bb6fe5f8a3e7c9628ffa31eecf309efdc9a6d5e793142ce3f32a342f587",
+      "contract": "60267ec0cf64d4a069b38fa84e49adedf758d4f5c4cd89de2849cd5b7111e081",
+      "retrieved": "2026-12-18"
+    },
+    {
+      "version": "11.2.48",
+      "source": "community",
+      "url": "https://raw.githubusercontent.com/beezly/unifi-apis/bf3b7bb1f43164faf9061c3b63579fa69ad0b53c/unifi-network/11.2.48.json",
+      "commit": "bf3b7bb1f43164faf9061c3b63579fa69ad0b53c",
+      "blob": "39f50b0340b43aed4bc9a24b939b87e691b7131b",
+      "sha256": "0fd0c1e6a4bb22ee769148c2214c657b7bb9fd37b7430debfcdfb4b8074f07e7",
+      "contract": "091b1fdb0b1dbb3ddc3a9b6f9645db6beabe564d0ab77074f7f4732dc638c476",
+      "retrieved": "2026-12-18"
     }
   ],
   "versions": {
@@ -182,14 +202,19 @@
     "10.6.109": "10.6.109",
     "11.0.81": "11.0.83",
     "11.0.83": "11.0.83",
-    "11.0.89": "11.0.97",
-    "11.0.94": "11.0.97",
-    "11.0.97": "11.0.97",
-    "11.0.99": "11.0.97",
+    "11.0.89": "11.0.104",
+    "11.0.94": "11.0.104",
+    "11.0.97": "11.0.104",
+    "11.0.99": "11.0.104",
+    "11.0.103": "11.0.104",
+    "11.0.104": "11.0.104",
     "11.1.47": "11.1.50",
     "11.1.50": "11.1.50",
     "11.1.56": "11.1.58",
-    "11.1.58": "11.1.58"
+    "11.1.58": "11.1.58",
+    "11.1.61": "11.1.61",
+    "11.1.65": "11.1.61",
+    "11.2.48": "11.2.48"
   },
   "renames": [
     {
@@ -215,7 +240,13 @@
       "reason": "Matches the description rule only because its description says whether the guest chose the password. The value is a boolean, never the password itself. Reviewed 2026-11-30 for 11.1.56 and 11.1.58."
     }
   ],
-  "removals": [],
+  "removals": [
+    {
+      "item": "enum CompoundFilterExpression.operator: NOT",
+      "at": "11.2.48",
+      "reason": "No operation references CompoundFilterExpression; it only describes the filter grammar. Negation is still supported: 11.2.48's filter prose adds a 'Negation Expressions' section documenting not(<expression>), e.g. not(name.like('guest*')), so NOT moved out of the compound operators rather than being dropped. The server builds no filters with it. Reviewed 2026-12-17."
+    }
+  ],
   "generated": {
     "operations": [
       {
@@ -560,7 +591,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "get_guests",
@@ -568,7 +599,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/hotspot/guests",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "get_info",
@@ -584,7 +615,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/lags/{lagId}",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_lag_page",
@@ -592,7 +623,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/lags",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_mc_lag_domain",
@@ -600,7 +631,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/mc-lag-domains/{mcLagDomainId}",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_mc_lag_domain_page",
@@ -608,7 +639,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/mc-lag-domains",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_network_details",
@@ -672,7 +703,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/switch-stacks/{switchStackId}",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_switch_stack_page",
@@ -680,7 +711,7 @@
         "method": "GET",
         "path": "/v1/sites/{siteId}/switching/switch-stacks",
         "since": "10.2.78",
-        "officialSince": "10.3.47"
+        "officialSince": "10.2.78"
       },
       {
         "tool": "get_traffic_matching_list",
@@ -752,7 +783,7 @@
         "method": "POST",
         "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}/personal-wifi-password",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "patch_firewall_policy",
@@ -776,7 +807,7 @@
         "method": "DELETE",
         "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}/personal-wifi-password",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "unauthorize_guest",
@@ -784,7 +815,7 @@
         "method": "DELETE",
         "path": "/v1/sites/{siteId}/hotspot/guests/{guestId}",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "unauthorize_guests",
@@ -792,7 +823,7 @@
         "method": "DELETE",
         "path": "/v1/sites/{siteId}/hotspot/guests",
         "since": "11.1.56",
-        "officialSince": null
+        "officialSince": "11.1.61"
       },
       {
         "tool": "update_acl_rule",
