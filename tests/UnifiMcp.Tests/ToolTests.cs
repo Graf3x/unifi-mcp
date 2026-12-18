@@ -13,7 +13,7 @@ public class ToolTests
     {
         await using var h = await Harness.StartAsync();
         var tools = await h.Client.ListToolsAsync();
-        Assert.Equal(GuideAndFaqTools, tools.Count); // the 41 reads run through call_read_operation
+        Assert.Equal(GuideAndFaqTools, tools.Count); // the 43 reads run through call_read_operation
         Assert.Contains(tools, t => t.Name == "call_read_operation");
         Assert.DoesNotContain(tools, t => t.Name == "get_info");
         Assert.DoesNotContain(tools, t => t.Name == "create_acl_rule");
@@ -29,9 +29,9 @@ public class ToolTests
     {
         await using var h = await Harness.StartAsync(writes: true);
         var tools = await h.Client.ListToolsAsync();
-        Assert.Equal(32 + GuideAndFaqTools, tools.Count);
+        Assert.Equal(36 + GuideAndFaqTools, tools.Count);
         var writes = tools.Where(t => t.ProtocolTool.Annotations?.ReadOnlyHint != true).ToList();
-        Assert.Equal(32, writes.Count);
+        Assert.Equal(36, writes.Count);
         Assert.All(writes, t =>
         {
             Assert.True(t.ProtocolTool.Annotations?.DestructiveHint, t.Name);
@@ -284,7 +284,7 @@ public class GuideToolTests
         Assert.Contains("search_operations", text);
     }
 
-    // --- call_read_operation: one tool for the 41 reads ---------------------------------------------------------------
+    // --- call_read_operation: one tool for the 43 reads ---------------------------------------------------------------
 
     [Fact]
     public async Task Call_read_operation_lists_every_read_and_no_write_in_its_schema()
@@ -292,7 +292,7 @@ public class GuideToolTests
         await using var h = await Harness.StartAsync(writes: true);
         var tool = (await h.Client.ListToolsAsync()).Single(t => t.Name == "call_read_operation").ProtocolTool;
         var names = tool.InputSchema.GetProperty("properties").GetProperty("operation").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToList();
-        // The default document's 41, the 2 hotspot guest reads 11.1.56 adds, and, since this host read no version at
+        // The default document's 43, the 2 hotspot guest reads among them, and, since this host read no version at
         // startup, the 2 old names of the DPI reads an older console may still have.
         Assert.Equal(45, names.Count);
         Assert.Contains("get_info", names);

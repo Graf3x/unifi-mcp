@@ -18,7 +18,7 @@ public class ViewTests
     {
         await using var h = await Harness.StartAsync(writes: writes);
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
-        Assert.Equal(writes ? 47 : 15, tools.Count);
+        Assert.Equal(writes ? 51 : 15, tools.Count);
         var withView = tools.Where(t => t.Meta?["ui"]?["resourceUri"] is not null).ToList();
         Assert.Equal(["client_path_faq", "device_diagnostics_faq", "system_log", "who_is_on_network_faq", "wifi_health_faq"], withView.Select(t => t.Name).Order());
         foreach (var t in withView)
@@ -86,7 +86,7 @@ public class ViewTests
         await using var h = await Harness.StartAsync(writes: true);
         var tools = (await h.Client.ListToolsAsync()).Select(t => t.ProtocolTool).ToList();
         var writes = tools.Where(t => t.Annotations?.DestructiveHint == true).ToList();
-        Assert.Equal(32, writes.Count);
+        Assert.Equal(36, writes.Count);
         foreach (var t in writes)
         {
             var ui = t.Meta?["ui"];
