@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.15.0
+
 ### Added
 
 - Two newer API documents: 11.1.61, official (11.1.65 shares its contract), and 11.2.48, a community copy and now the
