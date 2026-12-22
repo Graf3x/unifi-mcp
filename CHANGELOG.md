@@ -5,6 +5,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+## 0.15.1
+
 ### Changed
 
 - The server warns at startup when a TCP `MCP_LISTEN` or `MCP_PUBLIC_LISTEN` is not `localhost` or a loopback IP (`0.0.0.0`
