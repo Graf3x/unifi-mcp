@@ -44,7 +44,8 @@ public sealed class SetupKey(TimeProvider time)
         {
             var now = time.GetUtcNow();
             while (_sessions.Count > 0 && now >= _sessions.Peek().ExpiresAt) _sessions.Dequeue();
-            return _sessions.Any(s => Same(presented, s.Value));
+            // Each one's own end counts: after the clock went back, the queue is not in the order they end.
+            return _sessions.Any(s => now < s.ExpiresAt && Same(presented, s.Value));
         }
     }
 

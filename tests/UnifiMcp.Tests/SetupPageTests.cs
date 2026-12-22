@@ -254,6 +254,26 @@ public sealed partial class SetupPageTests
     }
 
     [Fact]
+    public void A_session_ends_on_time_when_the_clock_went_back_before_it_was_opened()
+    {
+        var clock = new SettableClock { Now = new DateTimeOffset(2026, 1, 1, 12, 1, 0, TimeSpan.Zero) };
+        var key = new SetupKey(clock);
+        var first = key.Open();
+        clock.Now -= TimeSpan.FromMinutes(1);
+        var second = key.Open(); // behind the first in the queue, but it ends a minute earlier
+
+        clock.Now += SetupKey.SessionLifetime;
+        Assert.True(key.IsSession(first));
+        Assert.False(key.IsSession(second));
+    }
+
+    private sealed class SettableClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
     public async Task Only_the_setup_listener_serves_the_page_and_it_serves_nothing_else()
     {
         await using var s = await StartAsync();

@@ -202,6 +202,23 @@ public sealed class ConsoleTransportTests : IDisposable
         Assert.DoesNotContain(key, System.Text.Json.JsonSerializer.Serialize(parsed.RootElement, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
     }
 
+    // JSON inside a JSON string doubles the backslash. The key goes there too, and what is left is still valid JSON.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task A_key_behind_more_than_one_backslash_is_scrubbed_and_the_answer_stays_json(int backslashes)
+    {
+        var written = $"{new string('\\', backslashes)}u{(int)Harness.ApiKey[0]:x4}{Harness.ApiKey[1..]}";
+        _fake.Route("GET", "/v1/info", $$"""{"note":"path C:\\x {{written}} end"}""");
+
+        var r = await Get(new ConsoleTransport(Harness.NewSettings(_dir), _fake));
+
+        Assert.DoesNotContain(Harness.ApiKey[1..], r.Body);
+        using var parsed = System.Text.Json.JsonDocument.Parse(r.Body);
+        Assert.Equal(@"path C:\x [redacted] end", parsed.RootElement.GetProperty("note").GetString());
+    }
+
     [Fact]
     public async Task Escapes_that_do_not_spell_the_key_are_left_alone()
     {

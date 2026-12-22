@@ -288,8 +288,9 @@ public sealed class ConsoleTransport : IDisposable
         var pattern = new StringBuilder();
         foreach (var c in key)
         {
-            // The character itself, or its escape with the hex digits in either case.
-            pattern.Append("(?:").Append(Regex.Escape(c.ToString())).Append(@"|\\u");
+            // The character itself, or its escape with the hex digits in either case. JSON inside a JSON string doubles the
+            // backslash, so a run of them goes as a whole: half a pair left behind would make the answer invalid JSON.
+            pattern.Append("(?:").Append(Regex.Escape(c.ToString())).Append(@"|\\+u");
             foreach (var digit in ((int)c).ToString("x4", CultureInfo.InvariantCulture))
                 pattern.Append(char.IsAsciiLetter(digit) ? $"[{digit}{char.ToUpperInvariant(digit)}]" : digit.ToString());
             pattern.Append(')');
