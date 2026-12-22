@@ -167,6 +167,41 @@ public sealed class SmokeCheckTests
         Assert.Equal(1, code);
         Assert.StartsWith("smoke: FAIL: healthz", lines[0]);
         Assert.Contains("lan", lines[0]);
+        AssertStoppedAtHealthz(lines);
+        Assert.Equal(["/healthz"], server.Seen.Exchanges.Select(e => e.Path));
+    }
+
+    [Theory]
+    [InlineData(503, "lan")]  // not healthy
+    [InlineData(200, null)]   // something else on the port: no Unifi-Mcp-Listener header
+    [InlineData(200, "tailnet")]
+    public async Task No_request_carries_the_token_after_a_failed_healthz(int status, string? listener)
+    {
+        var seen = new ConcurrentQueue<(string Path, bool Authorized)>();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var other = builder.Build();
+        other.Run(context =>
+        {
+            seen.Enqueue((context.Request.Path.Value ?? "", context.Request.Headers.ContainsKey("Authorization")));
+            if (listener is not null) context.Response.Headers["Unifi-Mcp-Listener"] = listener;
+            context.Response.StatusCode = status;
+            return Task.CompletedTask;
+        });
+        await other.StartAsync();
+
+        var (code, lines) = Run(Token, other.Urls.Single(), "lan");
+        Assert.Equal(1, code);
+        AssertStoppedAtHealthz(lines);
+        Assert.Equal([("/healthz", false)], seen);
+    }
+
+    /// <summary>The healthz failure is the only check reported, and the output says why the others did not run.</summary>
+    private static void AssertStoppedAtHealthz(string[] lines)
+    {
+        Assert.StartsWith("smoke: FAIL: healthz", Assert.Single(lines, l => l.StartsWith("smoke: FAIL: ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(lines, l => l.StartsWith("smoke: ok: ", StringComparison.Ordinal));
+        Assert.Equal("smoke: failed; the token was not sent, so the other checks did not run", lines[^1]);
     }
 
     [Fact]
@@ -181,11 +216,11 @@ public sealed class SmokeCheckTests
     }
 
     [Fact]
-    public void Nothing_answering_fails_every_check()
+    public void Nothing_answering_fails_healthz_and_stops()
     {
         var (code, lines) = Run(Token, $"http://127.0.0.1:{FreePort()}");
         Assert.Equal(1, code);
-        Assert.Equal(4, lines.Count(l => l.StartsWith("smoke: FAIL: ", StringComparison.Ordinal)));
+        AssertStoppedAtHealthz(lines);
     }
 
     [Fact]

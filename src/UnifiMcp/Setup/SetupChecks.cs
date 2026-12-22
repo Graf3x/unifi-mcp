@@ -295,11 +295,14 @@ public sealed class SetupChecks(Settings settings, UnifiClient client, Connector
             var offTailnet = funnel ? " This machine may reach a ts.net address over your tailnet, which doesn't prove Funnel works, so check once from a phone off Wi-Fi and off Tailscale." : "";
             if (status == 200 && body.Trim() == "ok")
             {
-                if (r.Headers.TryGetValues(McpHost.HealthListenerHeader, out var via) && via.FirstOrDefault() is { } listener && listener != "public")
+                if (r.Headers.TryGetValues(McpHost.HealthListenerHeader, out var via) && via.FirstOrDefault() is { Length: > 0 } listener && listener != "public")
                     return new("tunnel", CheckStatus.Fail, $"{host} reaches this server's {listener} listener, not the connector's.",
                         listener == "tailnet"
                             ? "That socket admits whoever names an allowed login, and from the internet anyone can. Point the public address at run-public/public.sock only, and never at run/mcp.sock."
                             : "Point the public address at run-public/public.sock only.", Tunnel);
+                if (string.IsNullOrEmpty(via?.FirstOrDefault()))
+                    return new("tunnel", CheckStatus.Warn, $"{host} answered ok, but without the {McpHost.HealthListenerHeader} header that says which listener it reached.",
+                        "Another service may be answering there, or something in between removes the header. Check that the public address points at run-public/public.sock only." + offTailnet, Tunnel);
                 return new("tunnel", CheckStatus.Ok, reached, offTailnet.Length == 0 ? null : offTailnet.TrimStart());
             }
             if (status == 503 && body.Contains("isn't set up", StringComparison.Ordinal))

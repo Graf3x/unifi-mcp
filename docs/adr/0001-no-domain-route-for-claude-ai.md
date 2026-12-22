@@ -17,8 +17,10 @@ on for the tailnet, and the `funnel` node attribute in the tailnet policy (`tail
 
 What the internet reaches is the same as with the Cloudflare tunnel: the public socket's routes and nothing else
 (`RouteTable`), behind the same sign-in. Anyone can load the sign-in page and register a client; a client gets tokens
-only after the owner signs in with the code from the log (5 wrong tries end a code, 10 codes an hour) or a listed
-Google account. The tailnet socket and the setup page stay off the internet either way.
+only after the owner signs in with a code or a listed Google account. A caller gets 5 wrong tries at a code, and 100
+from all callers together end it; the sign-in page makes at most 10 codes an hour. The setup page has a code of its own,
+outside those limits (20 an hour, ended by 1,000 wrong tries), so strangers who use up the first kind do not lock the
+owner out while that page is on. The tailnet socket and the setup page stay off the internet either way.
 
 ## How it differs from the Cloudflare tunnel
 
@@ -27,7 +29,10 @@ Google account. The tailnet socket and the setup page stay off the internet eith
 - **Better: fewer accounts.** No domain and no Cloudflare account. Many self-hosters already run Tailscale.
 - **Worse: no edge in front.** Cloudflare can absorb floods and apply rate limits before a request reaches the host
   (guide 2 already asks for no challenge or WAF rule on the hostname, since Claude's servers cannot pass one). With
-  Funnel, every request reaches the server, and its own limits are all there is. They stay per caller: tailscaled's
+  Funnel, every request reaches the server, and its own limits are all there is: rate limits on authorize, consent, code
+  sign-in, registration and token requests, 64 KB for the body of any public request but `/mcp`'s, and at most 1,000 registrations
+  that were never used. The ceiling on a code's wrong tries, the hourly number of codes and the registrations are counted
+  over all callers. The rate limits stay per caller: tailscaled's
   HTTP proxy strips a client's `X-Forwarded-*` and sends every request it proxies with `Host: localhost`, the name in
   `X-Forwarded-Host` and the source in `X-Forwarded-For`, whether it came from the internet or from a tailnet device
   that reached the same name over MagicDNS. Only an internet request also carries `Tailscale-Funnel-Request: ?1`. With

@@ -260,6 +260,9 @@ public partial class FaqTests
             Assert.True(JsonNode.DeepEquals(flags, client["link"]!["flags"]));
             Assert.Equal(0, (int)v["weakest"]!["link"]!);
             Assert.Equal(ViewText.Note, ((string)v["weakest"]!["reason"]!).Length);
+            // The answer's own sentence names the client as its prose shows names: one line, cut.
+            Assert.Contains($" between {ConsoleJson.Shown(name)} and ", text);
+            Assert.DoesNotContain(name, text[text.IndexOf("**Weakest link:**", StringComparison.Ordinal)..]);
         }
         else
         {

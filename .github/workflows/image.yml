@@ -2,12 +2,13 @@
 # architecture, and starts it through tools/image-gate.sh (healthy startup as a non-root user on a read-only filesystem,
 # the setup listener kept apart), so a broken image shows before a release.
 # On a v* tag: builds the multi-arch image (linux/amd64, linux/arm64) and pushes it to ghcr.io/<owner>/unifi-mcp by
-# digest only, runs the same gate on that exact digest on both architectures, and only then tags it <version>,
-# <major>.<minor> and latest. A gate failure leaves an untagged digest that nothing points at. Uses only GITHUB_TOKEN.
+# digest only, runs the same gate on that exact digest on both architectures, attests it, and only then tags it <version>,
+# <major>.<minor> and latest. A failure before the tags leaves an untagged digest that nothing points at. Uses only
+# GITHUB_TOKEN.
 # A prerelease tag (a hyphen in it, e.g. v1.2.3-rc.1) gets only its own version and leaves latest alone.
-# After the tags, promote checks the version tag names the gated index digest itself, and only then attests that digest:
-# SLSA build provenance and an SPDX SBOM, stored with GitHub (gh attestation verify, SECURITY.md). Then release makes the
-# GitHub release from the version's CHANGELOG section, and registry lists server.json in the MCP Registry.
+# promote attests the gated index digest first: SLSA build provenance and an SPDX SBOM, stored with GitHub (gh attestation
+# verify, SECURITY.md). It then tags that digest, and last checks the version tag names it. Then release makes the GitHub
+# release from the version's CHANGELOG section, and registry lists server.json in the MCP Registry.
 # tools/release.sh prepares the version bump; nothing here pushes to a branch.
 # A new GHCR package starts private: make it public under the package's settings so others can pull without logging in.
 # ubuntu-24.04-arm is GitHub's hosted arm64 runner (public repositories); a private fork needs its own arm64 runner there.
@@ -223,41 +224,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
-      - name: Tag the gated digest
-        env:
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          # The same platform images the gate started, under the release tags; nothing is rebuilt.
-          # shellcheck disable=SC2046 # one "-t <tag>" word pair per tag
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") "${IMAGE}@${DIGEST}"
-          # Check it: the first tag lists exactly the platform images of the gated digest.
-          version=$(jq -cr '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          platforms() {
-            docker buildx imagetools inspect --raw "$1" \
-              | jq -r '.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") | .digest' | sort
-          }
-          # Each inspection in an assignment of its own, so a failed one stops the step instead of reading as empty.
-          gated=$(platforms "${IMAGE}@${DIGEST}")
-          tagged=$(platforms "$version")
-          if [ -z "$gated" ]; then echo "no platform images under ${IMAGE}@${DIGEST}" >&2; exit 1; fi
-          diff <(printf '%s\n' "$gated") <(printf '%s\n' "$tagged")
-          echo "Tagged ${IMAGE}@${DIGEST}:"; jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON"
-      # Attestations are made for one digest; a user verifies by tag. So the version tag must resolve to that very index,
-      # not to an equivalent one, before anything is signed.
-      - name: The version tag is the gated index
-        env:
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: |
-          set -euo pipefail
-          version=$(jq -cr '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
-          manifest=$(docker buildx imagetools inspect "$version" --format '{{json .Manifest}}')
-          tagged=$(jq -r '.digest' <<< "$manifest")
-          if [ "$tagged" != "$DIGEST" ]; then
-            echo "$version resolves to $tagged, not the gated $DIGEST: nothing is attested" >&2
-            exit 1
-          fi
-          echo "$version is $DIGEST"
+      # The SBOM and both attestations come before any tag: they need only the digest, and if one fails the release stops
+      # with nothing a user can pull by tag.
       # SPDX 2.3, read from the gated index (Syft takes this runner's platform from it; both are built from one source).
       - name: SBOM of the gated image
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
@@ -280,6 +248,41 @@ jobs:
           subject-digest: ${{ needs.image.outputs.digest }}
           sbom-path: sbom.spdx.json
           push-to-registry: false
+      - name: Tag the gated digest
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # The same platform images the gate started, under the release tags; nothing is rebuilt.
+          # shellcheck disable=SC2046 # one "-t <tag>" word pair per tag
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") "${IMAGE}@${DIGEST}"
+          # Check it: the first tag lists exactly the platform images of the gated digest.
+          version=$(jq -cr '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          platforms() {
+            docker buildx imagetools inspect --raw "$1" \
+              | jq -r '.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") | .digest' | sort
+          }
+          # Each inspection in an assignment of its own, so a failed one stops the step instead of reading as empty.
+          gated=$(platforms "${IMAGE}@${DIGEST}")
+          tagged=$(platforms "$version")
+          if [ -z "$gated" ]; then echo "no platform images under ${IMAGE}@${DIGEST}" >&2; exit 1; fi
+          diff <(printf '%s\n' "$gated") <(printf '%s\n' "$tagged")
+          echo "Tagged ${IMAGE}@${DIGEST}:"; jq -r '.tags[]' <<< "$DOCKER_METADATA_OUTPUT_JSON"
+      # The attestations are for one digest; a user verifies by tag. So the version tag must resolve to that very index, not
+      # to an equivalent one, before the release is announced (the release and registry jobs need this one).
+      - name: The version tag is the gated index
+        env:
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          version=$(jq -cr '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")
+          manifest=$(docker buildx imagetools inspect "$version" --format '{{json .Manifest}}')
+          tagged=$(jq -r '.digest' <<< "$manifest")
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "$version resolves to $tagged, not the gated and attested $DIGEST" >&2
+            exit 1
+          fi
+          echo "$version is $DIGEST"
 
   # The GitHub release for the tag, its notes the version's CHANGELOG section. A hyphenated version is a prerelease.
   release:

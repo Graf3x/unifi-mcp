@@ -7,67 +7,124 @@ using Microsoft.AspNetCore.Authentication;
 namespace UnifiMcp;
 
 /// <summary>
-/// The one-time codes of MCP_SIGNIN=code. At most one code is live: ten digits, valid for <see cref="Lifetime"/>, good for
-/// one sign-in, and thrown away after <see cref="MaxAttempts"/> wrong guesses. At most <see cref="MaxCodesPerHour"/> new
-/// codes per hour, so guessing stays hopeless however many addresses an attacker uses. In memory only: a restart forgets it.
+/// The one-time codes of MCP_SIGNIN=code: ten digits, valid for <see cref="Lifetime"/>, good for one sign-in. At most two
+/// are live: the one the sign-in page writes to the log for whoever asks, and the one the setup page gives the owner, which
+/// anonymous traffic can neither ask for nor easily end. A caller gets <see cref="MaxAttempts"/> wrong guesses at a code, so
+/// one caller cannot take it from another; a code is thrown away only after <see cref="MaxTotalAttempts"/> from all callers
+/// (<see cref="MaxSetupAttempts"/> for the setup page's). With the hourly caps on new codes, guessing stays hopeless however
+/// many addresses an attacker uses. In memory only: a restart forgets it.
 /// </summary>
 public sealed class SignInCodes(TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
     public const int MaxAttempts = 5;
+    public const int MaxTotalAttempts = 100;
     public const int MaxCodesPerHour = 10;
+    public const int MaxSetupAttempts = 1000;
+    public const int MaxSetupCodesPerHour = 20;
 
     private readonly Lock _lock = new();
-    private readonly Queue<DateTimeOffset> _issued = new();
-    private string? _code;
-    private DateTimeOffset _expiresAt;
-    private int _failures;
+    private readonly Slot _page = new(MaxTotalAttempts, MaxCodesPerHour);
+    private readonly Slot _setup = new(MaxSetupAttempts, MaxSetupCodesPerHour);
 
     public sealed record Active(string Code, DateTimeOffset ExpiresAt);
 
-    /// <summary>The live code, or a new one; null when <see cref="MaxCodesPerHour"/> were issued in the last hour.</summary>
+    /// <summary>The sign-in page's live code, or a new one; null when <see cref="MaxCodesPerHour"/> were issued in the last hour.</summary>
     public Active? Current()
     {
         lock (_lock)
         {
             var now = time.GetUtcNow();
-            if (_code is not null && now < _expiresAt) return new(_code, _expiresAt);
-            _code = null;
-            while (_issued.Count > 0 && now - _issued.Peek() >= TimeSpan.FromHours(1)) _issued.Dequeue();
-            if (_issued.Count >= MaxCodesPerHour) return null;
-            _code = string.Create(CultureInfo.InvariantCulture, $"{RandomNumberGenerator.GetInt32(100_000):D5}-{RandomNumberGenerator.GetInt32(100_000):D5}");
-            _expiresAt = now + Lifetime;
-            _failures = 0;
-            _issued.Enqueue(now);
-            return new(_code, _expiresAt);
+            return _page.Live(now) ?? _page.Issue(now);
         }
     }
 
-    /// <summary>The live code, if there is one; never issues a new one (the setup page waits with this).</summary>
+    /// <summary>
+    /// The setup page's live code, or a new one; null when none is live and <see cref="MaxSetupCodesPerHour"/> were issued in
+    /// the last hour. A code some caller has no tries left at is replaced: that caller may be the owner.
+    /// </summary>
+    public Active? CurrentForSetup()
+    {
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            var live = _setup.Live(now);
+            return live is not null && !_setup.AnyoneShutOut ? live : _setup.Issue(now) ?? live;
+        }
+    }
+
+    /// <summary>A live code, the setup page's own first, if there is one; never issues a new one (the setup page waits with this).</summary>
     public Active? Peek()
     {
         lock (_lock)
-            return _code is not null && time.GetUtcNow() < _expiresAt ? new(_code, _expiresAt) : null;
+        {
+            var now = time.GetUtcNow();
+            return _setup.Live(now) ?? _page.Live(now);
+        }
     }
 
-    /// <summary>True once for the live code (spaces and the dash are ignored); a wrong guess counts toward <see cref="MaxAttempts"/>.</summary>
-    public bool TryRedeem(string? presented)
+    /// <summary>
+    /// True once for a live code (spaces and the dash are ignored), which ends both. A wrong guess counts against
+    /// <paramref name="caller"/> (<see cref="OAuthEndpoints.ClientBucket"/>) at each live code; a caller with no tries left is
+    /// refused even the right one, and adds nothing more to the total.
+    /// </summary>
+    public bool TryRedeem(string? presented, string caller)
     {
         var digits = Encoding.ASCII.GetBytes(new string((presented ?? "").Where(char.IsAsciiDigit).ToArray()));
         lock (_lock)
         {
-            if (_code is null || time.GetUtcNow() >= _expiresAt)
-            {
-                _code = null;
-                return false;
-            }
-            if (CryptographicOperations.FixedTimeEquals(digits, Encoding.ASCII.GetBytes(_code.Replace("-", "", StringComparison.Ordinal))))
-            {
-                _code = null;
-                return true;
-            }
-            if (++_failures >= MaxAttempts) _code = null;
+            var now = time.GetUtcNow();
+            // No short cut: a wrong guess counts at both, and the time taken does not say which one a right guess met.
+            if (!(_page.Matches(digits, caller, now) | _setup.Matches(digits, caller, now))) return false;
+            _page.Retire();
+            _setup.Retire();
+            return true;
+        }
+    }
+
+    /// <summary>One live code with its tries and its hourly allowance. Used under the lock only.</summary>
+    private sealed class Slot(int maxTotal, int maxPerHour)
+    {
+        private readonly Queue<DateTimeOffset> _issued = new();
+        /// <summary>Wrong tries by caller. Every entry took a counted try, so there are never more than the total allows.</summary>
+        private readonly Dictionary<string, int> _failures = new(StringComparer.Ordinal);
+        private Active? _live;
+        private int _total;
+
+        public bool AnyoneShutOut => _failures.Values.Any(n => n >= MaxAttempts);
+
+        public Active? Live(DateTimeOffset now)
+        {
+            if (_live is not null && now >= _live.ExpiresAt) Retire();
+            return _live;
+        }
+
+        /// <summary>A new code in place of the live one; null (and the live one kept) when the hour's allowance is used up.</summary>
+        public Active? Issue(DateTimeOffset now)
+        {
+            while (_issued.Count > 0 && now - _issued.Peek() >= TimeSpan.FromHours(1)) _issued.Dequeue();
+            if (_issued.Count >= maxPerHour) return null;
+            Retire();
+            _issued.Enqueue(now);
+            return _live = new(string.Create(CultureInfo.InvariantCulture, $"{RandomNumberGenerator.GetInt32(100_000):D5}-{RandomNumberGenerator.GetInt32(100_000):D5}"), now + Lifetime);
+        }
+
+        public bool Matches(byte[] digits, string caller, DateTimeOffset now)
+        {
+            if (Live(now) is not { } live) return false;
+            var failures = _failures.GetValueOrDefault(caller);
+            if (failures >= MaxAttempts) return false;
+            if (CryptographicOperations.FixedTimeEquals(digits, Encoding.ASCII.GetBytes(live.Code.Replace("-", "", StringComparison.Ordinal)))) return true;
+            _failures[caller] = failures + 1;
+            if (++_total >= maxTotal) Retire();
             return false;
+        }
+
+        public void Retire()
+        {
+            _live = null;
+            _failures.Clear();
+            _total = 0;
         }
     }
 }
@@ -96,7 +153,8 @@ public static class CodeSignIn
                 {
                     log.LogWarning("No new sign-in code: {Max} were issued in the last hour (from {Ip})", SignInCodes.MaxCodesPerHour, OAuthEndpoints.ClientIp(http));
                     await Pages.WriteAsync(http.Response, StatusCodes.Status429TooManyRequests,
-                        Pages.ErrorPage("Too many sign-in codes", "Too many sign-in codes were asked for in the last hour. Try again later."));
+                        // Still with the form: the setup page has codes of its own, and this is where they are typed.
+                        FormPage(returnUrl, "Too many sign-in codes were asked for in the last hour. Try again later, or enter a code from the server's setup page."));
                     return Results.Empty;
                 }
                 // The one place the code appears: whoever can read this log is the owner.
@@ -113,11 +171,11 @@ public static class CodeSignIn
                 var form = await http.Request.ReadFormAsync(ct);
                 var returnUrl = LocalReturnUrl(form["returnUrl"].ToString());
                 var log = lf.CreateLogger(LogCategory);
-                if (!codes.TryRedeem(form["code"].ToString()))
+                if (!codes.TryRedeem(form["code"].ToString(), OAuthEndpoints.ClientBucket(http)))
                 {
                     log.LogWarning("Code sign-in refused from {Ip}", OAuthEndpoints.ClientIp(http));
                     await Pages.WriteAsync(http.Response, StatusCodes.Status400BadRequest, FormPage(returnUrl,
-                        "That code isn't right, or it was used or has expired. Reload this page and use the code the server log shows now."));
+                        $"That code isn't right, or it was used or has expired. Reload this page and use the code the server log shows now. After {SignInCodes.MaxAttempts} wrong tries you need another code: get one on the setup page, or wait until this one expires."));
                     return Results.Empty;
                 }
 

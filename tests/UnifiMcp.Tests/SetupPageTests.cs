@@ -39,7 +39,7 @@ public sealed partial class SetupPageTests
     {
         public List<Uri> Seen { get; } = [];
         public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } =
-            _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") };
+            _ => Healthy("public");
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -172,7 +172,7 @@ public sealed partial class SetupPageTests
     [InlineData("http://127.0.0.1:5198", "http://127.0.0.1:5198/setup?key=")]
     [InlineData("http://[::1]:6000", "http://[::1]:6000/setup?key=")]
     public void The_logged_link_is_one_a_browser_on_the_host_can_open(string listen, string start) =>
-        Assert.StartsWith(start, SetupPage.Link(new Settings { SetupListen = listen }, new SetupKey()));
+        Assert.StartsWith(start, SetupPage.Link(new Settings { SetupListen = listen }, new SetupKey(TimeProvider.System)));
 
     // ---- Access ----------------------------------------------------------------------------------------------------
 
@@ -186,6 +186,10 @@ public sealed partial class SetupPageTests
         var html = await r.Content.ReadAsStringAsync();
         Assert.Contains("Open this page from the server", html);
         Assert.DoesNotContain(s.Host.LatestSignInCode(), html);
+        // Nor what the server is or guards, to someone without the link.
+        Assert.DoesNotContain(s.Host.Settings.BaseUrl.Authority, html);
+        Assert.DoesNotContain(Versions.Server, html);
+        Assert.Contains("Look for the line that starts with <code>Setup page:</code>", html);
         Assert.Equal(HttpStatusCode.Unauthorized, (await s.PostAsync("/setup/api/code")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await s.PostAsync("/setup/api/check/console")).StatusCode);
     }
@@ -218,6 +222,35 @@ public sealed partial class SetupPageTests
         Assert.Contains("frame-ancestors 'none'", csp);
         Assert.Equal("no-store", page.Headers.CacheControl!.ToString());
         Assert.Contains("Checks", await page.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task A_session_ends_after_its_lifetime_however_much_it_was_used()
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        Assert.Contains($"max-age={(int)SetupKey.SessionLifetime.TotalSeconds}", s.Jar.LastSetCookie(SetupPage.CookieName)!.ToLowerInvariant());
+        var cookie = $"{SetupPage.CookieName}={s.Jar.Get(new Uri(SetupOrigin + "/setup"), SetupPage.CookieName)!.Value}";
+        async Task<HttpResponseMessage> With(HttpMethod method, string path)
+        {
+            // Sent by hand, as a copied cookie would be: the browser's own copy ends with its Max-Age.
+            var r = WithSetup(new HttpRequestMessage(method, path));
+            r.Headers.Add("Cookie", cookie);
+            if (method == HttpMethod.Post) r.Content = JsonContent.Create(new { @new = true });
+            return await s.Host.NewClient().SendAsync(r);
+        }
+
+        s.Host.TimeProvider.Advance(SetupKey.SessionLifetime - TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.OK, (await With(HttpMethod.Get, "/setup")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await With(HttpMethod.Post, "/setup/api/code")).StatusCode);
+
+        s.Host.TimeProvider.Advance(TimeSpan.FromMinutes(1));
+        var page = await With(HttpMethod.Get, "/setup");
+        Assert.Equal(HttpStatusCode.Unauthorized, page.StatusCode);
+        Assert.Contains("expired", await page.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await With(HttpMethod.Post, "/setup/api/code")).StatusCode);
+        await s.UnlockAsync(); // the link still opens a new session
+        Assert.Equal(HttpStatusCode.OK, (await s.Http.GetAsync("/setup")).StatusCode);
     }
 
     [Fact]
@@ -322,6 +355,29 @@ public sealed partial class SetupPageTests
         Assert.Equal(HttpStatusCode.SeeOther, (await s.Host.PostCodeAsync(code)).StatusCode);
         var gone = await (await s.PostAsync("/setup/api/code")).Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(JsonValueKind.Null, gone.GetProperty("code").ValueKind);
+    }
+
+    [Fact]
+    public async Task Anonymous_traffic_cannot_use_up_the_page_s_codes()
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        for (var i = 0; i < SignInCodes.MaxCodesPerHour; i++)
+        {
+            await s.Host.Http.GetAsync(CodeSignIn.Path);
+            await CodeSignInTests.BurnAsync(s.Host, s.Host.LatestSignInCode(), i);
+        }
+
+        var r = await s.PostAsync("/setup/api/code", new { @new = true });
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        var code = (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString()!;
+        // The sign-in page issues no code of its own now, but still takes that one.
+        var signIn = await s.Host.Http.GetAsync(CodeSignIn.Path);
+        Assert.Equal(HttpStatusCode.TooManyRequests, signIn.StatusCode);
+        Assert.Contains("name=\"code\"", await signIn.Content.ReadAsStringAsync());
+        // Wrong tries that would burn the sign-in page's code leave this one.
+        await CodeSignInTests.BurnAsync(s.Host, code, 200);
+        Assert.Equal(HttpStatusCode.SeeOther, (await s.Host.PostCodeAsync(code)).StatusCode);
     }
 
     [Fact]
@@ -512,6 +568,20 @@ public sealed partial class SetupPageTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task A_health_answer_that_names_no_listener_is_a_warning(string? listener)
+    {
+        await using var s = await StartAsync();
+        await s.UnlockAsync();
+        s.Outbound.Respond = _ => Healthy(listener);
+        var check = await s.CheckAsync("tunnel");
+        Assert.Equal("Warn", check.GetProperty("status").GetString());
+        Assert.Contains(McpHost.HealthListenerHeader, check.GetProperty("summary").GetString());
+        Assert.Contains("run-public/public.sock", check.GetProperty("detail").GetString());
+    }
+
+    [Theory]
     [InlineData("https://box.tail1234.ts.net")]
     [InlineData("https://unifi.example.com")]
     public async Task A_public_address_that_reaches_the_tailnet_socket_fails(string address)
@@ -682,6 +752,36 @@ public sealed partial class SetupPageTests
         await s.UnlockAsync();
         var codex = Codex(await s.Http.GetStringAsync("/setup"));
         Assert.Contains("<p class=\"aside warn\">The connector isn't ready yet; the Connector check says why.</p>", codex);
+    }
+
+    [Fact]
+    public async Task A_data_key_that_does_not_open_the_keyring_still_opens_the_page_that_explains_it()
+    {
+        // One data folder outlives both hosts, as ./data does across a restart with another UNIFI_MCP_DATA_KEY.
+        var dataDir = Directory.CreateTempSubdirectory("unifi-mcp-setup-key").FullName;
+        try
+        {
+            await using (var first = await StartAsync(tweak: x => x with { DataDir = dataDir }))
+                await first.Host.App.Services.GetRequiredService<ITokenIssuer>().GetSigningKeyAsync();
+
+            await using var s = await StartAsync(tweak: x => x with { DataDir = dataDir, DataKey = DataKeyTests.KeyB });
+            await s.UnlockAsync();
+            Assert.Equal(HttpStatusCode.OK, (await s.Http.GetAsync("/setup")).StatusCode);
+            var check = await s.CheckAsync("connector");
+            Assert.Equal("Fail", check.GetProperty("status").GetString());
+            Assert.Contains("UNIFI_MCP_DATA_KEY does not match", check.GetProperty("summary").GetString());
+            Assert.Contains("put the old value back", check.GetProperty("detail").GetString());
+            // The public side still fails closed.
+            foreach (var path in new[] { "/connections", "/healthz", CodeSignIn.Path })
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, (await s.Host.Http.GetAsync(path)).StatusCode);
+            var mcp = await s.Host.Http.PostAsync("/mcp", new StringContent("{}", Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, mcp.StatusCode);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            Directory.Delete(dataDir, recursive: true);
+        }
     }
 
     [Fact]

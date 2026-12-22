@@ -4,6 +4,7 @@
 #   MCP_PUBLIC_BASE_URL is https://<machine>.<tailnet>.ts.net, TUNNEL_TOKEN stays empty, and
 #   COMPOSE_FILE=docker-compose.funnel.yml makes every plain `docker compose` command use this file.
 #   mkdir -p data run run-public   # create these as you, so the container (PUID:PGID) can write to them
+#   chmod 700 data run run-public  # and closed to other accounts on this machine
 #   sudo tailscale funnel --bg unix:$PWD/run-public/public.sock
 #   docker compose -f docker-compose.funnel.yml up -d
 #

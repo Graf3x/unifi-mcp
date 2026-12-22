@@ -252,6 +252,29 @@ public sealed class ConsoleReadsTests : IDisposable
         Assert.Equal(ConsoleReads.Burst, InternalReads());
     }
 
+    // The console's own words for a refusal are shown, but no more of them than of any other console error.
+    [Fact]
+    public async Task A_refusal_in_the_answers_meta_is_cut_like_any_console_error()
+    {
+        _fake.Route("GET", $"{Classic}/stat/device", $$"""{"meta":{"rc":"error","msg":"api.err.{{new string('x', 5_000)}}"},"data":[]}""");
+        var site = await _reads.SiteAsync(null, default);
+
+        var e = await Assert.ThrowsAsync<UnifiError>(() => site.DevicesAsync(default));
+
+        Assert.StartsWith("The console refused GET /api/s/default/stat/device: api.err.xxx", e.Message);
+        Assert.EndsWith("x....", e.Message);
+        Assert.InRange(e.Message.Length, 500, 600);
+    }
+
+    [Fact]
+    public async Task A_short_refusal_in_the_answers_meta_is_shown_whole()
+    {
+        _fake.Route("GET", $"{Classic}/stat/device", """{"meta":{"rc":"error","msg":"api.err.NoSiteContext"},"data":[]}""");
+        var site = await _reads.SiteAsync(null, default);
+        var e = await Assert.ThrowsAsync<UnifiError>(() => site.DevicesAsync(default));
+        Assert.Equal("The console refused GET /api/s/default/stat/device: api.err.NoSiteContext.", e.Message);
+    }
+
     [Fact]
     public async Task A_site_whose_internal_name_the_internal_api_cannot_take_is_refused_before_any_read()
     {

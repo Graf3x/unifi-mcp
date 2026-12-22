@@ -66,7 +66,7 @@ The one person allowed to use the server: a listed Google address, or whoever ho
 _Avoid_: user, admin, account
 
 **Write approval**:
-The owner's yes to one change to the network, given for that change alone on a confirmation form that shows the whole change, by ticking its one field, approve, and accepting. An accept without approve ticked is a no. The form reaches a 2026-07-28 client in the tool's result, and a client that used the initialize handshake as an elicitation on its session (ADR 0003). A yes holds once, for that exact request and arguments, and lapses within minutes. On a session, the call that showed the form must still be open: a yes that arrives after the server has seen it end sends nothing. In a tool result, the yes comes back with a later call, carried by a token bound to that request, its arguments and its caller, which is spent when used. The owner can also give it on the approvals page, for a client that does not show the form. A change too big to show whole is refused, and so is any write from a client that has neither the form nor an approvals page, unless the owner turned on the confirm fallback. Not the same as consent, which lets a client connect at all.
+The owner's yes to one change to the network, given for that change alone on a confirmation form that shows the whole change, by ticking its one field, approve, and accepting. An accept without approve ticked is a no. The form reaches a 2026-07-28 client in the tool's result, and a client that used the initialize handshake as an elicitation on its session (ADR 0003). A yes holds once, for that exact request and arguments, and lapses within minutes. On a session, the call that showed the form must still be open: a yes that arrives after the server has seen it end sends nothing. In a tool result, the yes comes back with a later call, carried by a token bound to that request, its arguments and its caller, which is spent when used. The server has only the client's word that the owner gave it: whoever controls the client can send a yes of their own. The owner can also give it on the approvals page, for a client that does not show the form. A change too big to show whole is refused, and so is any write from a client that has neither the form nor an approvals page, unless the owner turned on the confirm fallback. Not the same as consent, which lets a client connect at all.
 _Avoid_: consent, permission, confirmation (except the form itself)
 
 **Approvals page**:
@@ -82,7 +82,7 @@ The owner's opt-in (UNIFI_ALLOW_CONFIRM_FALLBACK) that lets a client without the
 _Avoid_: preview approval, confirm approval
 
 **Admission**:
-The decision that an identity is the owner under the current settings. It is made again each time the identity is used, so changing the allowed addresses or the sign-in method ends access for anyone who no longer qualifies.
+The decision that an identity is the owner under the current settings. It is made again each time the identity is used, so changing the allowed addresses or the sign-in method ends access for anyone who no longer qualifies. An access token already issued is not looked at again: it works until it expires, within about an hour.
 _Avoid_: authorization, allow-listing
 
 **Client**:
@@ -90,7 +90,7 @@ An application that asks for access on the owner's behalf, such as Claude or Cod
 _Avoid_: app, connector (the connector is this server's public side)
 
 **Registration**:
-A client that introduced itself to this server and was given an id. Registering alone grants nothing. It is kept while a consent, refresh token or code points at it; otherwise it is removed a day after registering if it was never used, or 30 days after its last use.
+A client that introduced itself to this server and was given an id. Registering alone grants nothing. It is kept while a consent, refresh token or code points at it; otherwise it is removed a day after registering if it was never used, or 30 days after its last use. At most 1,000 that were never used are kept; past that, a new one takes the place of the oldest.
 _Avoid_: app registration, account
 
 **Metadata document**:
@@ -98,7 +98,7 @@ A client's description of itself, published at the address it uses as its id. It
 _Avoid_: manifest, client file
 
 **Consent**:
-The owner's standing approval of one client. It is given once and holds until it is withdrawn or its family is revoked.
+The owner's standing approval of one client. It is given once and holds until it is withdrawn or its family is revoked. A client on the owner's own computer (a loopback redirect) is still asked about at every sign-in, and a yes there keeps the consent and family that stand.
 _Avoid_: authorization, approval (a write approval is a different thing)
 
 **Family**:
@@ -123,5 +123,5 @@ A refresh token presented after it was already used. It means the token leaked, 
 _Avoid_: replay
 
 **Disconnect**:
-The owner withdrawing a client's consent on the Connections page. It revokes the family, and the client has to be approved again.
+The owner withdrawing a client's consent on the Connections page. It revokes the family, and the client has to be approved again. An access token the client already holds works until it expires.
 _Avoid_: unlink, remove

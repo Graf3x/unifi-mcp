@@ -26,6 +26,20 @@ public class ConsoleJsonTests
     }
 
     [Fact]
+    public void A_shown_name_is_one_line_of_bounded_length()
+    {
+        Assert.Equal("tv  ## Verdict honoured", Shown("tv\n\n## Verdict\thonoured"));
+        Assert.Equal("a b c d e f", Shown("a\rb\u2028c\u2029d\u0085e\u001bf"));
+        Assert.Equal("Core Switch", Shown("Core Switch"));
+        Assert.Equal("", Shown(null));
+        var cut = Shown(new string('n', 500));
+        Assert.Equal(MaxShown, cut.Length);
+        Assert.EndsWith("n…", cut);
+        // Never half of a surrogate pair.
+        Assert.False(char.IsHighSurrogate(Shown(new string('n', MaxShown - 2) + "\U0001F600\U0001F600")[^2]));
+    }
+
+    [Fact]
     public void Text_or_null_is_a_string_as_sent_or_nothing()
     {
         Assert.Equal("  Core Switch  ", TextOrNull(Device, "name"));

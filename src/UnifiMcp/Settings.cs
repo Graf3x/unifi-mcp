@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace UnifiMcp;
@@ -203,6 +204,30 @@ public sealed partial record Settings
                 || (built.SetupPage && setupEndpoint.Port == lp)))
             throw new ArgumentException("MCP_LAN_LISTEN needs a port of its own, not the one in MCP_LISTEN, MCP_PUBLIC_LISTEN or MCP_SETUP_LISTEN.");
         return built;
+    }
+
+    /// <summary>
+    /// The addresses of <see cref="Listen"/> and <see cref="PublicListen"/> that other machines may reach, for a warning at
+    /// startup. Read with Kestrel's own parser, which binds every interface for any host that is neither localhost nor an
+    /// address. A TCP <see cref="PublicListen"/> counts only beside a TCP <see cref="Listen"/>: it is not bound otherwise.
+    /// </summary>
+    public IEnumerable<(string Name, string Url)> ListensBeyondThisMachine()
+    {
+        if (Listeners.UnixPath(Listen) is not null) return [];
+        return Beyond("MCP_LISTEN", Listen).Concat(Listeners.UnixPath(PublicListen) is null ? Beyond("MCP_PUBLIC_LISTEN", PublicListen) : []);
+
+        static IEnumerable<(string, string)> Beyond(string name, string listen)
+        {
+            foreach (var url in listen.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                string host;
+                try { host = BindingAddress.Parse(url).Host; }
+                catch (FormatException) { continue; } // not an address: Kestrel stops the start on it and says so
+                if (!string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase)
+                    && !(IPAddress.TryParse(host, out var ip) && IPAddress.IsLoopback(ip)))
+                    yield return (name, url);
+            }
+        }
     }
 
     /// <summary>Whether a pin was given at all, valid or not, so the setup page can tell a typo from nothing.</summary>

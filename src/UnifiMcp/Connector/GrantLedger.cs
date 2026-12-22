@@ -50,8 +50,8 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
 
     /// <summary>
     /// The signed-in owner asks again for a client they approved before: a code if that consent still stands, or null
-    /// when the owner has to approve (no consent, or its family was revoked, since every token minted into a revoked
-    /// family is born revoked).
+    /// when the owner has to approve (no consent, one given for another scope, or its family was revoked, since every
+    /// token minted into a revoked family is born revoked).
     /// </summary>
     internal async Task<string?> AuthorizeAsync(OAuthUser user, Client client, CodeRequest request, CancellationToken ct = default)
     {
@@ -60,6 +60,13 @@ public sealed class GrantLedger(SqliteOAuthStore store, TimeProvider time, Setti
         // disconnect or a fresh approval at the same moment is never undone.
         return await store.IssueCodeUnderConsentAsync(stored, client.ConsentKey, ct) ? code : null;
     }
+
+    /// <summary>
+    /// Whether the owner's consent for a client stands: given, and its family not revoked. For a caller that only needs
+    /// to know; issuing a code checks again, in the transaction that writes it.
+    /// </summary>
+    internal async Task<bool> StandsAsync(OAuthUser owner, Client client, CancellationToken ct = default) =>
+        await store.GetConsentAsync(owner.Subject, client.ConsentKey, ct) is { } consent && !await store.IsFamilyRevokedAsync(consent.FamilyId, ct);
 
     /// <summary>
     /// The owner approves a client: a consent with a fresh family (replacing any earlier one) and its first code. Null,

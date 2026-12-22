@@ -39,6 +39,13 @@ public sealed class SqliteOAuthStore
     /// <summary>How long a used registration is kept after its last use: by then every refresh token issued to it has expired.</summary>
     public static readonly TimeSpan IdleRegistrationRetention = GrantLedger.RefreshTokenLifetime;
 
+    /// <summary>
+    /// How many registrations that were never used are kept at once. Anyone may register, from as many addresses as
+    /// they hold, so the day a registration is kept bounds nothing by itself: past this many, each new one takes the place
+    /// of the oldest that nothing points at.
+    /// </summary>
+    internal int MaxUnusedRegistrations { get; init; } = 1000;
+
     private readonly string _connectionString;
     private readonly TimeProvider _time;
 
@@ -191,11 +198,40 @@ public sealed class SqliteOAuthStore
 
     // ---- client registrations ----
 
+    /// <summary>
+    /// Stores a registration, in one transaction with the cap on those never used
+    /// (<see cref="MaxUnusedRegistrations"/>): at the cap, the oldest never-used registrations that nothing points at make
+    /// room. The new one is always stored, and one a consent, refresh token or code points at is never removed, so
+    /// what is removed leaves nothing behind that names it.
+    /// </summary>
     public async Task<ClientRegistration> CreateRegistrationAsync(ClientRegistration client, CancellationToken ct = default)
     {
         client.CreatedAt = _time.GetUtcNow();
         await using var conn = await OpenAsync(ct);
-        await using var cmd = Cmd(conn, """
+        await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(ct);
+        long unused;
+        await using (var count = Cmd(conn, "SELECT COUNT(*) FROM clients WHERE last_used_at IS NULL"))
+        {
+            count.Transaction = tx;
+            unused = (long)(await count.ExecuteScalarAsync(ct))!;
+        }
+        if (unused >= MaxUnusedRegistrations)
+        {
+            // Oldest first; rowid settles registrations made in the same millisecond.
+            await using var evict = Cmd(conn, """
+                DELETE FROM clients WHERE client_id IN (
+                    SELECT client_id FROM clients
+                    WHERE last_used_at IS NULL
+                      AND client_id NOT IN (SELECT client_id FROM consents)
+                      AND client_id NOT IN (SELECT client_id FROM refresh_tokens)
+                      AND client_id NOT IN (SELECT client_id FROM codes)
+                    ORDER BY created_at, rowid
+                    LIMIT $over)
+                """, ("$over", unused - MaxUnusedRegistrations + 1));
+            evict.Transaction = tx;
+            await evict.ExecuteNonQueryAsync(ct);
+        }
+        await using (var cmd = Cmd(conn, """
             INSERT INTO clients (client_id, client_name, redirect_uris, client_uri, logo_uri, software_id, software_version,
                                  registered_from, created_at, last_used_at)
             VALUES ($id, $name, $uris, $curi, $logo, $sid, $sver, $from, $created, $used)
@@ -205,8 +241,12 @@ public sealed class SqliteOAuthStore
             ("$curi", client.ClientUri), ("$logo", client.LogoUri),
             ("$sid", client.SoftwareId), ("$sver", client.SoftwareVersion), ("$from", client.RegisteredFrom),
             ("$created", Ms(client.CreatedAt)),
-            ("$used", client.LastUsedAt is { } u ? Ms(u) : null));
-        await cmd.ExecuteNonQueryAsync(ct);
+            ("$used", client.LastUsedAt is { } u ? Ms(u) : null)))
+        {
+            cmd.Transaction = tx;
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        await tx.CommitAsync(ct);
         return client;
     }
 
@@ -301,9 +341,10 @@ public sealed class SqliteOAuthStore
     }
 
     /// <summary>
-    /// A code under the owner's standing consent for a client, if it stands (exists, and its family is not revoked): the
-    /// code is saved into the consent's family and the consent marked used, in one transaction. False, and nothing
-    /// written, when there is no such consent.
+    /// A code under the owner's standing consent for a client, if it stands (exists, for the scope the code asks for, and
+    /// its family is not revoked): the code is saved into the consent's family and the consent marked used, in one
+    /// transaction. False, and nothing written, when there is no such consent: a code never carries a scope the owner
+    /// did not approve.
     /// </summary>
     public async Task<bool> IssueCodeUnderConsentAsync(AuthorizationCode code, string consentKey, CancellationToken ct = default)
     {
@@ -312,8 +353,8 @@ public sealed class SqliteOAuthStore
         var now = Now;
         await using (var find = Cmd(conn, $"""
             SELECT family_id FROM consents
-            WHERE user_id = $user AND client_id = $client AND NOT {FamilyRevokedSql("consents.family_id", "$cutoff")}
-            """, ("$user", code.User.Subject), ("$client", consentKey), ("$cutoff", CutoffAt(now))))
+            WHERE user_id = $user AND client_id = $client AND scope = $scope AND NOT {FamilyRevokedSql("consents.family_id", "$cutoff")}
+            """, ("$user", code.User.Subject), ("$client", consentKey), ("$scope", code.Scope), ("$cutoff", CutoffAt(now))))
         {
             find.Transaction = tx;
             if (await find.ExecuteScalarAsync(ct) is not string family) return false;

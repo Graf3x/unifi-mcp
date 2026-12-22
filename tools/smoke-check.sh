@@ -15,8 +15,9 @@
 # The initialize is at 2025-06-18, so the server opens a session (docs/adr/0003): the check carries its Mcp-Session-Id on
 # the later requests and ends it with DELETE on the way out, so a timer that runs it leaves no idle sessions behind.
 #
-# Prints one "smoke: ok:" or "smoke: FAIL:" line per check and exits 1 when any failed (2 for bad usage). It changes
-# nothing: unifi_status only reads. Needs bash and curl; nothing it prints is secret.
+# Prints one "smoke: ok:" or "smoke: FAIL:" line per check and exits 1 when any failed (2 for bad usage). When /healthz
+# fails, or names no listener or another one, it stops there: whatever answers may not be the server, so it never gets the
+# token. It changes nothing: unifi_status only reads. Needs bash and curl; nothing it prints is secret.
 set -euo pipefail
 
 base=${1:?usage: SMOKE_TOKEN=<token> tools/smoke-check.sh <address> [listener]}
@@ -74,6 +75,8 @@ elif [ -n "$want" ] && [ "$listener" != "$want" ]; then
 else
   pass "healthz -> 200 on the $listener listener"
 fi
+# Every request below carries the token.
+if [ "$failed" -ne 0 ]; then echo "smoke: failed; the token was not sent, so the other checks did not run" >&2; exit 1; fi
 
 # ---- 2. MCP initialize ----
 code=$(rpc initialize '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"unifi-mcp-smoke-check","version":"1"}}}')

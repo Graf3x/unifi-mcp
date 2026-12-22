@@ -1,6 +1,8 @@
 using System.Net.Security;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
 
 namespace UnifiMcp.Tests;
 
@@ -34,6 +36,64 @@ public class SettingsTests
     [InlineData(null, false)]
     public void The_confirm_fallback_is_on_only_for_the_literal_true(string? value, bool expected) =>
         Assert.Equal(expected, Settings.FromEnvironment(k => k == "UNIFI_ALLOW_CONFIRM_FALLBACK" ? value : null).AllowConfirmFallback);
+
+    [Theory]
+    [InlineData("http://0.0.0.0:5200")]
+    [InlineData("http://[::]:5200")]
+    [InlineData("http://*:5200")]
+    [InlineData("http://+:5200")]
+    [InlineData("http://192.168.1.10:5200")]
+    [InlineData("http://server.example.com:5200")]
+    [InlineData("http://loopback:5200")] // Uri reads this as loopback; Kestrel binds every interface for it
+    [InlineData("http://127.0.0.1:5201;http://0.0.0.0:5200")]
+    public void A_tcp_listener_beyond_this_machine_is_accepted_and_named_for_the_warning(string listen)
+    {
+        var wide = listen.Split(';')[^1];
+        var tailnet = Settings.FromEnvironment(k => k == "MCP_LISTEN" ? listen : null);
+        Assert.Equal(listen, tailnet.Listen);
+        Assert.Equal([("MCP_LISTEN", wide)], tailnet.ListensBeyondThisMachine());
+
+        var connector = Settings.FromEnvironment(k => k switch { "MCP_LISTEN" => "http://127.0.0.1:5199", "MCP_PUBLIC_LISTEN" => listen, _ => null });
+        Assert.Equal(listen, connector.PublicListen);
+        Assert.Equal([("MCP_PUBLIC_LISTEN", wide)], connector.ListensBeyondThisMachine());
+
+        // Beside a unix MCP_LISTEN a TCP public address is never bound, so there is nothing to warn about.
+        Assert.Empty(Settings.FromEnvironment(k => k == "MCP_PUBLIC_LISTEN" ? listen : null).ListensBeyondThisMachine());
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5199")]
+    [InlineData("http://localhost:5199")]
+    [InlineData("http://LOCALHOST:5199/")]
+    [InlineData("http://[::1]:5199")]
+    [InlineData("http://127.0.0.1:5199; http://[::1]:5199")]
+    [InlineData("unix:/run/other/x.sock")]
+    public void A_loopback_or_unix_listener_needs_no_warning(string listen)
+    {
+        var s = Settings.FromEnvironment(k => k is "MCP_LISTEN" or "MCP_PUBLIC_LISTEN" ? listen : null);
+        Assert.Equal(listen, s.Listen);
+        Assert.Equal(listen, s.PublicListen);
+        Assert.Empty(s.ListensBeyondThisMachine());
+    }
+
+    [Fact]
+    public async Task A_listener_beyond_this_machine_starts_with_a_warning_for_each()
+    {
+        var dir = Directory.CreateTempSubdirectory("unifi-mcp-wide").FullName;
+        try
+        {
+            var logs = new LogCapture();
+            var s = Harness.NewSettings(dir) with { Listen = "http://0.0.0.0:5199", PublicListen = "http://192.168.1.10:5200" };
+            await using var app = McpHost.Build(s, new FakeUnifi(), b => { b.WebHost.UseTestServer(); b.Logging.AddProvider(logs); }, _ => Listener.Tailnet);
+            await app.StartAsync();
+            var warnings = logs.Entries.Where(e => e.Level == LogLevel.Warning && e.Line.Contains("which other machines may reach", StringComparison.Ordinal)).Select(e => e.Line).ToList();
+            Assert.Equal(2, warnings.Count);
+            Assert.StartsWith("MCP_LISTEN listens on http://0.0.0.0:5199,", warnings[0]);
+            Assert.StartsWith("MCP_PUBLIC_LISTEN listens on http://192.168.1.10:5200,", warnings[1]);
+            await app.StopAsync();
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
 
     [Fact]
     public void A_plain_http_console_url_is_refused() =>

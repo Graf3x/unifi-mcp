@@ -10,14 +10,16 @@ namespace UnifiMcp;
 /// The setup page's key and the browser sessions it opened. The key is random per start, so a page left open from an
 /// earlier run asks for the new link. A browser that presents it gets a session value of its own in its cookie, never the
 /// key: a cookie sent somewhere it shouldn't go (another service on localhost, which shares cookies across ports) is
-/// not the link. At most <see cref="MaxSessions"/> sessions are kept; the oldest goes first.
+/// not the link. A session ends <see cref="SessionLifetime"/> after it was opened, however much it is used, so a cookie that
+/// did go there is soon worth nothing. At most <see cref="MaxSessions"/> sessions are kept; the oldest goes first.
 /// </summary>
-public sealed class SetupKey
+public sealed class SetupKey(TimeProvider time)
 {
     public const int MaxSessions = 20;
+    public static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(4);
 
     private readonly Lock _lock = new();
-    private readonly Queue<string> _sessions = new();
+    private readonly Queue<(string Value, DateTimeOffset ExpiresAt)> _sessions = new();
 
     public string Value { get; } = Random();
 
@@ -29,7 +31,7 @@ public sealed class SetupKey
         var session = Random();
         lock (_lock)
         {
-            _sessions.Enqueue(session);
+            _sessions.Enqueue((session, time.GetUtcNow() + SessionLifetime));
             while (_sessions.Count > MaxSessions) _sessions.Dequeue();
         }
         return session;
@@ -38,7 +40,12 @@ public sealed class SetupKey
     public bool IsSession(string? presented)
     {
         if (presented is not { Length: > 0 }) return false;
-        lock (_lock) return _sessions.Any(s => Same(presented, s));
+        lock (_lock)
+        {
+            var now = time.GetUtcNow();
+            while (_sessions.Count > 0 && now >= _sessions.Peek().ExpiresAt) _sessions.Dequeue();
+            return _sessions.Any(s => Same(presented, s.Value));
+        }
     }
 
     private static bool Same(string? a, string b) =>
@@ -136,8 +143,8 @@ public static class SetupPage
             var body = await http.Request.ReadFromJsonAsync<CodeRequest>(ct);
             if (body?.New != true)
                 return Results.Json(codes.Peek() is { } live ? new CodeAnswer(live.Code, live.ExpiresAt) : new CodeAnswer(null, null));
-            if (codes.Current() is not { } active)
-                return Results.Json(new { error = $"{SignInCodes.MaxCodesPerHour} codes were issued in the last hour. Try again later." }, statusCode: 429);
+            if (codes.CurrentForSetup() is not { } active)
+                return Results.Json(new { error = $"{SignInCodes.MaxSetupCodesPerHour} codes were issued in the last hour. Try again later." }, statusCode: 429);
             lf.CreateLogger(LogCategory).LogInformation("Sign-in code issued on the setup page, valid until {Expires} UTC",
                 active.ExpiresAt.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture));
             return Results.Json(new CodeAnswer(active.Code, active.ExpiresAt));
@@ -163,6 +170,7 @@ public static class SetupPage
                 HttpOnly = true,
                 SameSite = SameSiteMode.Strict,
                 Path = Path,
+                MaxAge = SetupKey.SessionLifetime,
                 IsEssential = true,
             });
             http.Response.StatusCode = StatusCodes.Status303SeeOther;
@@ -174,7 +182,7 @@ public static class SetupPage
         {
             var stale = http.Request.Cookies.ContainsKey(CookieName);
             await Write(http, StatusCodes.Status401Unauthorized, SetupHtml.Locked(settings,
-                stale ? "The server has restarted since this page was opened, so its key changed." : null));
+                stale ? "This page's session has expired, or the server has restarted since it was opened and its key changed." : null));
             return;
         }
         var codes = http.RequestServices.GetService<SignInCodes>() is not null;

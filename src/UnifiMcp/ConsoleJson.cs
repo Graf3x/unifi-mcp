@@ -53,6 +53,29 @@ internal static class ConsoleJson
     public static string ClientName(JsonElement c) =>
         new[] { Text(c, "name"), Text(c, "display_name"), Text(c, "hostname"), Text(c, "mac") }.FirstOrDefault(v => v.Length > 0) ?? "";
 
+    /// <summary>The most of a name that <see cref="Shown"/> keeps.</summary>
+    public const int MaxShown = 120;
+
+    /// <summary>
+    /// A name the console holds (a client's, a device's, a host name), for a heading or a line of prose: control
+    /// characters and the Unicode line and paragraph separators become spaces, and it is cut to
+    /// <see cref="MaxShown"/> characters. A client's name and host name are the client's own text, so without this one
+    /// could end its line and write the next as if the server had: a heading, a verdict. Only for showing: a lookup,
+    /// a table cell (<see cref="Answer.Table"/> keeps those on their row), a view and the console's JSON take the
+    /// value as it was sent.
+    /// </summary>
+    public static string Shown(string? name)
+    {
+        if (string.IsNullOrEmpty(name)) return "";
+        var line = name.Any(Breaks) ? string.Create(name.Length, name, static (span, text) =>
+        {
+            for (var i = 0; i < span.Length; i++) span[i] = Breaks(text[i]) ? ' ' : text[i];
+        }) : name;
+        return ViewText.Clip(line, MaxShown);
+
+        static bool Breaks(char c) => char.IsControl(c) || c is '\u2028' or '\u2029';
+    }
+
     /// <summary>A console's answer cut to 500 characters, for an error message.</summary>
     public static string Short(string body) => body.Length <= 500 ? body : body[..500] + "...";
 }

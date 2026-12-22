@@ -29,8 +29,11 @@ public sealed class ClientMetadataDocument
     [JsonPropertyName("token_endpoint_auth_method")] public string? TokenEndpointAuthMethod { get; set; }
     [JsonPropertyName("grant_types")] public List<string>? GrantTypes { get; set; }
 
-    /// <summary>The relying party as shown to the user: the host that published the document.</summary>
-    public string Host => Uri.TryCreate(ClientId, UriKind.Absolute, out var u) ? u.Host : ClientId;
+    /// <summary>
+    /// The relying party as shown to the user: the host that published the document, in ASCII (<see cref="Pages.AsciiHost"/>),
+    /// so an internationalised look-alike of a known name does not read as that name.
+    /// </summary>
+    public string Host => Uri.TryCreate(ClientId, UriKind.Absolute, out var u) ? Pages.AsciiHost(u) : ClientId;
 }
 
 public sealed class HttpClientMetadataDocuments(IHttpClientFactory httpClientFactory, ILogger<HttpClientMetadataDocuments> logger, TimeProvider time) : IClientMetadataDocuments
@@ -124,9 +127,9 @@ public sealed class HttpClientMetadataDocuments(IHttpClientFactory httpClientFac
     }
 
     /// <summary>
-    /// The fetch is triggered by an anonymous client_id, so the handler resolves the host itself, refuses every
-    /// non-public address (private, link-local, loopback, IMDS, multicast) and connects to the exact address it
-    /// checked. Resolving inside the connect step is what defeats DNS rebinding between check and use.
+    /// The fetch is triggered by an anonymous client_id, so the handler resolves the host itself, takes the first address
+    /// <see cref="IsPublicAddress"/> accepts and connects to exactly that address. Resolving inside the connect step is
+    /// what defeats DNS rebinding between check and use.
     /// </summary>
     public static SocketsHttpHandler CreateHandler() => new()
     {
@@ -153,13 +156,26 @@ public sealed class HttpClientMetadataDocuments(IHttpClientFactory httpClientFac
         },
     };
 
+    /// <summary>
+    /// Whether the fetch may connect to an address. An IPv4 address must be outside every private, loopback, link-local
+    /// (IMDS included), shared, test and multicast range; one that arrives inside IPv6, IPv4-mapped or behind NAT64's
+    /// well-known prefix (64:ff9b::/96, what DNS64 hands an IPv6-only host), is judged as that IPv4 address. Any other
+    /// IPv6 address must be global unicast (2000::/3) and outside 6to4 (2002::/16), the IETF protocol assignments
+    /// (2001::/23, Teredo among them) and the documentation range (2001:db8::/32). So loopback, link-local, unique-local,
+    /// multicast, IPv4-compatible and local-use NAT64 addresses are all refused. What this does not tell apart is a
+    /// global IPv6 address on the server's own network from any other: both are global unicast.
+    /// </summary>
     internal static bool IsPublicAddress(IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        else if (Nat64(ip) is { } translated) ip = translated;
         if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast)) return false;
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.IsIPv6UniqueLocal || ip.IsIPv6Teredo);
         var b = ip.GetAddressBytes();
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            return (b[0] & 0xE0) == 0x20                                           // global unicast, 2000::/3
+                && !(b[0] == 0x20 && b[1] == 0x02)                                 // 6to4
+                && !(b[0] == 0x20 && b[1] == 0x01 && (b[2] & 0xFE) == 0)           // IETF protocol assignments, Teredo
+                && !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8); // documentation
         return b[0] switch
         {
             0 or 10 or 127 => false,                              // this-network, private, loopback
@@ -174,6 +190,15 @@ public sealed class HttpClientMetadataDocuments(IHttpClientFactory httpClientFac
             >= 224 => false,                                      // multicast, reserved
             _ => true,
         };
+    }
+
+    /// <summary>The IPv4 address inside NAT64's well-known prefix, 64:ff9b::/96 (RFC 6052); null for any other address.</summary>
+    private static IPAddress? Nat64(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetworkV6) return null;
+        var b = ip.GetAddressBytes();
+        ReadOnlySpan<byte> prefix = [0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0];
+        return b.AsSpan(0, 12).SequenceEqual(prefix) ? new IPAddress(b.AsSpan(12, 4)) : null;
     }
 
     internal static bool IsClientIdUrl(string? value, out Uri uri)

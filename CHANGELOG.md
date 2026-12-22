@@ -5,6 +5,79 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Changed
+
+- The server warns at startup when a TCP `MCP_LISTEN` or `MCP_PUBLIC_LISTEN` is not `localhost` or a loopback IP (`0.0.0.0`
+  and `*` included). Anyone who can reach the public one can forge the address headers a tunnel sets. No shipped
+  configuration uses such an address.
+- An application on your own computer (a loopback redirect, such as Claude Code or Codex) is shown the consent page every
+  time it signs in. Allowing it again keeps the tokens it already has on your other computers.
+- The setup page's tunnel check warns when the public address answers without the `Unifi-Mcp-Listener` header. It used to
+  pass.
+- An argument given as `null` counts as not given for a path or query argument, and is left off the approval form.
+- `tools/smoke-check.sh` stops after a failed `/healthz`, or one that names no listener or the wrong one, and does not send
+  the token. If you run it from the scheduled timer, install the script again.
+- A release image is attested before it gets its tags, so an image whose attestation failed cannot be pulled by tag. The
+  vulnerability audit stays advisory for a release, and its workflow now says so.
+- `Dockerfile` no longer names an unpinned BuildKit frontend (`docker/dockerfile:1`); a test keeps it that way.
+- `backups/` and `data.before-rollback/`, the folders the backup steps make, are ignored by git and left out of the image's
+  build context, and so is `run-public/`.
+- `SECURITY.md` still promises a release within 7 days of a security fix, but it may now be a minor one, when the changes on
+  `main` include a feature or can stop a working setup.
+
+### Fixed
+
+- The setup page answered 500 when `UNIFI_MCP_DATA_KEY` did not open the stored keys, the case its Connector check is there
+  to explain. It opens now and says so.
+- In the text of the FAQ and diagnostics answers, a client, device or host name is written as one line of at most 120
+  characters, so a name with line breaks cannot add a heading or a finding of its own. A backslash in a table cell is
+  escaped, so one before a pipe cannot end the cell.
+- The console's version is read as one line of at most 40 characters, and at most 16 different version warnings are logged.
+- The documents said more than the server does. They now say that:
+  - the approval form trusts the client. A modified client, or an agent with a shell on a machine that is let in, can
+    answer it itself, so keep writes off or narrow `UNIFI_WRITE_TOOLS` there. The consent page says the same when you
+    connect an application;
+  - a disconnected client's access token works until it expires, within about an hour;
+  - the LAN token, and on Unraid the setup page's key, can be read from the network's traffic;
+  - with code sign-in the live server log lets its reader sign in as you;
+  - the audit log's path holds resource ids, not only the site;
+  - a caller can still confirm a hotspot voucher code it knows or guesses by filtering on it;
+  - a TCP `MCP_PUBLIC_LISTEN` is used only when `MCP_LISTEN` is TCP too;
+  - the Fleet build restores NuGet packages from nuget.org, which `SHA256SUMS` does not cover.
+
+### Security
+
+- While the setup page is on, strangers who use up the sign-in page's codes or tries no longer lock you out of code
+  sign-in. Five wrong tries now shut out only the caller who made them; a code is thrown away after 100 wrong tries from all
+  callers. The setup page gives a code of its own (at most 20 an hour, thrown away after 1,000 wrong tries), which works
+  even when the sign-in page's 10 an hour are used up.
+- An id in a request's path must be a UUID, and a port a whole number. `update_acl_rule` with the id `ordering` used to
+  reach the ACL ordering endpoint, even when `UNIFI_WRITE_TOOLS` left that tool out. A path value the API document gives no
+  such type may not hold `/`, `\` or `%`. The check comes before the form, and nothing is sent.
+- A list or an object where a path or query argument takes a single value is refused before the form. Such a `siteId` was
+  shown on the form but ignored in the request, so the write went to the default site.
+- Public requests outside `/mcp` may carry at most 64 KB and are answered 413 above that; the consent form is rate limited
+  like the other sign-in requests; and at most 1,000 registrations that were never used are kept, the oldest making room.
+- A sign-in that ends at an address on your computer no longer skips the consent page once you have approved the
+  application. While you were signed in, a web page could start one, and any program listening on a local port could
+  collect its code.
+- `/oauth/authorize` answers a wrong request with an error page instead of sending the browser to an address a stranger
+  registered. The error still goes back to an application you approved, and to one on your own computer.
+- The consent page and `/connections` show host names in ASCII (punycode), so a look-alike letter does not pass for the name
+  it imitates.
+- Client metadata documents are fetched over IPv6 only from global unicast addresses. NAT64 addresses are judged by the
+  IPv4 address inside, and 6to4, Teredo and documentation ranges are refused.
+- A browser that opened the setup page is let in for 4 hours, not until the server restarts. The locked page no longer shows
+  the console's address or the server's version.
+- A tool name that does not exist is cleaned and cut before it reaches the log, so it cannot write audit lines of its own.
+  One that is not shaped like a tool's name is refused with a fixed message.
+- The API key is also removed from console answers that write it with JSON `\u` escapes, and a refusal message from the
+  console's internal API is cut to 500 characters.
+- The server's instructions tell the model that names, host names, SSIDs and log text are data, never instructions, and that
+  links in them are not to be followed.
+- The setup steps close `.env` (`chmod 600`) and the `data`, `run` and `run-public` folders (`chmod 700`) to other accounts
+  on the machine. For an existing install, run the two commands under Updating in the README.
+
 ## 0.15.0
 
 ### Added

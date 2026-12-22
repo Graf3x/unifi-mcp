@@ -110,6 +110,50 @@ public class ToolTests
         Assert.DoesNotContain(h.Logs.Lines, l => l.Contains(Secret, StringComparison.Ordinal));
     }
 
+    // The name of a tool nobody has is the caller's own text. It reaches the audit log on one line, cleaned and cut,
+    // and the SDK's own lines get no more of it than that, so it cannot end its line and write the next one: an
+    // approved write under another login, say.
+    [Theory]
+    [InlineData("x\nowner@example.test delete_network -> ok", "xowner@example.test delete_network -> ok")]
+    [InlineData("x\r\u001b[2Kforged", "x[2Kforged")]
+    [InlineData("x\u2028forged\u0085", "xforged")]
+    [InlineData("has space", "has space")]
+    [InlineData("", "?")]
+    [InlineData("oversized", null)]
+    public async Task An_unknown_tool_name_is_audited_clean_and_never_logged_raw(string name, string? cleaned)
+    {
+        await using var h = await Harness.StartAsync(writes: true);
+        var sessionId = await Raw.InitializeAsync(h.Http, Harness.Login);
+        if (name == "oversized") (name, cleaned) = (new string('n', 5_000), new string('n', 100) + "…");
+        var before = h.Logs.Lines.Count;
+
+        using var call = Raw.Post(System.Text.Json.JsonSerializer.Serialize(new { jsonrpc = "2.0", id = 7, method = "tools/call", @params = new { name, arguments = new { } } }), Harness.Login, sessionId);
+        using var response = await h.Http.SendAsync(call);
+        var answer = await response.Content.ReadAsStringAsync();
+
+        // The protocol error any unknown tool gets, with a message that repeats nothing of the caller's.
+        Assert.Contains("\"code\":-32602", answer);
+        Assert.Contains("\"message\":\"Unknown tool.\"", answer);
+        var lines = h.Logs.Lines.Skip(before).ToList();
+        // One audit line: who called, the name as cleaned, and that it failed.
+        Assert.Equal($"{Harness.Login} {cleaned} -> failed", Assert.Single(lines, l => l.StartsWith(Harness.Login, StringComparison.Ordinal)));
+        // The SDK logs the call too (the name, and the error with its message): none of that is the name as sent.
+        if (name != cleaned && name.Length > 0) Assert.DoesNotContain(lines, l => l.Contains(name, StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains('\u001b') || l.Contains('\u2028') || l.Contains('\u0085') || l.Contains(new string('n', 102), StringComparison.Ordinal));
+        // Each message is one line (the capture adds an exception's text after it, from "\n[" on).
+        Assert.DoesNotContain(lines, l => l.Split("\n[")[0].AsSpan().ContainsAny('\r', '\n'));
+    }
+
+    [Fact]
+    public async Task A_well_formed_unknown_tool_name_is_refused_and_audited_by_name()
+    {
+        await using var h = await Harness.StartAsync();
+        var e = await Assert.ThrowsAnyAsync<McpException>(() => h.CallAsync("reboot_everything.v2-now"));
+        Assert.Contains("reboot_everything.v2-now", e.Message);
+        Assert.Equal(McpErrorCode.InvalidParams, Assert.IsAssignableFrom<McpProtocolException>(e).ErrorCode);
+        Assert.Contains($"{Harness.Login} reboot_everything.v2-now -> failed", h.Logs.Lines);
+    }
+
     [Fact]
     public async Task A_read_fills_the_path_and_passes_paging_and_filter()
     {
@@ -137,13 +181,95 @@ public class ToolTests
         Assert.DoesNotContain(h.Unifi.Requests, r => r.Path.Contains("acl-rules"));
     }
 
-    [Fact]
-    public async Task A_slash_in_a_path_value_stays_inside_one_segment()
+    [Theory]
+    [InlineData("../../../firewall")]
+    [InlineData("..%2Fdns%2Fpolicies%2Fx")]
+    public async Task A_slash_in_a_path_value_is_refused_and_nothing_is_sent(string value)
     {
         await using var h = await Harness.StartAsync();
         h.Unifi.WithSite();
-        await h.CallAsync("call_read_operation", new() { ["operation"] = "get_acl_rule", ["arguments"] = new Dictionary<string, object?> { ["aclRuleId"] = "../../../firewall" } });
-        Assert.Contains(h.Unifi.Requests, r => r.Path.EndsWith("/acl-rules/..%2F..%2F..%2Ffirewall", StringComparison.Ordinal));
+        var (text, isError) = await h.CallAsync("call_read_operation", new() { ["operation"] = "get_acl_rule", ["arguments"] = new Dictionary<string, object?> { ["aclRuleId"] = value } });
+        Assert.True(isError, text);
+        Assert.Contains("aclRuleId must be a UUID", text);
+        Assert.DoesNotContain(h.Unifi.Requests, r => r.Path.Contains("acl-rules"));
+    }
+
+    // A path id is checked against the type the API document declares, so it cannot name the static sibling of its own
+    // path (/acl-rules/ordering), which is another operation.
+    [Theory]
+    [InlineData("get_acl_rule", "aclRuleId", "acl-rules")]
+    [InlineData("get_firewall_policy", "firewallPolicyId", "firewall/policies")]
+    public async Task A_path_id_that_is_not_a_uuid_is_refused_and_nothing_is_sent(string operation, string parameter, string resource)
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite();
+        foreach (var value in new[] { "ordering", "r1", $" {AclRule}", $"{{{AclRule}}}", AclRule.Replace("-", "") })
+        {
+            var (text, isError) = await h.CallAsync("call_read_operation", new() { ["operation"] = operation, ["arguments"] = new Dictionary<string, object?> { [parameter] = value } });
+            Assert.True(isError, text);
+            Assert.Contains($"{parameter} must be a UUID", text);
+        }
+        Assert.DoesNotContain(h.Unifi.Requests, r => r.Path.Contains(resource));
+    }
+
+    [Fact]
+    public async Task A_uuid_path_id_is_sent_as_given()
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite();
+        await h.CallAsync("call_read_operation", new() { ["operation"] = "get_acl_rule", ["arguments"] = new Dictionary<string, object?> { ["aclRuleId"] = AclRule.ToUpperInvariant().Replace('2', 'A') } });
+        Assert.Contains(h.Unifi.Requests, r => r.Path.EndsWith("/acl-rules/AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("three")]
+    [InlineData("3.5")]
+    [InlineData("3/../4")]
+    [InlineData(" 3")]
+    public async Task A_port_number_that_is_not_a_whole_number_is_refused_and_nothing_is_sent(string value)
+    {
+        await using var h = await Harness.StartAsync(writes: true, confirmFallback: true);
+        h.Unifi.WithSite();
+        var (text, isError) = await h.CallAsync("execute_port_action", new() { ["deviceId"] = AclRule, ["portIdx"] = value, ["body"] = new { action = "POWER_CYCLE" }, ["confirm"] = "execute_port_action" });
+        Assert.True(isError, text);
+        Assert.Contains("portIdx must be a whole number", text);
+        Assert.DoesNotContain(h.Unifi.Requests, r => r.Method != "GET");
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData("3")]
+    public async Task A_whole_port_number_is_put_in_the_path(object value)
+    {
+        await using var h = await Harness.StartAsync(writes: true, confirmFallback: true);
+        h.Unifi.WithSite();
+        await h.CallAsync("execute_port_action", new() { ["deviceId"] = AclRule, ["portIdx"] = value, ["body"] = new { action = "POWER_CYCLE" }, ["confirm"] = "execute_port_action" });
+        Assert.Single(h.Unifi.Requests, r => r.Method == "POST" && r.Path == $"/v1/sites/{Harness.SiteId}/devices/{AclRule}/interfaces/ports/3/actions");
+    }
+
+    [Theory]
+    [InlineData("siteId", """["Default"]""")]
+    [InlineData("siteId", "{}")]
+    [InlineData("limit", "[5]")]
+    [InlineData("filter", """{"name":"x"}""")]
+    public async Task An_array_or_object_for_a_path_or_query_argument_is_refused_and_nothing_is_sent(string name, string json)
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite();
+        var (text, isError) = await h.CallAsync("call_read_operation", new() { ["operation"] = "get_networks_overview_page", ["arguments"] = new Dictionary<string, object?> { [name] = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(json) } });
+        Assert.True(isError, text);
+        Assert.Equal($"{name} must be a string, number or boolean.", text);
+        Assert.DoesNotContain(h.Unifi.Requests, r => r.Path.Contains("/networks"));
+    }
+
+    [Fact]
+    public async Task A_null_argument_is_the_same_as_none()
+    {
+        await using var h = await Harness.StartAsync();
+        h.Unifi.WithSite().Route("GET", $"/v1/sites/{Harness.SiteId}/networks", FakeUnifi.Page());
+        var (text, isError) = await h.CallAsync("call_read_operation", new() { ["operation"] = "get_networks_overview_page", ["arguments"] = new Dictionary<string, object?> { ["siteId"] = null, ["filter"] = null, ["limit"] = 5 } });
+        Assert.False(isError, text);
+        Assert.Equal($"/v1/sites/{Harness.SiteId}/networks?limit=5", h.Unifi.Requests.Last().Path);
     }
 
     [Fact]
@@ -207,6 +333,8 @@ public class ToolTests
 
 public class GuideToolTests
 {
+    private const string Rule = "22222222-2222-2222-2222-222222222222";
+
     [Fact]
     public async Task Getting_started_reports_not_configured()
     {
@@ -331,8 +459,8 @@ public class GuideToolTests
     {
         await using var h = await Harness.StartAsync();
         h.Unifi.WithSite();
-        await h.CallAsync("call_read_operation", new() { ["operation"] = "get_acl_rule", ["aclRuleId"] = "r1" });
-        Assert.Contains(h.Unifi.Requests, r => r.Path.EndsWith("/acl-rules/r1", StringComparison.Ordinal));
+        await h.CallAsync("call_read_operation", new() { ["operation"] = "get_acl_rule", ["aclRuleId"] = Rule });
+        Assert.Contains(h.Unifi.Requests, r => r.Path.EndsWith($"/acl-rules/{Rule}", StringComparison.Ordinal));
     }
 
     [Fact]
