@@ -1,9 +1,11 @@
 using System.Buffers;
+using System.Globalization;
 using System.Net.Security;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace UnifiMcp;
 
@@ -265,5 +267,37 @@ public sealed class ConsoleTransport : IDisposable
         ? $"The console's certificate is not trusted ({seen.Errors}), so nothing was sent. With UNIFI_CERT_TRUST=ca it needs a certificate from a CA this server trusts, issued for {_settings.BaseUrl.Host} (the host in UNIFI_URL). It presented certificate SHA-256 {seen.Certificate}."
         : $"The console's certificate does not match the pin, so nothing was sent. It presented certificate SHA-256 {seen.Certificate} with public key SHA-256 {seen.Key}; compare one with the console, then set UNIFI_CERT_SHA256 to it and restart the server (for example in .env, or with fleet-key), or put it in {_settings.CertPinFile} if that variable is unset. Several pins can be listed, separated by commas.";
 
-    private static string Scrub(string text, string key) => text.Replace(key, "[redacted]", StringComparison.Ordinal);
+    /// <summary>
+    /// The text without the key: as it is written, and as JSON may write it, with any of its characters as a
+    /// <c>\uXXXX</c> escape. Whoever parses the answer next (<see cref="Redaction"/>, a composite tool, the client) turns
+    /// such an escape back into its character, and the key would be the key again. Only a text that holds an escape is
+    /// searched for that.
+    /// </summary>
+    private string Scrub(string text, string key)
+    {
+        text = text.Replace(key, "[redacted]", StringComparison.Ordinal);
+        return text.Contains("\\u", StringComparison.Ordinal) ? Escaped(key).Replace(text, "[redacted]") : text;
+    }
+
+    /// <summary>The pattern for a key written with escapes, with the key it was made for: the key file can change.</summary>
+    private volatile Tuple<string, Regex>? _escaped;
+
+    private Regex Escaped(string key)
+    {
+        if (_escaped is { } made && made.Item1 == key) return made.Item2;
+        var pattern = new StringBuilder();
+        foreach (var c in key)
+        {
+            // The character itself, or its escape with the hex digits in either case. JSON inside a JSON string doubles the
+            // backslash, so a run of them goes as a whole: half a pair left behind would make the answer invalid JSON.
+            pattern.Append("(?:").Append(Regex.Escape(c.ToString())).Append(@"|\\+u");
+            foreach (var digit in ((int)c).ToString("x4", CultureInfo.InvariantCulture))
+                pattern.Append(char.IsAsciiLetter(digit) ? $"[{digit}{char.ToUpperInvariant(digit)}]" : digit.ToString());
+            pattern.Append(')');
+        }
+        // Never backtracks, so an answer of any size is searched in time linear in its length.
+        var regex = new Regex(pattern.ToString(), RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        _escaped = Tuple.Create(key, regex);
+        return regex;
+    }
 }

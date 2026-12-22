@@ -179,6 +179,55 @@ public sealed class ConsoleTransportTests : IDisposable
         Assert.DoesNotContain(Harness.ApiKey, r.Body);
     }
 
+    // A JSON reader further on turns \u0054 back into T, so the key written with escapes is the key again once the
+    // answer is parsed: by Redaction, by a composite tool, by the client.
+    [Theory]
+    [InlineData(200, false)]
+    [InlineData(401, false)]
+    [InlineData(200, true)]
+    public async Task A_console_answer_that_echoes_the_key_as_json_escapes_is_scrubbed(int status, bool everyCharacter)
+    {
+        var key = Harness.ApiKey;
+        // Every character escaped, in either hex case; or only some, as a serializer that escapes a few characters would.
+        var escaped = string.Concat(key.Select((c, i) => everyCharacter || i % 3 == 0 ? (i % 2 == 0 ? $"\\u{(int)c:x4}" : $"\\u{(int)c:X4}") : c.ToString()));
+        Assert.DoesNotContain(key, escaped);
+        _fake.Route("GET", "/v1/info", $$"""{"note":"key {{escaped}} end","{{escaped}}":1,"plain":"{{key}}"}""", status);
+
+        var r = await Get(new ConsoleTransport(Harness.NewSettings(_dir), _fake));
+
+        Assert.DoesNotContain(escaped, r.Body);
+        Assert.DoesNotContain(key, r.Body);
+        using var parsed = System.Text.Json.JsonDocument.Parse(r.Body);
+        Assert.Equal("key [redacted] end", parsed.RootElement.GetProperty("note").GetString());
+        Assert.DoesNotContain(key, System.Text.Json.JsonSerializer.Serialize(parsed.RootElement, new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+    }
+
+    // JSON inside a JSON string doubles the backslash. The key goes there too, and what is left is still valid JSON.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task A_key_behind_more_than_one_backslash_is_scrubbed_and_the_answer_stays_json(int backslashes)
+    {
+        var written = $"{new string('\\', backslashes)}u{(int)Harness.ApiKey[0]:x4}{Harness.ApiKey[1..]}";
+        _fake.Route("GET", "/v1/info", $$"""{"note":"path C:\\x {{written}} end"}""");
+
+        var r = await Get(new ConsoleTransport(Harness.NewSettings(_dir), _fake));
+
+        Assert.DoesNotContain(Harness.ApiKey[1..], r.Body);
+        using var parsed = System.Text.Json.JsonDocument.Parse(r.Body);
+        Assert.Equal(@"path C:\x [redacted] end", parsed.RootElement.GetProperty("note").GetString());
+    }
+
+    [Fact]
+    public async Task Escapes_that_do_not_spell_the_key_are_left_alone()
+    {
+        const string Body = """{"name":"caf\u00e9 \u0054EST-KEY-other","path":"C:\\users"}""";
+        _fake.Route("GET", "/v1/info", Body);
+        var r = await Get(new ConsoleTransport(Harness.NewSettings(_dir), _fake));
+        Assert.Equal(Body, r.Body);
+    }
+
     [Fact]
     public async Task A_transport_failure_never_carries_the_key()
     {

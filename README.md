@@ -12,11 +12,12 @@ on your network next to one UniFi Network console, and it only reads unless you 
 - **Questions answered on the server.** Ten tools built around everyday questions do the reads and write up the result.
   A step that fails is named in the answer, and an answer cut short says so and how to narrow the question
   ([What you can ask](#what-you-can-ask)).
-- **Read-only by default.** With writes on, each change is shown to you whole on a form you accept or decline, and the
-  model cannot approve it for you. If the client does not show the form, you approve the change on
-  [your approvals page](#when-no-form-appears) if you signed the client in, and otherwise it is refused writes. The one
-  exception is yours to turn on: with the [confirm fallback](#writes), a client that says it has no form lets the model
-  approve its own writes.
+- **Read-only by default.** With writes on, each change goes to your client whole, on a form you accept or decline, and
+  the model has no tool that answers it. The server takes your client's word for your answer: a modified client, or a
+  program with that client's access, can answer the form itself ([Writes](#writes)). If the client does not show the
+  form, you approve the change on [your approvals page](#when-no-form-appears) if you signed the client in, and otherwise
+  it is refused writes, unless you turn on the [confirm fallback](#writes): then a client that says it has no form lets
+  the model approve its own writes.
 - **Credentials stay out of the chat.** Wi-Fi passphrases, per-network keys and hotspot voucher codes the console sends
   back become `[redacted]` before Claude sees them, unless you choose to show voucher codes. The API key is never
   logged or returned ([Safety](#safety)).
@@ -74,7 +75,9 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
   11.1.61, that is 79, 43 reads and 36 writes. The reads run through one tool, `call_read_operation` (its `operation`
   lists them), which keeps the tool list short: Claude picks tools less well past 30 to 50. The writes are a
   destructive tool each, listed only when writes are on. `search_operations` finds an operation and
-  `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 51 on 11.1.61.
+  `describe_operation` shows its schema. Read-only, the server lists 15 tools; with writes on, 51 on 11.1.61. `siteId`
+  takes a UUID or a site name; every other id an operation takes is the UUID a list or get gives, and a port is a whole
+  number.
 - 4 task-oriented composites: `who_is_on_network_faq`, `client_path_faq`, `dhcp_reservation_faq`, `network_health_faq`.
 - 6 read-only diagnostics the official API does not cover, from the console's internal API (the one its own UI uses):
   `system_log`, `internet_health_faq`, `wifi_health_faq`, `client_diagnostics_faq`, `device_diagnostics_faq`,
@@ -115,25 +118,32 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 
 - Read-only by default. Write tools exist only when `UNIFI_ALLOW_WRITES` is exactly `true`; each is marked destructive and
   asks you to approve it. A client that can show a confirmation form (MCP form elicitation, as Claude Code and Codex
-  declare) shows you the whole change with an approve box to tick, and the model cannot approve it for you. If it says it
+  declare) shows you the whole change with an approve box to tick. An accept without the tick is refused; a client that
+  forges the tick is not, because the server cannot tell who ticked it (see [Writes](#writes)). If a client says it
   can but shows nothing, as some hosted Claude Code sessions do, you approve on the server's [approvals page](#when-no-form-appears). A change too big to show
   whole is refused. A client without the form and without that page is refused every write, unless you turn on the confirm
   fallback (see [Writes](#writes)). `UNIFI_WRITE_TOOLS` can narrow the write tools to the few you name.
 - TLS to the console is pinned to a SHA-256 fingerprint of its certificate or public key, or, with `UNIFI_CERT_TRUST=ca`,
   checked against a trusted CA. There is no default pin and no way to turn verification off.
 - The API key comes from the `UNIFI_API_KEY` environment variable, falling back to `/config/unifi-api-key` only when the
-  variable is unset or empty. It is never logged or returned, and is scrubbed from console errors.
+  variable is unset or empty. It is never logged or returned, and is scrubbed from what the console sends back, also when
+  the console writes it with JSON `\u` escapes.
 - Credentials the console sends back (Wi-Fi passphrases, per-network keys, hotspot voucher codes) are replaced with
   `[redacted]` in every answer and error before it reaches Claude, writes on or off. Names, ids and other settings stay.
   An answer that is not JSON can't be checked, so it isn't shown. Voucher codes are what the voucher tools are for: if
   you hand them out through Claude, set `UNIFI_REVEAL_SECRETS=voucher-codes`. Nothing shows a Wi-Fi passphrase or key;
-  read those in the UniFi app.
+  read those in the UniFi app. Hiding a voucher code does not stop a caller you let in from filtering vouchers by an exact
+  code: an answer with a row in it confirms a code they already know or guess.
 - No published ports unless you add the LAN listener. The server listens on two Unix sockets, each in a folder of its own:
   - `run-public/public.sock`, the Claude connector, reached through a Cloudflare tunnel or Tailscale Funnel. It takes OAuth bearer tokens, issued only
     after the owner signs in (see [guide 2](#guide-2-claudeai-with-a-sign-in-code) and [guide 3](#guide-3-full-setup-with-google-sign-in)), and, if you set one, the fixed `MCP_ACCESS_TOKEN`.
   - `run/mcp.sock`, optional tailnet access: reached through `tailscale serve`, which stamps `Tailscale-User-Login`; the server
     checks it against an allow-list. The public socket ignores that header. The tunnel container mounts only
     `run-public`, so it can't reach this socket and send a login of its choosing.
+- Anyone on the internet can load the public side's sign-in pages and register a client, so what a stranger can use up is
+  limited: a request to anything but `/mcp` may carry at most 64 KB (more is answered 413), each caller's authorize, consent,
+  code sign-in, registration and token requests are rate limited, and at most 1,000 registrations that were never used
+  are kept (a new one takes the place of the oldest). The rate limits are per caller, so someone with many addresses gets more.
 - In both Compose files the tunnel container is on a network of its own (`tunnel`), not the server's, so it can't open
   the server's TCP ports either (the LAN listener, the setup page): the two share the public socket's folder and nothing
   else. Both networks still reach the internet. `tests/compose/socket-isolation.sh` checks this on a running host.
@@ -142,9 +152,11 @@ Anything else the API offers, Claude finds with `search_operations` and runs wit
 - The LAN listener ([guide 4](#guide-4-claude-code-across-your-lan)) is off unless `MCP_LAN_LISTEN` is set. It serves only
   `/mcp` and `/healthz`, accepts only `MCP_LAN_ACCESS_TOKEN` (never the public token, the sign-in or the Tailscale
   header), and the server won't start with it on and no token. It is plain HTTP; the startup log says so.
-- The setup page (on unless you use Google sign-in) has a listener of its own, `127.0.0.1:5198` on the host, which the
-  tunnel never reaches. It opens only from the link in the server's startup log, whose key changes on every start, so
-  it shows the sign-in code to nobody who couldn't already read it in the log.
+- The setup page (on unless you use Google sign-in) has a listener of its own, which the tunnel never reaches. In guide 1
+  and the Compose files it is on the host's `127.0.0.1:5198`; the [Unraid](#unraid) template publishes it on your network,
+  over plain HTTP. It opens only from the link in the server's startup log, whose key changes on every start, so it shows
+  the sign-in code to nobody who couldn't already read it in the log. A browser that opened the link is let in for 4
+  hours. Without the link the page says only how to find it, not which console or version this is.
 
 - The internal API is reached only through a fixed set of named reads (the server has no way to send it anything else,
   writes on or off), and is throttled: one request at a time, identical reads within 10 s served from cache, and at most 30
@@ -166,9 +178,12 @@ connector is fully configured the public socket answers 503; the startup log lin
   `UNIFI_REVEAL_SECRETS=voucher-codes`). The diagnostics tools return chosen fields only, never the internal API's raw
   JSON, which carries device keys and a maps API key. The API key itself is never returned or logged. Names, addresses
   and settings are not redacted: they are what the answers are about.
-- **What stays on your machine.** The audit log (`UnifiMcp.Audit`, one line per tool call, never its arguments) goes
-  to the server's own log, which is the container's (`docker compose logs unifi-mcp`). The connector's OAuth state, its
-  registered clients, consents, refresh tokens and signing keys, is in `./data` (`oauth.db` and `keys`, the keys
+- **Names are other people's text.** Client names, host names, network names and log text come from devices and other
+  people, and anyone who joins your Wi-Fi picks their own host name. The server tells the model that they are data, never
+  instructions, and that links in them are not to be followed. That is a request to the model, not a guarantee.
+- **What stays on your machine.** The audit log (`UnifiMcp.Audit`, one line per tool call, with the request's path but
+  never its query or body) goes to the server's own log, which is the container's (`docker compose logs unifi-mcp`). The
+  connector's OAuth state, its registered clients, consents, refresh tokens and signing keys, is in `./data` (`oauth.db` and `keys`, the keys
   wrapped with `UNIFI_MCP_DATA_KEY`). Nothing else is written to disk: console answers pass through memory only.
 - **Nothing goes to UI.com.** The server talks only to your console, over your network, with a local API key. It needs
   no UI.com account and sends nothing to Ubiquiti's cloud; it sends no telemetry anywhere.
@@ -202,7 +217,8 @@ Placeholders used throughout: `192.168.1.1` is your console, `192.168.1.20` is t
 **The setup page.** Once the server runs, its startup log prints a link: `Setup page: http://localhost:5198/setup?key=…`.
 Open it in a browser on the same machine. It tests each setting against the real thing (the console, its certificate,
 the API key, the tunnel, the sign-in) and says what to fix, shows the sign-in code as soon as Claude asks for one, and
-carries these guides with your own values filled in. It is on in guides 1, 2 and 4; turn it off with `MCP_SETUP_PAGE=off`.
+carries these guides with your own values filled in. The browser that opened it is let in for 4 hours; after that, open the
+same link again. It is on in guides 1, 2 and 4; turn it off with `MCP_SETUP_PAGE=off`.
 On a server without a browser, forward the port first: `ssh -L 5198:localhost:5198 you@server`.
 
 ### Before you start: two values from your console
@@ -321,13 +337,15 @@ Each value in `.env` comes from one place. The striped ones are only for [guide 
 ```sh
 git clone https://github.com/Graf3x/unifi-mcp && cd unifi-mcp
 mkdir -p data run run-public
+chmod 700 data run run-public
 sed -e "s/^PUID=.*/PUID=$(id -u)/" -e "s/^PGID=.*/PGID=$(id -g)/" \
     -e "s|^UNIFI_MCP_DATA_KEY=.*|UNIFI_MCP_DATA_KEY=$(openssl rand -base64 32)|" .env.example > .env
 chmod 600 .env
 ```
 
 This makes `.env` with your user and group (the containers run as them, and must be able to write to the three
-folders) and a new `UNIFI_MCP_DATA_KEY`, which wraps the connector's signing keys in `./data`. Copy that key into your
+folders), keeps `.env` and the folders closed to other accounts on the machine, and makes a new `UNIFI_MCP_DATA_KEY`,
+which wraps the connector's signing keys in `./data`. Copy that key into your
 password manager: a backup of `./data` opens nothing without it ([Backup and rollback](#backup-and-rollback)). Only
 `docker-compose.yml` (or `docker-compose.funnel.yml`) and `.env.example` are needed at run time if you would rather
 copy those files than clone.
@@ -430,12 +448,27 @@ one from the internet.
 
 The code shows on the setup page the moment the sign-in page loads, so with that page open you don't need the log.
 Otherwise run `docker compose logs unifi-mcp` and look for `Sign-in code 01234-56789`. Enter it and approve, then ask
-Claude to call `getting_started`. A code works once, expires after 10 minutes, and is thrown away after 5 wrong tries; at most 10 new
-codes are issued per hour.
+Claude to call `getting_started`.
+
+A code works once and expires after 10 minutes. Each caller gets 5 wrong tries at a code, and the code is thrown away
+after 100 wrong tries from all callers together. The sign-in page makes at most 10 new codes an hour, whoever asks, so
+strangers can use those up. The setup page's **Get a code now** gives a separate code that they can't ask for: at most 20 an
+hour, thrown away only after 1,000 wrong tries. The sign-in page takes either one, and a sign-in ends both. If you used up
+your 5 tries, get a code there, or wait until the old one expires.
+
+With `MCP_SIGNIN=code` the server's live log is a way to sign in as you: whoever can read it can load the sign-in page
+themselves and read the code it logs, or open the `Setup page:` link where they can reach that page. Don't send this log
+to a shared log collector, and don't give an assistant access to it. If you need either, use Google sign-in
+([guide 3](#guide-3-full-setup-with-google-sign-in)).
 
 Claude stays signed in (1-hour tokens refreshed in the background; a refresh token lasts 30 days from its last use).
 `https://unifi.example.com/connections` lists connected clients, each with a Disconnect button, which is how you end
-access.
+access. A disconnected client gets no new tokens, but one it already holds works until it expires, within about an hour. To
+cut every client off at once, stop the server, delete `./data` and start it again.
+
+An application that runs on your own computer, such as Claude Code or Codex, shows you the consent page each time it signs
+in, not only the first time. The page names the port on your computer the sign-in goes back to. Allowing it again does not
+sign it out on your other computers.
 
 #### Optional: a fixed access token
 
@@ -478,7 +511,9 @@ Changing `MCP_SIGNIN` later signs everyone out and ends the connections made und
 #### Step 3: Connect in Claude
 
 As in guide 2 step 7, but the sign-in page sends you to Google. Removing an address from `MCP_ALLOWED_GOOGLE_EMAILS`
-(and running `docker compose up -d`) ends its access; Disconnect on `/connections` still works too.
+(and running `docker compose up -d`) ends its access: it can't sign in or refresh any more, though a token its client
+already holds works until it expires, within about an hour. Disconnect on `/connections` still works too, with the same
+delay.
 
 #### Step 4 (optional): Claude Code over Tailscale
 
@@ -504,7 +539,9 @@ Compose.
    ```sh
    git clone https://github.com/Graf3x/unifi-mcp && cd unifi-mcp
    cp .env.example .env
+   chmod 600 .env         # it will hold the API key and the token: readable by you only
    mkdir -p data run
+   chmod 700 data run
    openssl rand -hex 32   # paste as MCP_LAN_ACCESS_TOKEN
    ```
 
@@ -576,7 +613,8 @@ Then install the one that matches how you reach the server:
 or `/plugin install unifi@unifi-mcp`. Claude Code keeps the token in its credential store, apart from its settings
 (on macOS, the Keychain). To change the address or the token later, run `/plugin configure unifi-token@unifi-mcp` and
 restart Claude Code. With `unifi` on the connector's address, run `/mcp` and choose Authenticate to sign in: the
-browser shows the same sign-in page as in Claude, and the code is on the setup page. Each release moves the plugins'
+browser shows the same sign-in page as in Claude, and the code is on the setup page. The consent page comes up every time
+Claude Code signs in; allow it only if you just started that sign-in. Each release moves the plugins'
 version, so `/plugin update` picks up a new skill.
 
 Codex reads this marketplace too (`codex plugin marketplace add Graf3x/unifi-mcp`), but it has no form to ask for
@@ -635,7 +673,8 @@ codex mcp add unifi --url https://unifi.example.com/mcp
 
 Codex finds the sign-in page and opens it in your browser: enter the code from the setup page (guide 2) or sign in with
 Google (guide 3), and approve. The consent page names Codex as an application published by chatgpt.com, where OpenAI
-hosts Codex's client document, and `/connections` lists it the same way. `codex mcp login unifi` signs in again later.
+hosts Codex's client document, and `/connections` lists it the same way. `codex mcp login unifi` signs in again later, and
+shows the consent page again.
 The same in `config.toml`:
 
 ```toml
@@ -745,7 +784,8 @@ Claude Code with the [`unifi-token` plugin](#claude-code-from-a-form-the-plugins
 
 The listener is plain HTTP, with the same caution as guide 4: keep port 7420 off the internet. The setup page's port,
 5198, is published on your network too; it opens only with the key from the log, which crosses the network in plain
-HTTP when you open the link from another machine, and the server makes a new key on every start. The template runs the
+HTTP when you open the link from another machine, and the server makes a new key on every start. Anyone who can read your
+network's traffic then has the page: the key opens it until the server restarts. The template runs the
 container read-only, with its socket folders in memory, and keeps nothing on disk. The Claude connector (guides 2
 and 3) needs a tunnel container next to this one and a `/data` folder; use the Compose files for that.
 
@@ -769,15 +809,20 @@ and change it too when writes are on. The console sees one API client, so its ow
 | The console key itself | Not a caller: what the server uses for everyone | | Delete it in UniFi Network under Settings > Control Plane > Integrations. The server then reaches nothing until you give it a new key. |
 
 A sign-in grant ends at the client's next refresh: the access token it already holds works until it expires, within
-the hour. Stopping the server and deleting `./data` ends them all at once, since the tokens were signed with a key kept
+about an hour. Stopping the server and deleting `./data` ends them all at once, since the tokens were signed with a key kept
 there. The two tokens and the tailnet logins end as soon as the server restarts with the new values.
 
 **What the audit can tell you.** The log category `UnifiMcp.Audit` has one line per tool call: the name above, the tool
-and how it ended. A call to the Integration API also logs its method and path (the path names the site) and, for a write,
-how it was approved; arguments are never logged. Writes are logged by default. Reads are logged at Debug only; to keep
+and how it ended. A call to the Integration API also logs its method and path and, for a write, how it was approved. The
+path names the site and the ids of what the call touched, such as a policy or a device; the query and the body are never
+logged. A call to a tool that does not exist is logged with the tool name the caller sent, as one line cut to 100 characters.
+Writes are logged by default. Reads are logged at Debug only; to keep
 them too, set `Logging__LogLevel__UnifiMcp.Audit=Debug` in `.env`. The audit cannot tell apart two people who share a
 token, a Tailscale login or the sign-in code. A write approval comes from whoever made the call, in their own client or
 on the approvals page of the same sign-in, so it does not protect one caller from another.
+
+**The log is a key too.** With code sign-in, whoever reads the live server log can sign in as the owner
+([guide 2 step 7](#step-7-add-the-connector-in-claude)). Keep it off shared log collectors and away from assistants.
 
 **Groups that don't trust each other** each need a separate instance: its own folder, `.env`, `./data`,
 `UNIFI_MCP_DATA_KEY`, tokens and public hostname, and its own console key. A key can do what the console lets it do, and
@@ -796,13 +841,23 @@ digest, set it to the new release's verified digest first (below), since a pull 
 docker compose pull && docker compose up -d
 ```
 
+If you set this up before the guides closed the files to other accounts, do it once, in the folder that holds them (guide 4
+has no `run-public`). `.env` holds the console's API key, and `data` holds who signed in and from where; under the usual
+defaults other accounts on the machine can read both:
+
+```sh
+chmod 600 .env
+chmod 700 data run run-public
+```
+
 To build from your checkout instead of pulling the published image, uncomment `build: .` and `pull_policy: build` in
 `docker-compose.yml`, then `docker compose up -d --build`. For guide 1, `git pull` and run `dotnet run` again.
 
 To check a running server from outside, after an update or any time, run `tools/smoke-check.sh` from a checkout on any
 machine with bash and curl. In order, it calls `/healthz` and names the listener that answered, then runs MCP
 `initialize`, `tools/list` and `unifi_status` (which reads the console). It prints one pass or fail line per check, exits
-non-zero if any failed, and changes nothing. Give it the address and, in `SMOKE_TOKEN`, the token that address takes:
+non-zero if any failed, and changes nothing. If `/healthz` fails, or names no listener or not the one you asked for, it
+stops there and never sends the token. Give it the address and, in `SMOKE_TOKEN`, the token that address takes:
 `MCP_ACCESS_TOKEN` for the public address, `MCP_LAN_ACCESS_TOKEN` for the LAN listener (guide 4). The token is never an
 argument, so it stays out of your shell history; read it without echoing it:
 
@@ -919,8 +974,16 @@ every backup made under that key, and set a new key: every client signs in again
   tailnet listener" when Funnel (or a proxy) points at `run/mcp.sock`: run `sudo tailscale funnel reset` and point it at
   `run-public/public.sock` as in [guide 2 step 4](#step-4-a-public-address).
 - Start with the setup page: its checks name most of the problems below and link to the step that fixes each.
-- The setup page says it is locked: open the `Setup page:` link from the server's latest start. The key changes each
-  time the server starts.
+- The setup page says it is locked: open the `Setup page:` link from the server's latest start. A browser is let in for 4
+  hours, then needs the link again, and the key in it changes each time the server starts.
+- "Too many sign-in codes", or your code is refused after 5 wrong tries: get a code on the setup page and enter that one.
+- "Request not accepted" while signing in: the application sent a sign-in request this server can't take, and the page says
+  what was wrong with it. The server shows it here instead of sending your browser on to an address you haven't approved.
+- The tunnel check warns that the answer names no listener: something other than this server may answer at that address,
+  or something in between removes the `Unifi-Mcp-Listener` header.
+- The log warns that `MCP_LISTEN` or `MCP_PUBLIC_LISTEN` listens on an address "which other machines may reach": use the
+  default Unix socket or a loopback address. For clients elsewhere on your network use `MCP_LAN_LISTEN`
+  ([guide 4](#guide-4-claude-code-across-your-lan)).
 - 421 from the setup page: open it as `localhost` or by IP address (`http://192.168.1.20:5198`), not by a host
   name; that refusal is what keeps other sites from reaching it through DNS tricks.
 - "does not match the pin": the console has a new certificate; see [Before you start](#before-you-start-two-values-from-your-console).
@@ -930,10 +993,19 @@ every backup made under that key, and set a new key: every client signs in again
 ## Writes
 
 With `UNIFI_ALLOW_WRITES=true` the write tools appear. Each asks you first, on a confirmation form that shows the whole
-change: the request and every field of its body. You tick approve and accept, or decline; the model cannot answer for
-you. An accept without approve ticked sends nothing, so a client that answers forms on its own cannot approve a change
-either. A change too big for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it
-in smaller steps.
+change: the request and every field of its body. You tick approve and accept, or decline. An accept without approve
+ticked sends nothing, so a client that accepts forms unread, without filling them in, approves nothing. A change too big
+for the form (over 10,000 characters) is refused and nothing is sent, so Claude has to make it in smaller steps.
+
+**What the form does not protect against.** The form goes to your client, and your client sends back the answer. The
+model has no tool that answers it, but the server cannot check that a person did. A modified client, or any program that
+has a client's access, can send `approve: true` itself, and the audit log then says `approved by form` as it does for
+you. That includes an AI agent with a shell on a machine that is let in: one on your tailnet under an allowed login, one
+that can reach guide 1's `127.0.0.1` address, or one that holds a token. It can call the server directly, without the
+client that shows you the form. Where such an agent runs, keep writes off, or list only the few you accept in
+`UNIFI_WRITE_TOOLS`. This is a known limit ([ADR 0003](docs/adr/0003-stateful-sessions-for-initialize-clients.md)), and
+`UNIFI_ALLOW_CONFIRM_FALLBACK=false` does not change it. Only the [approvals page](#when-no-form-appears) takes your yes
+outside the client, and no setting makes the server accept that page alone.
 
 The form needs a client that declares form elicitation. On MCP revision 2026-07-28 (Claude) it comes back in the tool's
 answer. A client that starts with the initialize handshake (Codex, on 2025-06-18) gets a session, and the form arrives
@@ -964,7 +1036,9 @@ If you connected the client by signing in (guides 2 and 3), approve the change o
 
 A change waits 10 minutes, and an approval is good for 10 minutes, for that exact change. If Claude alters anything, it needs
 a new approval. Only the owner whose client asked sees it, and the page needs the sign-in cookie, which Claude does not
-have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. The page holds
+have. If you let an AI control the browser you are signed in with, it could click Approve for you: don't. An agent with a
+shell on a machine that is let in needs no browser: it can call the server and answer the form itself, so keep writes off
+or narrow `UNIFI_WRITE_TOOLS` there (see [Writes](#writes)). The page holds
 50 changes. When it is full, a new one is not listed. Make room (decline a change, or have Claude send an approved
 one), then ask Claude to call the tool again. The page forgets everything when the server restarts.
 
@@ -973,7 +1047,9 @@ or make the change in the UniFi console.
 
 To allow only some writes, list their tool names in `UNIFI_WRITE_TOOLS`, separated by commas or spaces, for example
 `UNIFI_WRITE_TOOLS=create_dns_policy,update_dns_policy,delete_dns_policy`. Only those are listed; the others do not exist
-for the client and cannot be called. Names are exact and case-sensitive, with no wildcards. A name that no bundled API
+for the client and cannot be called, nor reached through another tool: an id that goes in a request's path must be a UUID
+(a port, a whole number), and an argument that is a list or an object where a single value belongs is refused. Both are
+checked before any form is shown. Names are exact and case-sensitive, with no wildcards. A name that no bundled API
 document has as a write stops the server at startup, and the error lists the write tools ([below](#write-tools), and
 `search_operations` shows them too). A name only a newer document has (the console runs an older version) is not an
 error: the server logs a warning and `getting_started` says so. Leave it empty for every write tool. It does nothing
@@ -1082,9 +1158,9 @@ If such a typo is what stops the server starting, the warning is printed next to
 | `UNIFI_CERT_SHA256_FILE` | `/config/cert-sha256` | Read when `UNIFI_CERT_SHA256` is empty; re-read on each new connection. |
 | `MCP_ALLOWED_LOGINS_FILE` | `/config/allowed-logins` | Read when `MCP_ALLOWED_LOGINS` is empty. |
 | `MCP_ALLOWED_GOOGLE_EMAILS_FILE` | `/config/allowed-google-emails` | Read when `MCP_ALLOWED_GOOGLE_EMAILS` is empty. |
-| `MCP_LISTEN` | `unix:/run/unifi-mcp/mcp.sock` | The tailnet listener. A TCP address is refused unless it is loopback and `MCP_ALLOW_LOOPBACK_TCP=true`. |
-| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. This listener trusts the forwarded and caller headers its ingress sets (`X-Forwarded-Host` and `X-Forwarded-For` under Funnel, `CF-Connecting-IP` behind Cloudflare), so only the tunnel may reach it: a unix socket only the tunnel container mounts, or a loopback TCP address. Never bind it to an address your LAN can reach, where anyone could send those headers themselves. |
-| `MCP_ALLOW_LOOPBACK_TCP` | `false` | Allows a loopback `MCP_LISTEN`, as in guide 1. |
+| `MCP_LISTEN` | `unix:/run/unifi-mcp/mcp.sock` | The tailnet listener. Use `localhost` or a loopback IP for a TCP address, where callers are refused unless `MCP_ALLOW_LOOPBACK_TCP=true`. On any other TCP address the server warns at startup, and callers from other machines are always refused. |
+| `MCP_PUBLIC_LISTEN` | `unix:/run/unifi-mcp-public/public.sock` | The connector's listener. Keep it in a folder of its own: that folder is all the tunnel container mounts. This listener trusts the forwarded and caller headers its ingress sets (`X-Forwarded-Host` and `X-Forwarded-For` under Funnel, `CF-Connecting-IP` behind Cloudflare), so only the tunnel may reach it: a unix socket only the tunnel container mounts, or a loopback TCP address. On any other TCP address the server warns at startup: anyone who can reach it can send those headers themselves, and so forge the addresses in the log and get around the per-address limits. The tools still need a sign-in or token. A TCP address here is used only when `MCP_LISTEN` is TCP too; with `MCP_LISTEN` on its default socket it is not bound, and nothing in the log says so. |
+| `MCP_ALLOW_LOOPBACK_TCP` | `false` | Lets callers in on a loopback `MCP_LISTEN`, as in guide 1. |
 | `MCP_DATA_DIR` | `/data` | Where the connector keeps its sign-in store and keys. |
 | `MCP_LAN_LISTEN` | off | The token-only LAN listener: an IP address and a port, e.g. `http://0.0.0.0:7420`. Serves `/mcp` and `/healthz` over plain HTTP; needs `MCP_LAN_ACCESS_TOKEN`. `docker-compose.lan.yml` sets it. |
 | `MCP_SETUP_LISTEN` | `http://127.0.0.1:5198` | The setup page's own listener: an IP address (or `localhost`) and a port. `docker-compose.yml` sets `http://0.0.0.0:5198` in the container and publishes it on the host's `127.0.0.1` only. |
@@ -1098,7 +1174,8 @@ API key. Claude reaches the server only the way you set up: locally, through you
 over your LAN with a token.
 
 **Can Claude change my network?** Only if you set `UNIFI_ALLOW_WRITES=true`. Even then each change asks you first, on a
-confirmation form where you see the whole change and click Accept or Decline yourself. If your client shows no form, you
+confirmation form where you see the whole change and click Accept or Decline yourself. The server trusts your client to
+show it and pass on your answer; [Writes](#writes) says when that is not enough. If your client shows no form, you
 approve on the server's [approvals page](#when-no-form-appears) instead. A client with neither
 cannot write at all, unless you also set `UNIFI_ALLOW_CONFIRM_FALLBACK=true`; then Claude approves its own writes there
 with `confirm`, as [Writes](#writes) explains.
@@ -1158,8 +1235,9 @@ The owner runs this in their own homelab under Fleet, from the bundle in `deploy
 `Dockerfile`, `SHA256SUMS`). Fleet builds it from checksummed source (`deploy/Dockerfile`, context `./build`), and
 supplies values as owner keys set with `fleet-key`; the public hostname is set in `deploy/compose.yaml`. It uses Google sign-in (`MCP_SIGNIN` unset) and no access token. None of this is
 needed to run it yourself. The bundle's `build` folder holds `src/UnifiMcp/` and the API documents in
-`openapi/network/`; the build downloads nothing. After changing anything in either, regenerate `deploy/SHA256SUMS`
-from the repo root and check it:
+`openapi/network/`, so no API document is downloaded. The build does restore NuGet packages from nuget.org, at the versions
+in the csproj, and `SHA256SUMS` does not cover their contents. After changing anything in either folder, regenerate
+`deploy/SHA256SUMS` from the repo root and check it:
 
 ```sh
 sha256sum -b $(git ls-files src/UnifiMcp openapi/network | LC_ALL=C sort) > deploy/SHA256SUMS && sha256sum -c deploy/SHA256SUMS
@@ -1175,6 +1253,10 @@ UniFi firewall change. Fleet releases (the owner's merge) gate each deploy.
 
 The Network API key, the console's certificate pin, and the Google and Cloudflare values are owner keys set with
 `fleet-key`. Allow-lists live in files in `/srv/fleet/apps/unifi-mcp/config` (run as a user with sudo).
+
+The app's `run`, `run-public`, `data` and `config` folders must sit under a folder that other accounts on the host cannot
+enter (`/srv/fleet/apps/unifi-mcp` or one above it, with no access for others). Nothing in the bundle sets their modes, and
+under the usual defaults the files in `data` and `config` are readable by every account that can get to them.
 
 ```powershell
 # The console's certificate SHA-256 (64 hex digits, colons allowed), after confirming it on the console:
@@ -1254,9 +1336,10 @@ A systemd timer on fleet-mini runs `tools/smoke-check.sh` every half hour agains
 `deploy/compose.yaml` publishes on the host's loopback only (`127.0.0.1:20742`), and mails you when a run fails: at most
 once in six hours for one failure, and again at once if it fails after passing. The units are in `deploy/systemd/`.
 
-> **Install the timer only on a host where no untrusted local user or process runs.** The check sends the LAN token to
-> whatever answers on `127.0.0.1:20742`. While the container is stopped (a deploy, a restart, a crash), any local process
-> can listen on that port, and the next run hands it the token, which works on the LAN listener. On fleet-mini, where
+> **Install the timer only on a host where no untrusted local user or process runs.** The check sends the LAN token only
+> after `/healthz` on `127.0.0.1:20742` answers 200 and names the `lan` listener, but any program can send that answer.
+> While the container is stopped (a deploy, a restart, a crash), a local process that listens on that port and imitates
+> it gets the token at the next run, and the token works on the LAN listener. On fleet-mini, where
 > only you and Fleet run things, that is acceptable; on a shared host, leave the timer off. The units are opt-in: nothing
 > installs them but you.
 
@@ -1287,7 +1370,8 @@ After a release that changes either script, install it again (step 3's first two
 #### Allow-list behaviour
 
 - `config/allowed-google-emails` (one address per line) is re-read on every use. Removing an address ends access: the next
-  refresh fails, and its sign-in cookie stops opening `/connections` and `/oauth/authorize` at once.
+  refresh fails, and its sign-in cookie stops opening `/connections` and `/oauth/authorize` at once. An access token its
+  client already holds works until it expires, within about an hour.
 - Exception: if the file is empty or missing at startup, the connector reports "not configured" and stays that way until the
   app is restarted, even after you add an address.
 - `MCP_ALLOWED_GOOGLE_EMAILS` (a comma or newline separated list) overrides the file. `MCP_ALLOWED_GOOGLE_EMAILS_FILE`

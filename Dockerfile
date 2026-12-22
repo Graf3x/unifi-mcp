@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The published image (ghcr.io/<owner>/unifi-mcp) and `docker compose build`. Build context: the repository root.
 # deploy/Dockerfile is the owner's Fleet build (a checksummed ./build folder) and is separate from this one.
 #

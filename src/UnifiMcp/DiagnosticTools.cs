@@ -226,7 +226,7 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
                 }))));
             var offline = aps.Where(a => !DeviceReading.IsOnline(a)).ToList();
             if (offline.Count > 0)
-                a.Line($"**Not online ({offline.Count}):** " + string.Join(", ", offline.Select(a => $"{Text(a, "name")} ({Text(a, "model")}, {DeviceReading.StateName(a)})"))).Line();
+                a.Line($"**Not online ({offline.Count}):** " + string.Join(", ", offline.Select(a => $"{Shown(Text(a, "name"))} ({Text(a, "model")}, {DeviceReading.StateName(a)})"))).Line();
 
             var zone = await site.TimeZoneAsync(ct);
             var events = await a.Step("Radio events", () => site.SystemLogAsync(
@@ -285,26 +285,26 @@ public sealed partial class DiagnosticTools(UnifiClient console, ConsoleReads re
 
         var zone = await site.TimeZoneAsync(ct);
         var c = found[0];
-        a.Line($"## {ClientName(c)} ({(online ? "online" : "offline")})");
-        a.Line($"- MAC {Text(c, "mac")}, vendor {First(Text(c, "oui"), "unknown")}, hostname {First(Text(c, "hostname"), "none")}.");
+        a.Line($"## {Shown(ClientName(c))} ({(online ? "online" : "offline")})");
+        a.Line($"- MAC {Text(c, "mac")}, vendor {First(Text(c, "oui"), "unknown")}, hostname {First(Shown(Text(c, "hostname")), "none")}.");
         a.Line($"- Network {First(Text(c, "network"), Text(c, "last_connection_network_name"), Text(c, "network_name"))}, IP {First(Text(c, "ip"), Text(c, "last_ip"), "none")}.");
         a.Line(Bool(c, "use_fixedip") ? $"- Fixed IP reservation: {Text(c, "fixed_ip")}." : "- Fixed IP reservation: none.");
         if (online)
             a.Line($"- Connected for {Duration(Long(c, "uptime"))}; satisfaction {First(Text(c, "satisfaction"), "?")} %.");
         else
-            a.Line($"- Offline. Last seen {Seconds(Long(c, "last_seen"), zone.Zone)} ({zone.Name}) on {First(Text(c, "last_uplink_name"), "an unknown device")}.");
+            a.Line($"- Offline. Last seen {Seconds(Long(c, "last_seen"), zone.Zone)} ({zone.Name}) on {First(Shown(Text(c, "last_uplink_name")), "an unknown device")}.");
         a.Line();
 
         if (online)
         {
             a.Line("## Connection");
             if (Bool(c, "is_wired"))
-                a.Line($"Wired to {First(Text(c, "last_uplink_name"), "a switch")} port {First(Text(c, "sw_port"), "?")} at {First(Text(c, "wired_rate_mbps"), "?")} Mbps.");
+                a.Line($"Wired to {First(Shown(Text(c, "last_uplink_name")), "a switch")} port {First(Text(c, "sw_port"), "?")} at {First(Text(c, "wired_rate_mbps"), "?")} Mbps.");
             else
             {
                 var signal = Dbl(c, "signal");
                 var retries = Dbl(c, "wifi_tx_retries_percentage");
-                a.Line($"Wi-Fi '{Text(c, "essid")}' on {Text(c, "last_uplink_name")}: {Band(Text(c, "radio"))}, channel {Text(c, "channel")}, {First(Text(c, "channel_width"), "?")} MHz.");
+                a.Line($"Wi-Fi '{Text(c, "essid")}' on {Shown(Text(c, "last_uplink_name"))}: {Band(Text(c, "radio"))}, channel {Text(c, "channel")}, {First(Text(c, "channel_width"), "?")} MHz.");
                 a.Line($"Signal {Text(c, "signal")} dBm, noise {Text(c, "noise")} dBm; rates {Rate(c, "tx_rate")} tx / {Rate(c, "rx_rate")} rx Mbps; retries {First(Text(c, "wifi_tx_retries_percentage"), "?")} %.");
                 if (signal < DeviceReading.WeakSignalDbm) a.Line($"**Weak signal:** below {DeviceReading.WeakSignalDbm} dBm. Move the client or AP closer, or check what is between them.");
                 if (retries >= 15) a.Line("**High retries:** 15 % or more of transmissions are repeated, which usually means interference or a weak link.");

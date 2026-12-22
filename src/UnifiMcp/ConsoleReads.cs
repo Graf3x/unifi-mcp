@@ -167,7 +167,7 @@ public sealed partial class ConsoleReads(UnifiClient client, TimeProvider time)
         try { json = JsonDocument.Parse(r.Body).RootElement; }
         catch (JsonException) { throw new UnifiError($"The console's answer to {name} was not JSON."); }
         if (json.ValueKind == JsonValueKind.Object && json.TryGetProperty("meta", out var meta) && TextOrNull(meta, "rc") is { } rc && rc != "ok")
-            throw new UnifiError($"The console refused {name}: {TextOrNull(meta, "msg") ?? rc}.");
+            throw new UnifiError($"The console refused {name}: {(TextOrNull(meta, "msg") is { } msg ? Short(msg) : rc)}.");
         return json;
     }
 

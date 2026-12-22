@@ -211,7 +211,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             }
 
             var c = matches[0];
-            a.Line($"## Client\n{TextOrNull(c, "name")} ({TextOrNull(c, "type")}), IP {Ip(c) ?? "?"}, MAC {TextOrNull(c, "macAddress") ?? "?"}").Line();
+            a.Line($"## Client\nName: {Shown(TextOrNull(c, "name"))} ({TextOrNull(c, "type")}), IP {Ip(c) ?? "?"}, MAC {TextOrNull(c, "macAddress") ?? "?"}").Line();
             var next = TextOrNull(c, "uplinkDeviceId");
             var vpn = Text(c, "type") is "VPN" or "TELEPORT";
             var path = new List<PathDevice>();
@@ -266,6 +266,8 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
             var hops = PathReading.Hops(path, endpointInfo.SwitchPort);
             var chain = hops.Select(h => (h.Name, Link: h.Uplink)).Prepend((Name: endpointInfo.Name, Link: endpointInfo.Link)).ToList();
             var weakest = PathReading.Weakest(chain);
+            // The answer's sentence names the two ends as its prose shows names; the view keeps them as read.
+            var said = PathReading.Weakest(chain.Select(x => (Name: Shown(x.Name), x.Link)).ToList());
             var measured = chain.Count(x => x.Link?.HasMeasurement == true);
             var summary = measured switch
             {
@@ -273,7 +275,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 1 => "No weak link found (1 reported link).",
                 _ => $"No weak link among the {measured} reported links.",
             };
-            var now = TextOrNull(station, "last_uplink_name") is { } uplinkName ? $" ({ViewText.Clip(uplinkName, ViewText.Name)})" : "";
+            var now = TextOrNull(station, "last_uplink_name") is { } uplinkName ? $" ({ViewText.Clip(Shown(uplinkName), ViewText.Name)})" : "";
             var movedNote = (path[0].Mac is null
                     ? $"The console gave no MAC address for the first device, so it can't be matched to the one in this client's record{now}."
                     : $"The console's client record places this client on another device{now}.")
@@ -282,20 +284,20 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
                 hops.Select((h, i) => new[] { (i + 1).ToString(), h.Name, h.Model, TextOrNull(path[i].Detail, "state") ?? "?",
                     Text(path[i].Detail, "ipAddress"), h.InPort?.ToString() ?? (i == 0 && endpointInfo.Connection == "wifi" ? "Wi-Fi" : "?"),
                     h.Uplink is { } up ? up.Label + (up.Flags.Count > 0 ? $" ({string.Join(", ", up.Flags)})" : "") : i == hops.Count - 1 && stopped is null ? "—" : "?" })));
-            a.Line(weakest is not null ? $"**Weakest link:** {weakest.Reason}" : summary);
+            a.Line(said is not null ? $"**Weakest link:** {said.Reason}" : summary);
             const string noStation = "The console did not report the switch port for this client, only the device it uplinks through.";
             if (moved) a.Line(movedNote);
             else if (station.ValueKind == JsonValueKind.Object)
                 a.Line(endpointInfo.Connection == "wired"
-                    ? $"**Which port:** plugged into {Text(station, "last_uplink_name")} port {(Text(station, "sw_port") is { Length: > 0 } port ? port : "?")} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
-                    : $"**Which port:** none, it is on Wi-Fi '{Text(station, "essid")}' via {Text(station, "last_uplink_name")} (client_diagnostics_faq shows its signal).");
+                    ? $"**Which port:** plugged into {Shown(Text(station, "last_uplink_name"))} port {(Text(station, "sw_port") is { Length: > 0 } port ? port : "?")} at {endpointInfo.Link?.SpeedMbps?.ToString() ?? "?"} Mbps."
+                    : $"**Which port:** none, it is on Wi-Fi '{Text(station, "essid")}' via {Shown(Text(station, "last_uplink_name"))} (client_diagnostics_faq shows its signal).");
             else
             {
                 a.Line("**Which port:** the console did not report the switch port for this client, only the device it uplinks through.");
                 var first = path.FirstOrDefault()?.Detail;
                 if (Obj(first, "interfaces") is { } interfaces && interfaces.TryGetProperty("ports", out var ports) && ports.ValueKind == JsonValueKind.Array)
                 {
-                    a.Line().Line($"Ports that are up on {hops[0].Name}:");
+                    a.Line().Line($"Ports that are up on {Shown(hops[0].Name)}:");
                     a.Line(Answer.Table(["Port", "State", "Speed (Mbps)"], ports.EnumerateArray().Where(p => TextOrNull(p, "state") == "UP")
                         .Select(p => new[] { NumberText(p, "idx"), "UP", NumberText(p, "speedMbps") })));
                 }
@@ -329,7 +331,7 @@ public sealed class FaqTools(UnifiClient console, ConsoleReads reads, ConsoleVer
         var matches = await FindClientsAsync(id, client, ct, a);
         if (matches.Count != 1) return;
         var ip = Ip(matches[0]);
-        a.Line($"## Client\n{TextOrNull(matches[0], "name")}: current IP {ip ?? "unknown"}, MAC {TextOrNull(matches[0], "macAddress") ?? "?"}").Line();
+        a.Line($"## Client\nName: {Shown(TextOrNull(matches[0], "name"))}, current IP {ip ?? "unknown"}, MAC {TextOrNull(matches[0], "macAddress") ?? "?"}").Line();
 
         var nets = await NetworksAsync(a, id, ct);
         var (net, match) = Home(ip, nets.Read);

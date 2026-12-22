@@ -25,6 +25,9 @@ public sealed class ConsoleVersion
     private readonly ILogger<ConsoleVersion> _log;
     private readonly ConcurrentDictionary<string, bool> _warned = new(StringComparer.Ordinal);
 
+    /// <summary>The most distinct warnings logged, and remembered, in the life of the process.</summary>
+    internal const int MaxWarnings = 16;
+
     public ConsoleVersion(UnifiClient client, BundledDocuments documents, StartupDocument startup, ILogger<ConsoleVersion> log)
     {
         _client = client;
@@ -92,7 +95,9 @@ public sealed class ConsoleVersion
         var reading = Annotate(Parse(response));
         if (!reading.Read) return;
         Last = reading;
-        if (reading.Warning is { } warning && _warned.TryAdd(warning, true)) _log.LogWarning("{Warning}", warning);
+        // A warning carries the console's version, so a console that reports another on every read would grow the set, and
+        // the log, without end: past MaxWarnings nothing more is remembered or logged. The answers still carry each one.
+        if (reading.Warning is { } warning && _warned.Count < MaxWarnings && _warned.TryAdd(warning, true)) _log.LogWarning("{Warning}", warning);
     }
 
     /// <summary>The reading an answer makes, with no warning yet.</summary>
@@ -104,10 +109,24 @@ public sealed class ConsoleVersion
         try { root = JsonDocument.Parse(r.Body).RootElement; }
         catch (JsonException) { return new(r.Status, null, null, "The console's answer to /v1/info was not JSON."); }
         var version = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("applicationVersion", out var v)
-                      && v.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(v.GetString())
-            ? v.GetString()
+                      && v.ValueKind == JsonValueKind.String && OneLine(v.GetString()) is { } text && !string.IsNullOrWhiteSpace(text)
+            ? text
             : null;
         return new(r.Status, version, null, null);
+    }
+
+    /// <summary>The most of the console's version that is kept; a version is far shorter.</summary>
+    internal const int MaxVersion = 40;
+
+    /// <summary>
+    /// The version as the console wrote it, less what could end a log line (<see cref="LogText.Clean"/>) and cut to
+    /// <see cref="MaxVersion"/> characters: it is the console's own text, and it goes into the log, the warnings and the
+    /// answers from here.
+    /// </summary>
+    private static string? OneLine(string? version)
+    {
+        var text = LogText.Clean(version);
+        return text is { Length: > MaxVersion } ? ViewText.Prefix(text, MaxVersion) + "…" : text;
     }
 
     /// <summary>The reading with its warnings: the match's own, and whether the write tools were chosen for another document.</summary>

@@ -10,7 +10,10 @@
 .env.*
 config/
 data/
+data.before-rollback/
+backups/
 run/
+run-public/
 deploy/
 docs/**
 !docs/images/*.svg

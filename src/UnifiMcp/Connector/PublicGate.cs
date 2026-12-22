@@ -1,15 +1,19 @@
+using Microsoft.AspNetCore.Http.Features;
+
 namespace UnifiMcp;
 
 /// <summary>
 /// Keeps the listeners apart. Runs before authentication: an unknown listener is refused outright, a public
 /// request never carries the Tailscale header on to the tailnet handler, and each listener only reaches the paths
 /// <see cref="RouteTable"/> gives it; anything else is a 404. On the public listener it also settles, once, which host the
-/// caller asked for and who the caller is, from the headers only the configured ingress can set.
+/// caller asked for and who the caller is, from the headers only the configured ingress can set, and caps the body of
+/// every request but the MCP endpoint's.
 /// </summary>
 public sealed class PublicGate(RequestDelegate next, Settings settings, ConnectorState state)
 {
     public async Task InvokeAsync(HttpContext ctx)
     {
+        var capped = false;
         switch (ctx.ListenerOf())
         {
             case Listener.Unknown:
@@ -48,6 +52,7 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                     ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                     return;
                 }
+                capped = CapBody(ctx);
                 break;
             }
 
@@ -87,7 +92,39 @@ public sealed class PublicGate(RequestDelegate next, Settings settings, Connecto
                 }
                 break;
         }
-        await next(ctx);
+        try
+        {
+            await next(ctx);
+        }
+        catch (Exception e) when (capped && !ctx.Response.HasStarted
+            && e is BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } or InvalidDataException)
+        {
+            // The cap, met when a route read its form: a declared length over it is refused unread, a chunked body as
+            // soon as it proves larger. The form reader has limits of its own (1,024 values, for one) and can meet one
+            // first, in the part of a chunked body that has arrived. The answer is a bare 413, never an unhandled exception.
+            ctx.Response.Clear();
+            ctx.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+        }
+    }
+
+    /// <summary>
+    /// The most a public request outside <c>/mcp</c> may send. Anyone may post to these routes before any sign-in, and
+    /// the server's default would let each request buffer about 30 MB. The largest honest body is the consent form, which
+    /// carries the signed request back (the client's redirect and state): a few KB. Registration reads less still
+    /// (<see cref="OAuthEndpoints.MaxRegistrationBytes"/>) and answers for itself.
+    /// </summary>
+    internal const int MaxPublicBodyBytes = 64 * 1024;
+
+    /// <summary>
+    /// Sets <see cref="MaxPublicBodyBytes"/> on a public request to anything but the MCP endpoint, whose limit stays the
+    /// server's own. False where there is nothing to set: on <c>/mcp</c>, and on a test server, which has no limit.
+    /// </summary>
+    private static bool CapBody(HttpContext ctx)
+    {
+        if (SessionBinding.IsMcp(ctx.Request.Path)) return false;
+        if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is not { IsReadOnly: false } body) return false;
+        body.MaxRequestBodySize = MaxPublicBodyBytes;
+        return true;
     }
 
     /// <summary>Where <see cref="OAuthEndpoints.ClientIp"/> finds the public caller's address, set once per request here.</summary>

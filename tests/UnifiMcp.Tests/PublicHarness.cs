@@ -47,10 +47,12 @@ public sealed class PublicHarness : IAsyncDisposable
     /// <param name="settings">Last changes to the settings before the host is built (e.g. turning the setup page on).</param>
     /// <param name="publicBaseUrl">MCP_PUBLIC_BASE_URL when configured; null means <see cref="BaseAddress"/>. The clients still
     /// send <see cref="Host"/>; a Funnel-shaped request sets its own headers (<see cref="ThroughFunnel"/>).</param>
+    /// <param name="kestrel">Serve from Kestrel on a loopback port, not a TestServer, which enforces no request body limit.
+    /// The clients are used as before: <see cref="ToLoopback"/> carries their requests to the port.</param>
     public static async Task<PublicHarness> StartAsync(bool configured = true, string? dataDir = null, string? dataKey = null,
         Func<HttpContext, Listener>? listenerOf = null, bool writes = false, Action<WebApplicationBuilder>? configure = null,
         SignInMode signIn = SignInMode.Google, string? accessToken = null, Func<Settings, Settings>? settings = null,
-        Uri? publicBaseUrl = null)
+        Uri? publicBaseUrl = null, bool kestrel = false)
     {
         var h = new PublicHarness();
         var s = Harness.NewSettings(h.Dir, writes);
@@ -73,13 +75,14 @@ public sealed class PublicHarness : IAsyncDisposable
         h.Settings = s;
         h.App = McpHost.Build(s, h.Unifi, b =>
         {
-            b.WebHost.UseTestServer();
+            if (!kestrel) b.WebHost.UseTestServer();
             b.Logging.AddProvider(h.Logs);
             b.Services.AddSingleton<System.TimeProvider>(h.TimeProvider);
             configure?.Invoke(b);
         }, listenerOf ?? (_ => Listener.Public), h.Google);
         await h.App.StartAsync();
-        h.Cookies = new CookieJar { InnerHandler = h.App.GetTestServer().CreateHandler() };
+        if (kestrel) h._loopback = new Uri(h.App.Urls.Single());
+        h.Cookies = new CookieJar { InnerHandler = h.Transport() };
         h.Http = new HttpClient(h.Cookies) { BaseAddress = BaseAddress };
         h.Http.DefaultRequestHeaders.Host = Host;
         return h;
@@ -161,10 +164,29 @@ public sealed class PublicHarness : IAsyncDisposable
         return request;
     }
 
+    /// <summary>Where Kestrel listens, when the harness was started on it; null on a TestServer.</summary>
+    private Uri? _loopback;
+
+    private HttpMessageHandler Transport() => _loopback is null ? App.GetTestServer().CreateHandler() : new ToLoopback(_loopback);
+
+    /// <summary>
+    /// Carries a request for the public name to the loopback port Kestrel bound, as the tunnel does: the Host header keeps
+    /// the name. Like a TestServer's handler it follows no redirect and keeps no cookies.
+    /// </summary>
+    private sealed class ToLoopback(Uri address) : DelegatingHandler(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            request.Headers.Host ??= request.RequestUri!.Authority;
+            request.RequestUri = new Uri(address, request.RequestUri!.PathAndQuery);
+            return base.SendAsync(request, ct);
+        }
+    }
+
     /// <summary>A client of this host with no cookies: what Claude's servers use for /mcp and the token endpoint.</summary>
     public HttpClient NewClient()
     {
-        var client = new HttpClient(App.GetTestServer().CreateHandler()) { BaseAddress = BaseAddress };
+        var client = new HttpClient(Transport()) { BaseAddress = BaseAddress };
         client.DefaultRequestHeaders.Host = Host;
         return client;
     }

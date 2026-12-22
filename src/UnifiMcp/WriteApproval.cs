@@ -15,7 +15,9 @@ namespace UnifiMcp;
 /// Whether a write may run, and how the owner approved it. A client that can show a form (one that declares form
 /// elicitation) gets one: the whole change, with one field, <c>approve</c>, that the owner must tick. Only an accept whose
 /// <c>approve</c> is the JSON <c>true</c> sends the change; an accept without it (as a client sends when it answers a form
-/// by itself), a decline and a cancel send nothing. <c>confirm</c> is ignored, so the model cannot approve its own write.
+/// by itself), a decline and a cancel send nothing. <c>confirm</c> is ignored, so the model cannot approve its own write
+/// with a tool call. The answer is the client's word: a modified client, or a program that holds the caller's access, can
+/// send <c>approve: true</c> itself, and nothing here can tell (docs/adr/0003, a known limit in SECURITY.md).
 /// A change too big to show whole on the form is refused. A client can say it shows forms and not do it, so a change from
 /// a client the owner signed in also waits on the owner's approvals page (<see cref="WaitingChanges"/>), and the same call
 /// made again picks the approval up. Any other client without the form is refused every write, unless the owner set

@@ -1,6 +1,8 @@
 # unifi-mcp for Claude Code elsewhere on your network, with no tunnel, domain or Tailscale. See README, guide 4.
 #   cp .env.example .env    # then fill in the console values and MCP_LAN_ACCESS_TOKEN
+#   chmod 600 .env          # it holds the API key and the token: readable by you only
 #   mkdir -p data run       # create these as you, so the container (PUID:PGID) can write to them
+#   chmod 700 data run      # and closed to other accounts on this machine
 #   docker compose -f docker-compose.lan.yml up -d
 #
 # Port 7420 is the LAN listener: it serves /mcp and /healthz only, to callers that send MCP_LAN_ACCESS_TOKEN as

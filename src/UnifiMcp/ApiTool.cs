@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -66,6 +68,10 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
                                      + "sending it would set that secret to the mark itself. Give the real value, or ask the owner to make "
                                      + "this change in the UniFi app.");
             path = await BuildPathAsync(op, client, args, cancellationToken);
+            // A null for a path or query argument is "not given" (some clients send one for an optional argument they
+            // leave empty), so it is left off the owner's form, as it is left out of the request.
+            if (op.IsWrite && op.Params.Any(p => args.TryGetValue(p.Name, out var given) && given.ValueKind == JsonValueKind.Null))
+                args = args.Where(a => a.Value.ValueKind != JsonValueKind.Null || op.Params.All(p => p.Name != a.Key)).ToDictionary(StringComparer.Ordinal);
             if (op.IsWrite)
                 switch (await WriteApproval.DecideAsync(op, path, args, request, cancellationToken))
                 {
@@ -104,17 +110,17 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
 
     internal static async Task<string> BuildPathAsync(ApiOperation op, UnifiClient client, IDictionary<string, JsonElement> args, CancellationToken ct)
     {
+        // Every value is read and checked before the site is looked up, so a call refused for one sends nothing at all.
+        var values = op.Params.Select(p => PathValue(p, Value(args, p.Name))).ToList();
         var path = op.Path;
         var query = new List<string>();
-        foreach (var p in op.Params)
+        foreach (var (p, given) in op.Params.Zip(values))
         {
-            var value = Value(args, p.Name);
+            var value = given;
             if (p.In == "path")
             {
                 if (p.Name == "siteId") value = (await client.FindSiteAsync(value, op.IsWrite, ct)).Id;
                 if (string.IsNullOrWhiteSpace(value)) throw new UnifiError($"{p.Name} is required.");
-                // EscapeDataString leaves dots alone, and "." or ".." would change which resource the path names.
-                if (value is "." or "..") throw new UnifiError($"{p.Name} is not a valid value.");
                 path = path.Replace("{" + p.Name + "}", Uri.EscapeDataString(value), StringComparison.Ordinal);
             }
             else if (!string.IsNullOrWhiteSpace(value))
@@ -129,11 +135,46 @@ public sealed class ApiTool(ApiOperation op, UnifiClient client) : McpServerTool
         return query.Count == 0 ? path : path + "?" + string.Join('&', query);
     }
 
+    /// <summary>
+    /// A path value of the caller's, held to what the API document declares for it, so it names one resource under this
+    /// operation's path and nothing else: not the path's static sibling ("ordering" beside /acl-rules/{aclRuleId} is
+    /// another operation, and another tool, which the owner may have left out of UNIFI_WRITE_TOOLS), and not another
+    /// path once something further on decodes it. The site is not checked here: the id that goes in the path is the
+    /// console's own, from its list of sites. Query values are not checked either: they are escaped, and the console's
+    /// to judge.
+    /// </summary>
+    private static string? PathValue(ApiParam p, string? value)
+    {
+        if (p.In != "path" || p.Name == "siteId" || string.IsNullOrWhiteSpace(value)) return value;
+        if (Keyword(p, "format") == "uuid")
+            return value.Length == 36 && value.All(c => c == '-' || char.IsAsciiHexDigit(c)) && Guid.TryParseExact(value, "D", out _) ? value
+                : throw new UnifiError($"{p.Name} must be a UUID: the id field from the matching list or get tool.");
+        // Sent as the number reads, whatever the parse let through around it.
+        if (Keyword(p, "type") == "integer")
+            return long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ? number.ToString(CultureInfo.InvariantCulture)
+                : throw new UnifiError($"{p.Name} must be a whole number.");
+        // Neither declared: EscapeDataString leaves dots alone, and "." or ".." would change which resource the path
+        // names; a slash, a backslash or a percent sign would once whatever reads the path next decodes or folds it.
+        if (value is "." or ".." || value.AsSpan().IndexOfAny('/', '\\', '%') >= 0) throw new UnifiError($"{p.Name} is not a valid value.");
+        return value;
+    }
+
+    private static string? Keyword(ApiParam p, string name) => p.Schema[name] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>
+    /// A path or query argument as text; null when it is not given, or given as null. An array or object is refused,
+    /// not ignored: the owner's form shows every argument as it was given, so it would name a site, or a flag, the
+    /// request does not go by.
+    /// </summary>
     private static string? Value(IDictionary<string, JsonElement> args, string name) =>
         !args.TryGetValue(name, out var v) ? null
-        : v.ValueKind == JsonValueKind.String ? v.GetString()
-        : v.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False ? v.GetRawText()
-        : null;
+        : v.ValueKind switch
+        {
+            JsonValueKind.String => v.GetString(),
+            JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => v.GetRawText(),
+            JsonValueKind.Array or JsonValueKind.Object => throw new UnifiError($"{name} must be a string, number or boolean."),
+            _ => null,
+        };
 
     /// <summary>What was sent to the console: method, path and status only, never the body or arguments, and for a write
     /// how it was approved. <see cref="Audit.Calls"/> adds the call's outcome.</summary>
@@ -177,6 +218,14 @@ public static class Audit
             var outcome = "failed";
             try
             {
+                // No tool has this name, and it is not shaped like one: refused here, as the SDK refuses any unknown
+                // tool, but with nothing of the name in the error. The SDK's own log lines repeat the error, and the
+                // name the request carries, so that is replaced by the cleaned one first.
+                if (tool is null && !WellFormed(request.Params?.Name))
+                {
+                    if (request.Params is { } call) call.Name = Unmatched(call.Name);
+                    throw new McpProtocolException("Unknown tool.", McpErrorCode.InvalidParams);
+                }
                 var result = await next(request, ct);
                 outcome = result.IsError == true ? "error" : "ok";
                 return result;
@@ -189,9 +238,16 @@ public static class Audit
             finally
             {
                 Logger(request.Services)?.Log(Level(tool?.Annotations?.ReadOnlyHint != true), "{Login} {Tool} -> {Outcome}",
-                    Login(request.User), tool?.Name ?? request.Params?.Name ?? "?", outcome);
+                    Login(request.User), tool?.Name ?? Unmatched(request.Params?.Name), outcome);
             }
         };
+
+    /// <summary>A name no tool has, for one log line: the caller's own text, so cleaned and cut.</summary>
+    private static string Unmatched(string? name) => Pages.Short(LogText.Clean(name ?? "")) is { Length: > 0 } shown ? shown : "?";
+
+    /// <summary>Whether a name is shaped as a tool's is: up to 128 letters, digits, underscores, dots and hyphens.</summary>
+    private static bool WellFormed(string? name) =>
+        name is { Length: >= 1 and <= 128 } && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '.' or '-');
 }
 
 public static class ToolText

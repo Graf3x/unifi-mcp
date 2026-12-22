@@ -257,6 +257,78 @@ public sealed class OAuthStoreTests : IDisposable
         Assert.Null(await store.GetRegistrationAsync("c2"));
     }
 
+    // ---- the cap on registrations never used ----
+
+    [Fact]
+    public async Task A_registration_past_the_cap_evicts_the_oldest_never_used_and_is_itself_stored()
+    {
+        var store = new SqliteOAuthStore(_path, _time) { MaxUnusedRegistrations = 3 };
+        foreach (var id in new[] { "c1", "c2", "c3" })
+        {
+            await RegisterAsync(store, id);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+        Assert.NotNull(await store.GetRegistrationAsync("c1"));
+
+        await RegisterAsync(store, "c4");
+        Assert.Null(await store.GetRegistrationAsync("c1"));
+        foreach (var id in new[] { "c2", "c3", "c4" }) Assert.NotNull(await store.GetRegistrationAsync(id));
+
+        // Registered in the same millisecond, the one stored first goes first.
+        foreach (var id in new[] { "c5", "c6", "c7" }) await RegisterAsync(store, id);
+        foreach (var id in new[] { "c2", "c3", "c4" }) Assert.Null(await store.GetRegistrationAsync(id));
+        foreach (var id in new[] { "c5", "c6", "c7" }) Assert.NotNull(await store.GetRegistrationAsync(id));
+    }
+
+    [Fact]
+    public async Task The_cap_never_evicts_a_registration_that_was_used_or_that_a_consent_code_or_token_points_at()
+    {
+        var store = new SqliteOAuthStore(_path, _time) { MaxUnusedRegistrations = 3 };
+        // The four oldest: one used, and three never used that a consent, a code and a refresh token point at.
+        await RegisterAsync(store, "used");
+        await store.TouchRegistrationAsync("used");
+        await RegisterAsync(store, "consented");
+        await store.UpsertConsentAsync(ConsentFor("consented"));
+        await RegisterAsync(store, "coded");
+        var code = Code("k1");
+        code.ClientId = "coded";
+        await store.SaveCodeAsync(code);
+        await RegisterAsync(store, "tokened");
+        var token = Refresh("r1");
+        token.ClientId = "tokened";
+        await store.SaveRefreshTokenAsync(token);
+        _time.Advance(TimeSpan.FromSeconds(1));
+
+        // At the cap with nothing that may go: the new one is stored all the same.
+        await RegisterAsync(store, "n1");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await RegisterAsync(store, "n2");
+        _time.Advance(TimeSpan.FromSeconds(1));
+        await RegisterAsync(store, "n3");
+
+        foreach (var id in new[] { "used", "consented", "coded", "tokened", "n3" }) Assert.NotNull(await store.GetRegistrationAsync(id));
+        foreach (var id in new[] { "n1", "n2" }) Assert.Null(await store.GetRegistrationAsync(id));
+    }
+
+    [Fact]
+    public void A_thousand_never_used_registrations_are_kept() =>
+        Assert.Equal(1000, NewStore().MaxUnusedRegistrations);
+
+    [Fact]
+    public async Task A_consent_stands_for_the_scope_it_was_given_for_and_no_other()
+    {
+        var store = NewStore();
+        await store.UpsertConsentAsync(ConsentFor("c1"));
+
+        var wider = Code("k-wider");
+        wider.Scope = "mcp admin";
+        Assert.False(await store.IssueCodeUnderConsentAsync(wider, "c1"));
+        Assert.Null(await store.RedeemCodeAsync("k-wider"));
+
+        Assert.True(await store.IssueCodeUnderConsentAsync(Code("k-same"), "c1"));
+        Assert.Equal("f1", (await store.RedeemCodeAsync("k-same"))!.FamilyId);
+    }
+
     [Fact]
     public async Task Signing_key_first_writer_wins()
     {

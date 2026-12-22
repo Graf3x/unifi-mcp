@@ -60,8 +60,40 @@ public sealed class ClientMetadataTests
     [InlineData("8.8.8.8", true)]
     [InlineData("172.32.0.1", true)]
     [InlineData("100.128.0.1", true)]
+    // IPv6 forms that carry an IPv4 address: NAT64's well-known prefix is judged by the address inside it, the rest refused.
+    [InlineData("64:ff9b::a00:1", false)]           // NAT64 for 10.0.0.1
+    [InlineData("64:ff9b::c0a8:101", false)]        // NAT64 for 192.168.1.1
+    [InlineData("64:ff9b::7f00:1", false)]          // NAT64 for 127.0.0.1
+    [InlineData("64:ff9b::a9fe:a9fe", false)]       // NAT64 for 169.254.169.254
+    [InlineData("64:ff9b::808:808", true)]          // NAT64 for 8.8.8.8, as DNS64 gives an IPv6-only host
+    [InlineData("64:ff9b:1::a00:1", false)]         // local-use NAT64
+    [InlineData("64:ff9b:1::808:808", false)]
+    [InlineData("2002:a00:1::1", false)]            // 6to4 for 10.0.0.1
+    [InlineData("2002:808:808::1", false)]          // 6to4, whatever it carries
+    [InlineData("::10.0.0.1", false)]               // IPv4-compatible
+    [InlineData("::8.8.8.8", false)]
+    [InlineData("2001:0:1::1", false)]              // Teredo
+    [InlineData("2001:1ff::1", false)]              // the end of 2001::/23, IETF protocol assignments
+    [InlineData("2001:db8::1", false)]              // documentation
+    [InlineData("fec0::1", false)]                  // site-local
+    [InlineData("ff02::1", false)]                  // multicast
+    [InlineData("100::1", false)]                   // discard-only
+    [InlineData("4000::1", false)]                  // outside global unicast
+    [InlineData("2001:200::1", true)]               // the first address past 2001::/23
+    [InlineData("2606:4700::1", true)]
+    [InlineData("2a00:1450:4001:81b::200e", true)]
+    [InlineData("3fff:ffff::1", true)]
     public void Non_public_addresses_are_refused(string ip, bool expectedPublic) =>
         Assert.Equal(expectedPublic, HttpClientMetadataDocuments.IsPublicAddress(IPAddress.Parse(ip)));
+
+    [Theory]
+    [InlineData("https://claude.ai/oauth/client.json", "claude.ai")]
+    [InlineData("https://CLAUDE.ai:8443/oauth/client.json", "claude.ai")]
+    // A Cyrillic letter (U+0430) for the Latin a: shown as DNS carries it, never as the name it imitates.
+    [InlineData("https://cl\u0430ude.ai/oauth/client.json", "xn--clude-5ve.ai")]
+    [InlineData("https://b\u00fccher.example/oauth/client.json", "xn--bcher-kva.example")]
+    public void The_publishing_host_is_shown_in_ascii(string clientId, string host) =>
+        Assert.Equal(host, new ClientMetadataDocument { ClientId = clientId }.Host);
 
     [Fact]
     public void Document_must_name_itself()

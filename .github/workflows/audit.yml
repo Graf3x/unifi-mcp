@@ -2,6 +2,8 @@
 # published against an unchanged tree still shows, and on every push to main and pull request.
 # Only this workflow fails on an advisory. Builds never treat NuGet's NU190x warnings as errors, because the Fleet deploy
 # builds from source and must not break the day a new advisory is published.
+# It is advisory for a release too: it does not run on tags and no job in image.yml waits for it, so an urgent fix can ship
+# past an unrelated advisory. Look at its last run on main before tagging.
 # Kept apart from image.yml so the weekly run does not also test and build both images.
 name: vulnerability audit
 

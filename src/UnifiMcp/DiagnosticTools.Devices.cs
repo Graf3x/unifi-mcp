@@ -83,7 +83,7 @@ public sealed partial class DiagnosticTools
                 var none = $"No device matches '{device}'.";
                 a.Line(none);
                 if (port.HasValue) a.Line($"Port {port} was ignored because no device matched.");
-                a.Line($"Devices: {string.Join(", ", devices.Select(d => Text(d, "name")))}.");
+                a.Line($"Devices: {string.Join(", ", devices.Select(d => Shown(Text(d, "name"))))}.");
                 build = _ => new ViewPayload(Screen("message") with { Message = none });
                 return;
             }
@@ -113,7 +113,7 @@ public sealed partial class DiagnosticTools
             }
             var d = DeviceReading.Detail(dev, devices, stations, capabilities);
             var selected = d.Ports.FirstOrDefault(p => p.Index == port);
-            if (port.HasValue && selected is null) a.Line($"Port {port} is not on {d.Name}.");
+            if (port.HasValue && selected is null) a.Line($"Port {port} is not on {Shown(d.Name)}.");
             DetailText(a, d, selected);
             var mostConnected = d.Ports.Select(p => p.Connected.Count).DefaultIfEmpty().Max();
             build = caps => new ViewPayload(Screen("device") with
@@ -128,7 +128,7 @@ public sealed partial class DiagnosticTools
     /// <summary>One device's text answer, from its reading.</summary>
     private static void DetailText(Answer a, DeviceDetail d, PortView? selected)
     {
-        a.Line($"## {d.Name} ({d.Model}, {d.Type})");
+        a.Line($"## {Shown(d.Name)} ({d.Model}, {d.Type})");
         a.Line($"- State {d.State}, IP {d.Ip}, MAC {d.Mac}, firmware {d.Firmware}"
                + (d.UpdateTo is { } to ? $" (update to {(to == DeviceReading.UnknownVersion ? "a newer version" : to)} available)." : "."));
         if (d.CpuPct is not null || d.MemoryPct is not null)
@@ -139,7 +139,7 @@ public sealed partial class DiagnosticTools
         if (d.HasFan) a.Line($"- Fan level {d.FanLevel?.ToString(CultureInfo.InvariantCulture) ?? "?"}.");
         if (d.PoeBudgetW is { } budget) a.Line($"- PoE: {Num(d.PoeUsedW, "?")} W used of {Num(budget)} W.");
         if (d.Uplink is { } u)
-            a.Line($"- Uplink: {u.Type} " + (u.DeviceName is { } upName ? $"to {upName} port {u.RemotePort ?? "?"}" : $"on {u.Interface ?? "?"}")
+            a.Line($"- Uplink: {u.Type} " + (u.DeviceName is { } upName ? $"to {Shown(upName)} port {u.RemotePort ?? "?"}" : $"on {u.Interface ?? "?"}")
                    + $", {u.SpeedMbps?.ToString(CultureInfo.InvariantCulture) ?? "?"} Mbps" + (u.FullDuplex ? " full duplex" : "") + $", errors rx {u.RxErrors} / tx {u.TxErrors}.");
         foreach (var s in d.Storage) a.Line($"- Storage {s.Name}: {(s.UsedPct is { } pct ? Math.Round(pct).ToString(CultureInfo.InvariantCulture) : "?")} % used.");
         a.Line();
@@ -154,7 +154,7 @@ public sealed partial class DiagnosticTools
             a.Line($"## {title}" + (p.Name.Length > 0 && p.Name != title ? $" · {p.Name}" : ""));
             a.Line($"- Link: {p.State}" + (p.SpeedMbps is { } speed ? $", {DeviceReading.SpeedLabel(speed)}, {p.Duplex ?? "?"} duplex" : "")
                 + (p.MaxSpeedMbps is { } max ? $" (port can do {DeviceReading.SpeedLabel(max)})." : "."));
-            a.Line($"- Connected: {(p.ConnectedCount == 0 ? "nothing seen" : ConnectedCell(p))}.");
+            a.Line($"- Connected: {(p.ConnectedCount == 0 ? "nothing seen" : ConnectedCell(p, prose: true))}.");
             a.Line($"- PoE: {(p.PoeW.HasValue ? Num(p.PoeW) + " W" : "off")}.");
             a.Line($"- Since restart: {p.RxErrors} receive errors, {p.TxErrors} send errors, {p.Drops} drops, {p.LinkDowns} link downs.");
             if (p.Note is not null) a.Line(p.Note);
@@ -187,8 +187,9 @@ public sealed partial class DiagnosticTools
         return DeviceReading.Capabilities(await console.GetJsonAsync($"/v1/sites/{siteId}/devices/{id}", ct));
     }
 
-    private static string ConnectedCell(PortView port) =>
-        string.Join(", ", port.Connected.Select(c => c.Name)) + (port.ConnectedCount > port.Connected.Count ? $" +{port.ConnectedCount - port.Connected.Count} more" : "");
+    /// <param name="prose">For a line of prose, not a table cell: each name as <see cref="ConsoleJson.Shown"/> gives it.</param>
+    private static string ConnectedCell(PortView port, bool prose = false) =>
+        string.Join(", ", port.Connected.Select(c => prose ? Shown(c.Name) : c.Name)) + (port.ConnectedCount > port.Connected.Count ? $" +{port.ConnectedCount - port.Connected.Count} more" : "");
 
     /// <summary>What the device view left out to fit, for the text; null when it holds everything.</summary>
     internal static string? DeviceNarrowing(DeviceDetail d, ViewCaps caps, int mostConnected)

@@ -73,7 +73,7 @@ public static class SetupHtml
               <h1>Open this page from the server's log</h1>
               {(why is null ? "" : $"<p class=\"why\">{E(why)}</p>")}
               <p>The setup page can show the sign-in code, so it opens only from the link the server prints when it starts.
-              That link carries a key; this browser keeps it until the server restarts.</p>
+              That link carries a key; this browser is let in for {(int)SetupKey.SessionLifetime.TotalHours} hours, or until the server restarts.</p>
               {where}
               <p>Look for the line that starts with <code>Setup page:</code> and open its link here.</p>
             </main>
@@ -98,9 +98,10 @@ public static class SetupHtml
     private static string Plate(Settings s, int g, bool codes, bool locked)
     {
         var chips = new StringBuilder();
-        chips.Append($"<li>Console <b>{E(s.BaseUrl.Authority)}</b></li>");
+        // Locked, the page says only how to open it: not which console this is, nor which version (nor does the footer).
         if (!locked)
         {
+            chips.Append($"<li>Console <b>{E(s.BaseUrl.Authority)}</b></li>");
             chips.Append($"<li>Guide <b>{g}</b> setup</li>");
             chips.Append(s.AllowWrites ? "<li class=\"hot\">Writes <b>on</b></li>" : "<li>Read-only</li>");
             if (s.AccessToken is not null) chips.Append("<li>Access token <b>on</b></li>");
@@ -144,7 +145,7 @@ public static class SetupHtml
               <div class="plate">
                 <span class="ear left" aria-hidden="true"></span><span class="ear right" aria-hidden="true"></span>
                 <div class="plate-top">
-                  <p class="brand"><span class="name">unifi-mcp</span> <span class="ver">{E(Version)}</span></p>
+                  <p class="brand"><span class="name">unifi-mcp</span>{(locked ? "" : $" <span class=\"ver\">{E(Version)}</span>")}</p>
                   <ul class="chips">{chips}</ul>
                 </div>
                 <div class="plate-body">
@@ -393,7 +394,7 @@ public static class SetupHtml
     /// differs (<see cref="ConsoleOperations.DocumentsInUse"/>); shown only once the page is unlocked.</param>
     private static string Footer(Settings s, string? documents = null) => $"""
         <footer class="foot">
-          <p>unifi-mcp {E(Version)}{(documents is null ? "" : $", built on the {E(documents)}")}. This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
+          <p>{(documents is null ? "" : $"unifi-mcp {E(Version)}, built on the {E(documents)}. ")}This page answers only on {E(s.SetupListen)}, never through the tunnel, and only to the
           browser that opened the setup link. Turn it off with <code>MCP_SETUP_PAGE=off</code>.</p>
           <p><a href="{SetupGuide.RepoUrl}" rel="noopener" target="_blank">Source and README on GitHub</a>.</p>
         </footer>

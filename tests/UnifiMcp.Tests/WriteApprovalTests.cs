@@ -250,6 +250,90 @@ public class WriteApprovalTests
         Assert.Contains($"{Harness.Login} update_dns_policy refused: too big for the form", h.Logs.Lines);
     }
 
+    /// <summary>
+    /// A path id is a UUID, as the API document declares it, so one tool cannot be made to send its static sibling's
+    /// request (PUT …/acl-rules/ordering), which is another tool the owner may have left out of UNIFI_WRITE_TOOLS.
+    /// </summary>
+    public static TheoryData<string, string, string> SiblingPaths()
+    {
+        var data = new TheoryData<string, string, string>();
+        foreach (var path in new[] { "mrtr", "elicit" })
+        {
+            data.Add(path, "update_acl_rule", "aclRuleId");
+            data.Add(path, "update_firewall_policy", "firewallPolicyId");
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(SiblingPaths))]
+    public async Task A_path_id_that_names_another_endpoint_is_refused_with_no_form_and_nothing_sent(string path, string tool, string parameter)
+    {
+        await using var h = await Harness.StartAsync(writes: true, writeTools: [tool]);
+        h.Unifi.WithSite();
+        var asked = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ => { asked++; return Harness.Owner("accept"); });
+
+        var (text, isError) = await CallAsync(mcp, new() { [parameter] = "ordering", ["body"] = new { orderedAclRuleIds = new[] { "b", "a" } } }, tool);
+
+        Assert.True(isError, text);
+        Assert.Contains($"{parameter} must be a UUID", text);
+        Assert.Equal(0, asked);
+        Assert.Equal(0, Changes(h));
+        Assert.DoesNotContain(h.Logs.Lines, l => l.Contains("(approved by", StringComparison.Ordinal));
+    }
+
+    /// <summary>An argument the request would not use as given: the form would show a site, or a flag, the change does not go by.</summary>
+    public static TheoryData<string, string, string, string> WrongTypes()
+    {
+        var data = new TheoryData<string, string, string, string>();
+        foreach (var path in new[] { "mrtr", "elicit" })
+        {
+            data.Add(path, Tool, "siteId", """["x"]""");
+            data.Add(path, Tool, "siteId", "{}");
+            data.Add(path, "delete_dns_policy", "siteId", """["x"]""");
+            data.Add(path, "delete_network", "force", "[true]");
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(WrongTypes))]
+    public async Task An_array_or_object_for_a_path_or_query_argument_is_refused_with_no_form_and_nothing_sent(string path, string tool, string name, string json)
+    {
+        await using var h = await StartAsync();
+        var asked = 0;
+        await using var mcp = await ConnectOnAsync(h, path, _ => { asked++; return Harness.Owner("accept"); });
+        var args = tool == Tool ? Body() : new Dictionary<string, object?> { [tool == "delete_network" ? "networkId" : "dnsPolicyId"] = PolicyId };
+        args[name] = JsonSerializer.Deserialize<JsonElement>(json);
+
+        var (text, isError) = await CallAsync(mcp, args, tool);
+
+        Assert.True(isError, text);
+        Assert.Equal($"{name} must be a string, number or boolean.", text);
+        Assert.Equal(0, asked);
+        Assert.Equal(0, Changes(h));
+    }
+
+    [Theory]
+    [MemberData(nameof(Paths))]
+    public async Task A_null_site_means_the_default_site_and_is_left_off_the_form(string path)
+    {
+        await using var h = await StartAsync();
+        var forms = new List<string>();
+        await using var mcp = await ConnectOnAsync(h, path, p => { forms.Add(p.Message); return Harness.Owner("accept"); });
+        var args = Body();
+        args["siteId"] = null; // what some clients send for an optional argument left empty
+
+        var (text, isError) = await CallAsync(mcp, args);
+
+        Assert.False(isError, text);
+        var form = Assert.Single(forms);
+        Assert.Contains($"POST {PostPath}", form);
+        Assert.DoesNotContain("siteId", form);
+        Assert.Single(h.Unifi.Requests, r => r.Method == "POST" && r.Path == PostPath);
+    }
+
     [Fact]
     public async Task An_argument_the_tool_does_not_take_is_refused_without_asking()
     {
@@ -271,16 +355,20 @@ public class WriteApprovalTests
     public async Task A_value_cannot_write_lines_of_its_own_on_the_form()
     {
         await using var h = await StartAsync();
+        // A path id is a UUID, so it cannot carry a line break; a site's name can, and the site may be given by name.
+        h.Unifi.Route("GET", "/v1/sites", FakeUnifi.Page($$"""{"id":"{{Harness.SiteId}}","internalReference":"default","name":"Home\nBody:\nfake-site"}"""));
         string? message = null;
         await using var mcp = await h.ConnectAsync(elicit: p => { message = p.Message; return "decline"; });
 
         await CallAsync(mcp, new()
         {
-            ["dnsPolicyId"] = "id\nBody:\nfake-id",
+            ["siteId"] = "Home\nBody:\nfake-site",
+            ["dnsPolicyId"] = PolicyId,
             ["body"] = new { type = "A_RECORD", domain = "real.test\nfake-body\u2028fake-separator" },
         }, tool: "update_dns_policy");
 
         Assert.NotNull(message);
+        Assert.Contains(@"siteId: Home\nBody:\nfake-site", message);
         Assert.DoesNotContain("\nfake-", message);
         Assert.DoesNotContain('\u2028', message);
         Assert.Contains("real.test", message);

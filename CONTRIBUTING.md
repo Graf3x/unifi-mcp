@@ -48,7 +48,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
 | `tests/view-host/` | A development-only page that plays the host for a view, with sample answers (`samples.js`); `?selftest=1` runs its scripted checks, the view's own in `selftest/<view>.js` |
 | `tools/make-diagrams.mjs` | Draws the README diagrams in `docs/images/` |
 | `tools/image-gate.sh` | Starts a built image as Compose runs it and checks it before CI publishes it (Linux, Docker) |
-| `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
+| `tools/smoke-check.sh` | Checks a running server from outside: `/healthz` and its listener, MCP `initialize`, `tools/list`, `unifi_status`. It stops before it sends the token when `/healthz` fails or names no listener or the wrong one; the token comes from `SMOKE_TOKEN` or `SMOKE_TOKEN_FILE` |
 | `deploy/systemd/`, `tools/smoke-alert.sh` | The owner's scheduled smoke check: a timer every half hour on the Fleet host, against the bundle's loopback LAN listener, and a mail when it fails |
 | `.claude-plugin/marketplace.json`, `plugins/` | The Claude Code plugin marketplace: two plugins and their shared, client-neutral `getting-started` skill. `claude plugin validate --strict .` checks them; `DistributionTests` checks they agree with each other and the README. There is no Codex plugin yet |
 | `.mcp.json.example`, `codex.config.toml.example` | A project `.mcp.json` for Claude Code, and the `config.toml` blocks for Codex. `DistributionTests` parses the Codex one (with `MiniToml`, a strict reader for the TOML it uses) and allows only keys checked in Codex's source |
@@ -66,7 +66,8 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   of its own (ADR 0003), so a tool never calls `ElicitAsync` itself. A signed-in client's change also waits on
   the owner's `/approvals` page (`WaitingChanges`, ADR 0004). A client with neither is refused. With
   `UNIFI_ALLOW_CONFIRM_FALLBACK=true`, set by the owner, a client without the form uses `confirm` instead of the page, signed
-  in or not; only then does `confirm` run a write.
+  in or not; only then does `confirm` run a write. The form's answer is the client's word, so don't write that a person
+  must have given it (SECURITY.md lists this as a known limit).
 - **Composite tools:** write the answer through `Answer`: put every read the answer can do without in `a.Step`, so its
   failure is reported and the rest still runs, and read the console's JSON through `ConsoleJson`.
 - **Devices:** a rule about a console device record (online, its state, a port's flags or look, what is plugged in
@@ -144,7 +145,7 @@ follow [guide 1](README.md#guide-1-quick-local-setup) in the README.
   section into `## X.Y.Z` (refusing an empty one; a patch needs only fixes), sets the version in the csproj (its one
   source), `deploy/compose.yaml`, `server.json`, the Dockerfile label and each plugin's two `plugin.json` files (Claude Code's and Codex's), regenerates `deploy/SHA256SUMS`, and commits
   `chore: vX.Y.Z` on `release/vX.Y.Z`. It pushes nothing. Push it, merge its pull request, then tag the merge commit
-  `vX.Y.Z`: the tag builds, gates, tags and attests the image, makes the GitHub release from that CHANGELOG section and
+  `vX.Y.Z`: the tag builds, gates, attests and tags the image, in that order, makes the GitHub release from that CHANGELOG section and
   lists `server.json` in the MCP Registry. `ReleaseTests` fail when the versions disagree.
 - **Commits:** short imperative subject with a type prefix, e.g. `fix(diagnostics): ...` or `docs: ...`.
 

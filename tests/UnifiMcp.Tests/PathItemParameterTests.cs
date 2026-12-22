@@ -63,6 +63,25 @@ public sealed class PathItemParameterTests : IDisposable
         Assert.Equal($"/v1/sites/{Harness.SiteId}/devices/d1", path);
     }
 
+    // A path parameter the document gives no uuid format or integer type is still one segment: nothing in it may be read
+    // as a separator, or be decoded into one further on.
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("..%2Fb")]
+    [InlineData("..")]
+    public async Task An_untyped_path_value_may_not_carry_a_separator_or_an_escape(string value)
+    {
+        var op = Catalog(Devices).Find("get_device")!;
+        var settings = Harness.NewSettings(_dir);
+        var client = new UnifiClient(settings, new ConsoleTransport(settings, _fake.WithSite()));
+        var args = new Dictionary<string, JsonElement> { ["deviceId"] = JsonSerializer.SerializeToElement(value) };
+
+        var e = await Assert.ThrowsAsync<UnifiError>(() => ApiTool.BuildPathAsync(op, client, args, default));
+
+        Assert.Equal("deviceId is not a valid value.", e.Message);
+    }
+
     [Fact]
     public void A_document_without_components_is_refused_with_a_reason()
     {

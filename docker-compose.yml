@@ -1,6 +1,8 @@
 # unifi-mcp with a Cloudflare tunnel, for running it yourself. See README, guide 2 (code sign-in) or guide 3 (Google).
 #   cp .env.example .env    # then fill it in
+#   chmod 600 .env          # it holds the API key and the tokens: readable by you only
 #   mkdir -p data run run-public   # create these as you, so the containers (PUID:PGID) can write to them
+#   chmod 700 data run run-public  # and closed to other accounts on this machine
 #   docker compose up -d
 #
 # The server listens on two Unix sockets, each in a folder of its own:

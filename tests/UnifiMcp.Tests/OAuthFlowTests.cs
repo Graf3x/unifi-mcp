@@ -440,7 +440,10 @@ public sealed partial class OAuthFlowTests
         }
         else if (!fallback)
         {
-            Assert.Contains("You approve each change yourself, on a confirmation form that shows the whole change.", html);
+            Assert.Contains("Each change needs an approval on a confirmation form that shows the whole change.", html);
+            // The form is the client's to show and to answer (ADR 0003), so the page does not promise the owner's own yes.
+            Assert.Contains("The application shows you that form and passes your answer on, so connect only applications you trust to do that.", html);
+            Assert.DoesNotContain("You approve each change yourself", html);
             Assert.Contains($"If an application does not show you the form, you approve its changes at {Base}/approvals.", html);
             Assert.DoesNotContain("approves its own changes", html);
         }
@@ -466,14 +469,6 @@ public sealed partial class OAuthFlowTests
         Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
         var clientId = (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("client_id").GetString()!;
 
-        // A wrong resource redirects with an error before any sign-in; a code goes out the same way.
-        var q = CallbackQuery(await h.Http.GetAsync(AuthorizeUrl(clientId, resource: "https://evil.example/mcp", redirectUri: redirect)));
-        Assert.Equal("1", q["keep"]);
-        Assert.Equal("st-1", q["state"]);
-        Assert.Equal("invalid_target", q["error"]);
-        Assert.False(q.ContainsKey("code"));
-        Assert.False(q.ContainsKey("error_uri"));
-
         Dictionary<string, string>? success = null;
         var code = await AuthorizeAsync(h, clientId, redirectUri: redirect, callback: c => success = c);
         Assert.NotEqual("old", code);
@@ -481,6 +476,14 @@ public sealed partial class OAuthFlowTests
         Assert.False(success.ContainsKey("error"));
         Assert.False(success.ContainsKey("error_description"));
         Assert.False(success.ContainsKey("error_uri"));
+
+        // Once the owner has approved the client, a wrong resource redirects with an error, which goes out the same way.
+        var q = CallbackQuery(await h.Http.GetAsync(AuthorizeUrl(clientId, resource: "https://evil.example/mcp", redirectUri: redirect)));
+        Assert.Equal("1", q["keep"]);
+        Assert.Equal("st-1", q["state"]);
+        Assert.Equal("invalid_target", q["error"]);
+        Assert.False(q.ContainsKey("code"));
+        Assert.False(q.ContainsKey("error_uri"));
     }
 
     [Fact]
@@ -667,10 +670,11 @@ public sealed partial class OAuthFlowTests
         await using var h = await PublicHarness.StartAsync();
         var clientId = await RegisterAsync(h);
 
-        var q = CallbackQuery(await h.Http.GetAsync(AuthorizeUrl(clientId, resource: "https://evil.example/mcp")));
-        Assert.Equal("invalid_target", q["error"]);
-        Assert.Equal("st-1", q["state"]);
-        Assert.False(q.ContainsKey("code"));
+        // Nobody has approved this client yet, so the error is a page here: anyone may register a redirect of their own.
+        var unapproved = await h.Http.GetAsync(AuthorizeUrl(clientId, resource: "https://evil.example/mcp"));
+        Assert.Equal(HttpStatusCode.BadRequest, unapproved.StatusCode);
+        Assert.Null(unapproved.Headers.Location);
+        Assert.Contains("This server issues tokens for its own MCP endpoint only.", await unapproved.Content.ReadAsStringAsync());
 
         var code = await AuthorizeAsync(h, clientId);
         var (status, body) = await TokenAsync(h, new()
@@ -680,6 +684,12 @@ public sealed partial class OAuthFlowTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, status);
         Assert.Equal("invalid_target", body.GetProperty("error").GetString());
+
+        // The owner has approved it now: the client is told at its redirect.
+        var q = CallbackQuery(await h.Http.GetAsync(AuthorizeUrl(clientId, resource: "https://evil.example/mcp")));
+        Assert.Equal("invalid_target", q["error"]);
+        Assert.Equal("st-1", q["state"]);
+        Assert.False(q.ContainsKey("code"));
     }
 
     [Fact]
@@ -713,6 +723,29 @@ public sealed partial class OAuthFlowTests
         Assert.Equal(HttpStatusCode.TooManyRequests, (await client.SendAsync(eleventh)).StatusCode);
 
         await RegisterAsync(h, ip: "203.0.113.8");
+    }
+
+    [Fact]
+    public async Task Consent_is_rate_limited_per_client_ip()
+    {
+        // Anyone may post the form, signed in or not; it shares the authorize page's allowance.
+        await using var h = await PublicHarness.StartAsync();
+        using var client = h.NewClient();
+        async Task<HttpStatusCode> PostAsync(string ip)
+        {
+            using var consent = new HttpRequestMessage(HttpMethod.Post, "/oauth/consent")
+            {
+                Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["request"] = "not-a-request", ["decision"] = "allow" }),
+            };
+            consent.Headers.Add("CF-Connecting-IP", ip);
+            return (await client.SendAsync(consent)).StatusCode;
+        }
+
+        for (var i = 0; i < 30; i++) Assert.Equal(HttpStatusCode.BadRequest, await PostAsync("203.0.113.7"));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await PostAsync("203.0.113.7"));
+        Assert.Contains(h.Logs.Lines, l => l.StartsWith("Rate limit exceeded for 203.0.113.7 on /oauth/consent", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.BadRequest, await PostAsync("203.0.113.8"));
     }
 
     private static HttpRequestMessage Registration() => new(HttpMethod.Post, "/oauth/register")

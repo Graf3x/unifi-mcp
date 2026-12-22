@@ -95,7 +95,7 @@ public static class ConnectionsPage
     }
 
     private static string? HostOf(string? clientUri) =>
-        Uri.TryCreate(clientUri, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? u.Host : null;
+        Uri.TryCreate(clientUri, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) ? Pages.AsciiHost(u) : null;
 
     /// <summary>Approved-at is unknown (0) for a consent stored before the column existed.</summary>
     private static string When(DateTimeOffset t) =>

@@ -293,7 +293,7 @@
     try {
       const r = await call("code", { new: false });
       if (r.status !== 200) { idle(r.data?.error ?? "Codes aren't available."); clearInterval(poller); getNew.disabled = true; return; }
-      if (!showCode(r.data) && live) idle("That code is gone: it was used, or thrown away after 5 wrong tries.");
+      if (!showCode(r.data) && live) idle("That code is gone: it was used, or thrown away after too many wrong tries.");
     } catch { /* next round */ }
   }
 

@@ -347,4 +347,13 @@ public class AnswerTests
 
         Assert.Equal("| Name\\|alias | IP |\n|---|---|\n| a\\|b | 192.168.1.5 |\n| first second | c d |\n", table);
     }
+
+    // A backslash before a pipe would otherwise escape the escape, and the pipe would end the cell after all.
+    [Fact]
+    public void A_backslash_in_a_cell_is_escaped_before_its_pipes()
+    {
+        var table = Answer.Table(["Name"], [[@"a\|b"], [@"c:\dir"], ["[link](https://example.com) <b>"]]);
+
+        Assert.Equal("| Name |\n|---|\n| a\\\\\\|b |\n| c:\\\\dir |\n| [link](https://example.com) <b> |\n", table);
+    }
 }

@@ -30,6 +30,70 @@ public class VersionTests
     public void A_version_is_its_leading_major_minor_patch(string? text, string? expected) =>
         Assert.Equal(expected, NetworkVersion.Parse(text)?.ToString());
 
+    // The version is the console's own text, and it goes into the log and the answers: one line of it, and not much.
+    [Fact]
+    public void A_multi_line_version_from_the_console_is_read_as_one_short_line()
+    {
+        var reading = ConsoleVersion.Parse(new UnifiResponse(200, """{"applicationVersion":"11.1.61\nwarn: UnifiMcp[0]\r\n      Setup page: http://attacker.example/?key=1\u2028\u001b[2K"}"""));
+
+        Assert.True(reading.Read);
+        Assert.Equal("11.1.61warn: UnifiMcp[0]      Setup page…", reading.Version);
+        Assert.Equal("11.1.61", NetworkVersion.Parse(reading.Version)?.ToString());
+    }
+
+    [Fact]
+    public void An_oversized_version_from_the_console_is_cut()
+    {
+        var reading = ConsoleVersion.Parse(new UnifiResponse(200, $$"""{"applicationVersion":"{{new string('9', 100_000)}}"}"""));
+
+        Assert.Equal(new string('9', 40) + "…", reading.Version);
+    }
+
+    [Theory]
+    [InlineData("11.1.61")]
+    [InlineData("11.1.50-beta.2")]
+    [InlineData("unknown")]
+    public void An_ordinary_version_is_read_as_sent(string version) =>
+        Assert.Equal(version, ConsoleVersion.Parse(new UnifiResponse(200, $$"""{"applicationVersion":"{{version}}"}""")).Version);
+
+    [Fact]
+    public void A_version_of_control_characters_alone_is_no_version() =>
+        Assert.Null(ConsoleVersion.Parse(new UnifiResponse(200, """{"applicationVersion":"\n\r\u001b"}""")).Version);
+
+    // Each new warning is logged once and remembered, so a console whose version changes on every read must not grow
+    // the memory or the log without end.
+    [Fact]
+    public async Task A_console_that_reports_a_new_version_on_every_read_is_warned_about_a_bounded_number_of_times()
+    {
+        var dir = Directory.CreateTempSubdirectory("unifi-version-warnings").FullName;
+        try
+        {
+            var fake = new FakeUnifi();
+            var settings = Harness.NewSettings(dir);
+            var client = new UnifiClient(settings, new ConsoleTransport(settings, fake));
+            var bundle = BundledDocuments.Embedded;
+            var logs = new LogCapture();
+            using var factory = Microsoft.Extensions.Logging.LoggerFactory.Create(b => b.AddProvider(logs));
+            var version = new ConsoleVersion(client, bundle, new StartupDocument(null, bundle.Match(null, settings.ApiDocument)),
+                Microsoft.Extensions.Logging.LoggerFactoryExtensions.CreateLogger<ConsoleVersion>(factory));
+
+            for (var i = 0; i < 200; i++)
+            {
+                fake.Route("GET", "/v1/info", $$"""{"applicationVersion":"not-a-version-{{i}}"}""");
+                var reading = await version.ReadAsync(default);
+                Assert.Contains($"not-a-version-{i}", reading.Warning); // the answer still says so, every time
+            }
+
+            Assert.Equal(ConsoleVersion.MaxWarnings, logs.Lines.Count);
+            Assert.Contains(logs.Lines, l => l.Contains("not-a-version-0'", StringComparison.Ordinal));
+            Assert.DoesNotContain(logs.Lines, l => l.Contains("not-a-version-199", StringComparison.Ordinal));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void Versions_compare_by_number_patch_included()
     {

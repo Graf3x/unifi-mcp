@@ -45,7 +45,11 @@ public static class OAuthEndpoints
                     $"The client metadata document must be at most {MaxRegistrationBytes / 1024} KB.");
                 if (!http.Request.HasJsonContentType()) return OAuthError(400, "invalid_client_metadata", "Body must be a JSON client metadata document.");
                 if (http.Request.ContentLength is > MaxRegistrationBytes) return TooLarge();
-                using var body = await HttpClientMetadataDocuments.ReadBoundedAsync(http.Request.Body, MaxRegistrationBytes, ct);
+                MemoryStream? read;
+                try { read = await HttpClientMetadataDocuments.ReadBoundedAsync(http.Request.Body, MaxRegistrationBytes, ct); }
+                // The listener's own, larger cap (PublicGate): the server reads a chunked body ahead of this, and may meet it first.
+                catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge) { read = null; }
+                using var body = read;
                 if (body is null) return TooLarge();
 
                 RegistrationRequest? request;
@@ -83,7 +87,7 @@ public static class OAuthEndpoints
                 var clientId = q["client_id"].ToString();
                 var redirectUri = q["redirect_uri"].ToString();
 
-                // Until the client and redirect URI are known-good nothing may be redirected: render the error.
+                // An unknown client, or a redirect it did not declare, is never redirected to: render the error.
                 var (client, clientProblem) = await clients.ResolveAsync(clientId, ct);
                 if (client is null)
                     return Page(400, Pages.ErrorPage("Unknown client", clientProblem == Clients.Unknown
@@ -93,16 +97,26 @@ public static class OAuthEndpoints
                     return Page(400, Pages.ErrorPage("Redirect not allowed", "The application asked to send you to an address it did not register."));
 
                 var state = q["state"].ToString();
-                IResult Fail(string error, string description) => RedirectWithError(issuer, redirectUri, error, description, state);
+                // A redirect to a program on the owner's own computer, on whatever port the request names.
+                var loopback = Clients.IsLoopback(new Uri(redirectUri));
+                // A client and a redirect that match prove nothing about who is behind them: anyone may register a client,
+                // or publish a document, with a redirect of their own. So a request that is wrong before anyone has signed
+                // in is answered with a page, and this hostname forwards no visitor to an address a stranger chose. The
+                // error goes to the redirect only where that is harmless: a loopback address, or a client the signed-in
+                // owner has approved.
+                async Task<IResult> Fail(string error, string description) =>
+                    loopback || await ApprovedAsync(http, ledger, client, ct)
+                        ? RedirectWithError(issuer, redirectUri, error, description, state)
+                        : Page(400, Pages.ErrorPage("Request not accepted", $"The application sent a request this server cannot accept. {description}"));
 
-                if (q["response_type"].ToString() != "code") return Fail("unsupported_response_type", "Only response_type=code is supported.");
+                if (q["response_type"].ToString() != "code") return await Fail("unsupported_response_type", "Only response_type=code is supported.");
                 var challenge = q["code_challenge"].ToString();
                 if (challenge.Length is < 43 or > 128 || q["code_challenge_method"].ToString() != "S256")
-                    return Fail("invalid_request", "PKCE with code_challenge_method=S256 is required.");
+                    return await Fail("invalid_request", "PKCE with code_challenge_method=S256 is required.");
                 var scope = NormalizeScope(q["scope"].ToString());
-                if (scope is null) return Fail("invalid_scope", $"Supported scopes: {string.Join(' ', AllowedScopes)}.");
+                if (scope is null) return await Fail("invalid_scope", $"Supported scopes: {string.Join(' ', AllowedScopes)}.");
                 var resource = q["resource"].ToString();
-                if (!ResourceAllowed(resource, issuer)) return Fail("invalid_target", "This server issues tokens for its own MCP endpoint only.");
+                if (!ResourceAllowed(resource, issuer)) return await Fail("invalid_target", "This server issues tokens for its own MCP endpoint only.");
 
                 // The owner: the sign-in cookie (Google or code; its validation re-checks the owner on every use).
                 var auth = await http.AuthenticateAsync(GoogleSignIn.CookieScheme);
@@ -116,14 +130,15 @@ public static class OAuthEndpoints
                 {
                     Log(lf).LogWarning("OAuth: authorize refused for {Email} ({Reason}) client {ClientId} from {Ip}",
                         LogText.Clean(auth.Principal.FindFirst("email")?.Value) ?? "(no email)", "no subject", LogText.Clean(client.ClientId), ClientIp(http));
-                    return Fail("access_denied", settings.SignIn == SignInMode.Code
+                    return RedirectWithError(issuer, redirectUri, "access_denied", settings.SignIn == SignInMode.Code
                         ? "This sign-in isn't allowed to use UniFi Network."
-                        : "This Google account isn't allowed to use UniFi Network.");
+                        : "This Google account isn't allowed to use UniFi Network.", state);
                 }
 
                 // Consent once per client: a standing consent skips the page and keeps its family; otherwise the owner is
-                // asked, and the consent POST starts a fresh family.
-                if (await ledger.AuthorizeAsync(user, client, new CodeRequest(redirectUri, challenge, scope, NullIfEmpty(resource)), ct) is { } code)
+                // asked. A loopback redirect is asked every time: its port is the requester's choice, so any program on the
+                // owner's computer could otherwise collect a code under the consent, and only the page names the port.
+                if (!loopback && await ledger.AuthorizeAsync(user, client, new CodeRequest(redirectUri, challenge, scope, NullIfEmpty(resource)), ct) is { } code)
                     return CodeRedirect(issuer, redirectUri, code, state);
 
                 var pending = new PendingAuthorization(clientId, redirectUri, challenge, scope, NullIfEmpty(resource), state, user.Subject,
@@ -164,12 +179,19 @@ public static class OAuthEndpoints
                     return RedirectWithError(issuer, pending.RedirectUri, "access_denied", "The user declined.", pending.State);
                 }
 
-                var code = await ledger.ApproveAsync(user, client, new CodeRequest(pending.RedirectUri, pending.CodeChallenge, pending.Scope, pending.Resource), ct);
+                // A consent that still stands is kept and the code joins its family: a loopback client is asked on every
+                // authorize, and approving it again must not sign the same client out on the owner's other computers. Only
+                // where none stands for this scope (a first approval, or one after a disconnect or a revocation) does a
+                // fresh family start.
+                var request = new CodeRequest(pending.RedirectUri, pending.CodeChallenge, pending.Scope, pending.Resource);
+                var code = await ledger.AuthorizeAsync(user, client, request, ct) ?? await ledger.ApproveAsync(user, client, request, ct);
                 if (code is null) return Page(400, Pages.ErrorPage("Unknown client", "This application is no longer registered."));
                 Log(lf).LogInformation("OAuth: {Email} granted client {ClientId} '{Name}' scope {Scope}", LogText.Clean(user.Label), LogText.Clean(client.ClientId),
                     LogText.Clean(client.DisplayName), pending.Scope);
                 return CodeRedirect(issuer, pending.RedirectUri, code, pending.State);
-            });
+            })
+            // Anyone may post this form, and it is read before the request in it or the cookie is checked.
+            .RequireRateLimiting(AuthorizeRateLimitPolicy);
 
         // ---- token ---------------------------------------------------------------------------------
         app.MapPost("/oauth/token", async Task<IResult> (HttpContext http, Clients clients, ITokenIssuer issuer, GrantLedger ledger,
@@ -275,6 +297,11 @@ public static class OAuthEndpoints
         subject_types_supported = new[] { "public" },
         id_token_signing_alg_values_supported = new[] { "RS256" },
     };
+
+    /// <summary>Whether the request comes with the owner's sign-in cookie and the owner's consent for the client stands.</summary>
+    private static async Task<bool> ApprovedAsync(HttpContext http, GrantLedger ledger, Client client, CancellationToken ct) =>
+        await http.AuthenticateAsync(GoogleSignIn.CookieScheme) is { Succeeded: true, Principal: { } principal }
+        && OAuthUser.From(principal) is { } owner && await ledger.StandsAsync(owner, client, ct);
 
     /// <summary>No resource, or exactly this server's MCP endpoint (a trailing slash and case are forgiven).</summary>
     private static bool ResourceAllowed(string resource, ITokenIssuer issuer) =>
@@ -406,7 +433,7 @@ public static class OAuthEndpoints
     private static IResult ConsentPage(Client client, OAuthUser user, string requestToken, string redirectUri, Settings settings)
     {
         var redirect = Uri.TryCreate(redirectUri, UriKind.Absolute, out var x) ? x : null;
-        var host = redirect?.Host ?? redirectUri;
+        var host = redirect is null ? redirectUri : Pages.AsciiHost(redirect);
         var loopback = redirect is not null && Clients.IsLoopback(redirect);
         var who = client.FromMetadataDocument
             ? $"An application published by <b>{Pages.Encode(client.DisplayName)}</b>"
@@ -417,7 +444,8 @@ public static class OAuthEndpoints
         {
             (false, _) => "Read your UniFi network's devices, clients and settings. It cannot change anything.",
             (true, false) => "Read your UniFi network's devices, clients and settings, and change them. "
-                + "You approve each change yourself, on a confirmation form that shows the whole change. "
+                + "Each change needs an approval on a confirmation form that shows the whole change. "
+                + "The application shows you that form and passes your answer on, so connect only applications you trust to do that. "
                 + $"If an application does not show you the form, you approve its changes at {new Uri(settings.PublicBaseUrl!, ApprovalsPage.Path)}.",
             (true, true) => "Read your UniFi network's devices, clients and settings, and change them. "
                 + $"If it can show a confirmation form, you approve each change there, or at {new Uri(settings.PublicBaseUrl!, ApprovalsPage.Path)} if no form appears. "

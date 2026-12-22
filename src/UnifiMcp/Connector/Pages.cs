@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace UnifiMcp;
@@ -58,6 +59,27 @@ public static class Pages
     /// <summary>Text a caller chose, cut short for a page or a log line.</summary>
     internal static string Short(string s) => s.Length <= MaxNameLength ? s : s[..MaxNameLength] + "…";
 
+    /// <summary>
+    /// A URL's host as a page shows it, always in ASCII. An internationalised name is given as DNS carries it (punycode),
+    /// so a look-alike letter never passes for the name it imitates; an IP address as written, IPv6 in its brackets. A
+    /// name with no such form is percent-escaped.
+    /// </summary>
+    internal static string AsciiHost(Uri u) => IdnHost(u) ?? Uri.EscapeDataString(u.Host);
+
+    /// <summary>The host in ASCII, or null for a name that cannot be written so: IdnHost then throws, or gives it back unchanged.</summary>
+    private static string? IdnHost(Uri u)
+    {
+        if (u.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6) return u.Host;
+        try
+        {
+            return u.IdnHost is { Length: > 0 } idn && Ascii.IsValid(idn) ? idn : null;
+        }
+        catch (UriFormatException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Writes a page: HTML, never cached, never framed, and no scripts allowed to run.</summary>
     /// <param name="formTarget">
     /// An origin (scheme://host[:port]) the page's form may end up at besides this one: browsers apply form-action to the
@@ -76,9 +98,12 @@ public static class Pages
         return response.WriteAsync(html);
     }
 
-    /// <summary>An absolute http(s) origin as a CSP source, or null; nothing else may reach the header.</summary>
+    /// <summary>
+    /// An absolute http(s) origin as a CSP source, its host in ASCII (a header carries nothing else), or null; nothing
+    /// else may reach the header.
+    /// </summary>
     private static string? CspOrigin(string? origin) =>
-        Uri.TryCreate(origin, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp)
-            ? u.GetLeftPart(UriPartial.Authority)
+        Uri.TryCreate(origin, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp) && IdnHost(u) is { } host
+            ? $"{u.Scheme}://{host}{(u.IsDefaultPort ? "" : ":" + u.Port.ToString(CultureInfo.InvariantCulture))}"
             : null;
 }

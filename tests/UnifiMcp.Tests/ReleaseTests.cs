@@ -38,6 +38,23 @@ public sealed partial class ReleaseTests
     }
 
     [Fact]
+    public void No_dockerfile_builds_with_an_unpinned_frontend()
+    {
+        // A "# syntax=" line makes BuildKit pull and run that image to translate the Dockerfile, so by tag alone it is
+        // unreviewed code in every build. Without the line the builder uses its own frontend.
+        var everywhere = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+        var files = Directory.EnumerateFiles(Root, "*Dockerfile*", everywhere)
+            .Select(f => Path.GetRelativePath(Root, f))
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(p => p is "bin" or "obj" or "node_modules" || p.StartsWith('.')))
+            .ToList();
+        Assert.All(Dockerfiles, f => Assert.Contains(f, files));
+        foreach (var file in files)
+            foreach (Match m in Regex.Matches(File.ReadAllText(Path.Combine(Root, file)), @"(?im)^\s*(?:#|//)\s*syntax\s*=\s*(\S+)"))
+                Assert.True(Regex.IsMatch(m.Groups[1].Value, "@sha256:[0-9a-f]{64}$"),
+                    $"{file} builds with the frontend {m.Groups[1].Value}: drop the syntax line, or add @sha256:<digest>");
+    }
+
+    [Fact]
     public void Both_compose_files_pin_the_same_cloudflared_by_tag_and_digest()
     {
         var pins = new[] { "docker-compose.yml", Path.Combine("deploy", "compose.yaml") }
@@ -288,16 +305,19 @@ public sealed partial class ReleaseTests
     // ---- The bundled API documents ----------------------------------------------------------------------------------
 
     [Fact]
-    public void Every_build_embeds_the_bundled_documents_and_the_fleet_build_downloads_nothing()
+    public void Every_build_embeds_the_bundled_documents_and_the_fleet_build_does_not_download_them()
     {
         var csproj = File.ReadAllText(Path.Combine(Root, "src", "UnifiMcp", "UnifiMcp.csproj"));
         Assert.Contains(@"<EmbeddedResource Include=""..\..\openapi\network\*.json"" LogicalName=""openapi/network/%(Filename)%(Extension)"" />", csproj);
         Assert.DoesNotMatch(@"\d+\.\d+\.\d+\.json", csproj); // no document named on its own
 
-        // The Fleet build gets the documents in its context, checked by SHA256SUMS, and fetches nothing.
+        // The Fleet build gets the documents in its context, checked by SHA256SUMS. Its publish still restores NuGet
+        // packages, which the sums do not cover, and its header must say so.
         var fleet = File.ReadAllText(Path.Combine(Root, "deploy", "Dockerfile"));
         foreach (var never in new[] { "curl", "wget", "http://", "https://" }) Assert.DoesNotContain(never, fleet);
         Assert.Contains("RUN sha256sum -c SHA256SUMS", fleet);
+        Assert.DoesNotContain("downloads nothing", fleet);
+        Assert.Contains("nuget.org", fleet);
         var sums = File.ReadAllLines(Path.Combine(Root, "deploy", "SHA256SUMS"))
             .Select(l => l.Split(" *", 2)).ToDictionary(p => p[1], p => p[0], StringComparer.Ordinal);
         var manifest = BundledDocuments.Embedded.Manifest;
@@ -673,7 +693,7 @@ public sealed partial class ReleaseTests
     }
 
     [Fact]
-    public void Attestations_run_only_in_promote_after_the_digest_check_and_only_on_the_gated_digest()
+    public void Attestations_run_only_in_promote_before_any_tag_and_only_on_the_gated_digest()
     {
         var jobs = Jobs();
         var promote = jobs.Single(j => j.Value.Contains("imagetools create"));
@@ -684,15 +704,19 @@ public sealed partial class ReleaseTests
             Assert.DoesNotContain("attestations: write", j.Value);
         });
         var text = promote.Value;
-        var create = text.IndexOf("imagetools create", StringComparison.Ordinal);
+        // A failed SBOM or attestation must stop the release while the digest has no tag, so no tag a user can pull ever
+        // names an unattested image. The tag check comes last.
+        var create = text.IndexOf("docker buildx imagetools create", StringComparison.Ordinal);
         var check = text.IndexOf("--format '{{json .Manifest}}'", StringComparison.Ordinal);
         Assert.True(create >= 0 && check > create, "promote must check the tag's index digest after imagetools create");
         Assert.Contains("needs.image.outputs.digest", text[create..check]);
         var sbom = text.IndexOf("anchore/sbom-action@", StringComparison.Ordinal);
         var attests = Regex.Matches(text, @"actions/attest@").Select(m => m.Index).ToList();
-        Assert.True(sbom > check, "the SBOM is made after the digest check");
+        Assert.True(sbom >= 0 && sbom < create, "the SBOM is made before the digest gets a tag");
         Assert.Equal(2, attests.Count); // provenance, and the SBOM
-        Assert.All(attests, i => Assert.True(i > check, "attestation runs after the digest check"));
+        Assert.All(attests, i => Assert.True(i < create, "attestation runs before the digest gets a tag"));
+        Assert.True(attests[1] > sbom, "the SBOM is made before it is attested");
+        Assert.Contains("--format '{{json .Manifest}}'", Steps(text)[^1]);
         Assert.Equal(2, Regex.Matches(text, @"(?m)^\s+subject-digest: \$\{\{ needs\.image\.outputs\.digest \}\}\s*$").Count);
         Assert.DoesNotMatch(@"subject-digest: (?!\$\{\{ needs\.image\.outputs\.digest \}\})", text);
         Assert.Contains("image: ${{ env.IMAGE }}@${{ needs.image.outputs.digest }}", text);

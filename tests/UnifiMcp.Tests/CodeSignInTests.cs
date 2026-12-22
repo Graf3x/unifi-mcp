@@ -67,17 +67,86 @@ public sealed partial class CodeSignInTests
     }
 
     [Fact]
-    public async Task Five_wrong_codes_burn_the_code_and_the_next_page_issues_a_new_one()
+    public async Task Five_wrong_codes_shut_out_that_caller_and_nobody_else()
     {
         await using var h = await StartAsync();
         await h.Http.GetAsync(CodeSignIn.Path);
         var code = h.LatestSignInCode();
+        // One IPv6 subscriber holds a whole /64, so its addresses count as one caller, as they do for the rate limits.
         for (var i = 0; i < SignInCodes.MaxAttempts; i++)
-            Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(Wrong(code))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(code)).StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(Wrong(code), ip: $"2001:db8:1:2::{i + 1}")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(code, ip: "2001:db8:1:2::99")).StatusCode);
 
         await h.Http.GetAsync(CodeSignIn.Path);
+        Assert.Equal(code, h.LatestSignInCode());
+        Assert.Equal(HttpStatusCode.SeeOther, (await h.PostCodeAsync(code, ip: "203.0.113.7")).StatusCode);
+    }
+
+    [Fact]
+    public async Task Wrong_codes_from_many_callers_burn_the_code_and_the_next_page_issues_a_new_one()
+    {
+        await using var h = await StartAsync();
+        await h.Http.GetAsync(CodeSignIn.Path);
+        var code = h.LatestSignInCode();
+        await BurnAsync(h, code);
+        Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(code, ip: "203.0.113.7")).StatusCode);
+
+        // The new code starts with no tries counted, for the callers that burned the old one too.
+        await h.Http.GetAsync(CodeSignIn.Path);
         Assert.NotEqual(code, h.LatestSignInCode());
+        Assert.Equal(HttpStatusCode.SeeOther, (await h.PostCodeAsync(h.LatestSignInCode(), ip: "10.0.0.0")).StatusCode);
+    }
+
+    [Fact]
+    public void A_caller_that_is_shut_out_adds_nothing_to_the_total()
+    {
+        var codes = new SignInCodes(TimeProvider.System);
+        var code = codes.Current()!.Code;
+        for (var i = 0; i < SignInCodes.MaxTotalAttempts * 2; i++) Assert.False(codes.TryRedeem(Wrong(code), "a"));
+        Assert.True(codes.TryRedeem(code, "b"));
+    }
+
+    [Fact]
+    public void A_setup_page_code_outlasts_the_anonymous_one_and_has_a_ceiling_and_an_hourly_cap_of_its_own()
+    {
+        var codes = new SignInCodes(TimeProvider.System);
+        for (var n = 0; n < SignInCodes.MaxSetupCodesPerHour; n++)
+        {
+            var code = codes.CurrentForSetup()!.Code;
+            Assert.Equal(code, codes.Peek()!.Code);
+            // One short of its ceiling it still stands.
+            for (var i = 0; i < SignInCodes.MaxSetupAttempts - 1; i++) codes.TryRedeem(Wrong(code), $"{i / SignInCodes.MaxAttempts}");
+            Assert.Equal(code, codes.Peek()!.Code);
+            codes.TryRedeem(Wrong(code), "last");
+            Assert.Null(codes.Peek());
+            Assert.False(codes.TryRedeem(code, "owner"));
+        }
+        Assert.Null(codes.CurrentForSetup());
+        Assert.NotNull(codes.Current()); // the two allowances are separate
+    }
+
+    [Fact]
+    public void Either_live_code_signs_in_and_one_sign_in_ends_both()
+    {
+        var codes = new SignInCodes(TimeProvider.System);
+        var (page, setup) = (codes.Current()!.Code, codes.CurrentForSetup()!.Code);
+        Assert.NotEqual(page, setup);
+        Assert.True(codes.TryRedeem(page, "a"));
+        Assert.False(codes.TryRedeem(setup, "a"));
+        (page, setup) = (codes.Current()!.Code, codes.CurrentForSetup()!.Code);
+        Assert.True(codes.TryRedeem(setup, "a"));
+        Assert.False(codes.TryRedeem(page, "a"));
+    }
+
+    [Fact]
+    public void An_owner_who_used_up_their_tries_gets_a_fresh_code_on_the_setup_page()
+    {
+        var codes = new SignInCodes(TimeProvider.System);
+        var first = codes.CurrentForSetup()!.Code;
+        Assert.Equal(first, codes.CurrentForSetup()!.Code);
+        for (var i = 0; i < SignInCodes.MaxAttempts; i++) codes.TryRedeem(Wrong(first), "owner");
+        Assert.False(codes.TryRedeem(first, "owner"));
+        Assert.True(codes.TryRedeem(codes.CurrentForSetup()!.Code, "owner"));
     }
 
     [Fact]
@@ -115,7 +184,7 @@ public sealed partial class CodeSignInTests
         {
             Assert.Equal(HttpStatusCode.OK, (await h.Http.GetAsync(CodeSignIn.Path)).StatusCode);
             var code = h.LatestSignInCode();
-            for (var j = 0; j < SignInCodes.MaxAttempts; j++) await h.PostCodeAsync(Wrong(code), ip: $"10.0.{i}.{j}");
+            await BurnAsync(h, code, i);
         }
         var refused = await h.Http.GetAsync(CodeSignIn.Path);
         Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
@@ -191,7 +260,14 @@ public sealed partial class CodeSignInTests
 
     // ---------------------------------------------------------------------------------------------- helpers
 
-    private static string Wrong(string code) => code == "00000-00000" ? "00000-00001" : "00000-00000";
+    internal static string Wrong(string code) => code == "00000-00000" ? "00000-00001" : "00000-00000";
+
+    /// <summary>Wrong tries from enough callers (10.0.<paramref name="net"/>.x) to retire the sign-in page's code.</summary>
+    internal static async Task BurnAsync(PublicHarness h, string code, int net = 0)
+    {
+        for (var i = 0; i < SignInCodes.MaxTotalAttempts; i++)
+            Assert.Equal(HttpStatusCode.BadRequest, (await h.PostCodeAsync(Wrong(code), ip: $"10.0.{net}.{i / SignInCodes.MaxAttempts}")).StatusCode);
+    }
 
     /// <summary>Register, authorize (signing in with a code), allow, exchange.</summary>
     private static async Task<(string ClientId, OAuthFlowTests.Tokens Tokens)> ConnectAsync(PublicHarness h)
